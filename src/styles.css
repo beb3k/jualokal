@@ -6723,3 +6723,1025 @@ textarea:focus-visible,
     );
   }
 }
+
+/* ==========================================================================
+   Pond-inspired landing page refresh (scoped strictly to .public-shell)
+   Preserves all existing component animations, triggers, timings, and flows.
+   ========================================================================== */
+
+@keyframes pond-block-snap {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.public-shell {
+  --pond-canvas: #f4fbef;
+  --pond-canvas-soft: #edf7e5;
+  --pond-surface: #fbfef8;
+  --pond-forest: #173c2b;
+  --pond-forest-soft: #29523f;
+  --pond-espresso: #31130d;
+  --pond-ink: #17251e;
+  --pond-muted: #42554b;
+  --pond-lime: #ccfb5e;
+  --pond-lime-soft: #ddf594;
+  --pond-yellow: #f9ed2b;
+  --pond-mint: #9be6cf;
+  --pond-cream: #f7f1e5;
+  --pond-line: rgba(23, 60, 43, 0.16);
+  --pond-serif: "EB Garamond", Georgia, "Times New Roman", serif;
+  --pond-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --jl-color-canvas: var(--pond-canvas);
+  --jl-color-surface: var(--pond-surface);
+  --jl-color-sage: #e7f2df;
+  --jl-color-muted: var(--pond-muted);
+  --jl-color-line: var(--pond-line);
+  --jl-font-display: var(--pond-serif);
+
+  overflow-x: clip;
+  background: linear-gradient(180deg, #f4fbef 0%, #f1f9eb 52%, #ebf5e3 100%);
+  color: var(--pond-ink);
+}
+
+/* Shared Pond decorative primitives (non-interactive, screen-reader hidden) */
+.public-shell .pond-tint-block {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+  border-radius: 0;
+}
+
+/* Header */
+.public-shell .site-header {
+  border-bottom: 1px solid var(--pond-line);
+  padding-block: 22px;
+}
+
+.public-shell .site-header .button-outline {
+  border-color: rgba(23, 60, 43, 0.28);
+  background: rgba(251, 254, 248, 0.84);
+  color: var(--pond-forest);
+}
+
+.public-shell .site-header .button-outline:hover {
+  border-color: var(--pond-forest);
+  background: var(--pond-lime-soft);
+}
+
+/* Hero section */
+.public-shell .hero {
+  position: relative;
+  isolation: isolate;
+}
+
+.public-shell .pond-hero-decor {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.public-shell .pond-hero-linen-band {
+  position: absolute;
+  top: 10px;
+  right: 0;
+  width: min(560px, 52%);
+  height: 120px;
+  object-fit: cover;
+  opacity: 0.2;
+  mask-image: linear-gradient(270deg, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.45) 60%, transparent 100%);
+  -webkit-mask-image: linear-gradient(270deg, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.45) 60%, transparent 100%);
+}
+
+.public-shell .pond-hero-sketch {
+  position: absolute;
+  bottom: 12px;
+  left: 290px;
+  width: clamp(150px, 16vw, 220px);
+  height: auto;
+  opacity: 0.22;
+  mix-blend-mode: multiply;
+  transform: rotate(-6deg);
+}
+
+.public-shell .pond-hero-tint {
+  bottom: 44px;
+  left: 368px;
+  width: 84px;
+  height: 46px;
+  background: rgba(155, 230, 207, 0.36);
+}
+
+.public-shell .hero-copy,
+.public-shell .coverflow {
+  position: relative;
+  z-index: 1;
+}
+
+.public-shell .hero-copy::before {
+  top: -32px;
+  width: 84px;
+  height: 5px;
+  background: linear-gradient(90deg, var(--pond-forest) 0 56%, var(--pond-lime) 56% 100%);
+}
+
+.public-shell .pond-hero-kicker-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.public-shell .pond-hero-swatch {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  object-fit: cover;
+  border: 1px solid rgba(23, 60, 43, 0.2);
+  border-radius: 0;
+}
+
+.public-shell .hero-copy .eyebrow {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 5px 10px;
+  border: 1px solid rgba(23, 60, 43, 0.16);
+  border-radius: 0;
+  background: var(--pond-cream);
+  color: var(--pond-forest);
+  font-family: var(--pond-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+}
+
+.public-shell .hero h1 {
+  font-family: var(--pond-serif);
+  font-size: clamp(3.3rem, 5.5vw, 5.25rem);
+  font-weight: 500;
+  line-height: 0.96;
+  letter-spacing: -0.03em;
+  color: var(--pond-forest);
+}
+
+.public-shell .pond-headline-mark {
+  position: relative;
+  display: inline-block;
+  isolation: isolate;
+  padding: 0 0.12em 0.04em;
+  margin-left: -0.06em;
+}
+
+.public-shell .pond-headline-block {
+  position: absolute;
+  inset: 0.12em 0 0.04em;
+  z-index: -1;
+  background: var(--pond-lime);
+  border-radius: 0;
+  transform-origin: left center;
+  animation: pond-block-snap 340ms cubic-bezier(0.2, 0.9, 0.25, 1) 100ms both;
+}
+
+.public-shell .pond-headline-em {
+  font-style: italic;
+  font-weight: 500;
+  color: var(--pond-forest);
+}
+
+.public-shell .hero-lead {
+  color: var(--pond-muted);
+  font-size: 1.03rem;
+  line-height: 1.66;
+}
+
+.public-shell .hero-actions .button-primary {
+  background: var(--pond-forest);
+  color: var(--pond-cream);
+}
+
+.public-shell .hero-actions .button-primary:hover {
+  background: #102b1f;
+}
+
+.public-shell .hero-actions .button-outline {
+  border-color: rgba(23, 60, 43, 0.34);
+  background: rgba(251, 254, 248, 0.9);
+  color: var(--pond-forest);
+}
+
+.public-shell .hero-actions .button-outline:hover {
+  border-color: var(--pond-forest);
+  background: var(--pond-lime-soft);
+}
+
+.public-shell .hero-actions .button-quiet {
+  color: var(--pond-forest);
+}
+
+/* Hero terms as compact Pond monospace micro-tags */
+.public-shell .hero-terms {
+  gap: 8px;
+  margin: 28px 0 0;
+  font-family: var(--pond-mono);
+  font-size: 0.69rem;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+}
+
+.public-shell .hero-terms li:not(:last-child)::after {
+  content: none;
+  margin: 0;
+}
+
+.public-shell .pond-term {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  isolation: isolate;
+  padding: 6px 11px;
+  border: 1px solid rgba(23, 60, 43, 0.2);
+  border-radius: 0;
+  color: var(--pond-forest);
+  line-height: 1.15;
+}
+
+.public-shell .pond-term-bg {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 0;
+  transform-origin: left center;
+  animation: pond-block-snap 240ms cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+
+.public-shell .pond-term-1 .pond-term-bg {
+  background: var(--pond-lime-soft);
+  animation-delay: 160ms;
+}
+
+.public-shell .pond-term-2 .pond-term-bg {
+  background: #d7f4e8;
+  animation-delay: 250ms;
+}
+
+.public-shell .pond-term-3 .pond-term-bg {
+  background: var(--pond-cream);
+  animation-delay: 340ms;
+}
+
+.public-shell .pond-term-label {
+  position: relative;
+  z-index: 1;
+}
+
+/* Hero handover carousel (visual harmony only — all motion/timings preserved) */
+.public-shell .coverflow-title {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  font-family: var(--pond-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--pond-forest);
+}
+
+.public-shell .pond-coverflow-dot {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  background: var(--pond-lime);
+  border: 1px solid var(--pond-forest);
+  border-radius: 0;
+}
+
+.public-shell .coverflow-step {
+  display: inline-block;
+  margin-bottom: 6px;
+  padding: 2px 7px;
+  border-radius: 0;
+  background: var(--pond-lime);
+  color: var(--pond-forest);
+  font-family: var(--pond-mono);
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.public-shell .coverflow-caption h3 {
+  font-family: var(--pond-serif);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+.public-shell .coverflow-rule {
+  background: var(--pond-lime);
+}
+
+.public-shell .coverflow-arrow {
+  border-color: rgba(23, 60, 43, 0.22);
+  background: var(--pond-surface);
+  color: var(--pond-forest);
+}
+
+.public-shell .coverflow-arrow:hover {
+  border-color: var(--pond-forest);
+  background: var(--pond-lime-soft);
+}
+
+.public-shell .coverflow-dot[aria-current="true"] span {
+  background: var(--pond-forest);
+}
+
+.public-shell .coverflow-toggle {
+  border: 1px solid rgba(23, 60, 43, 0.2);
+  border-radius: 0;
+  background: var(--pond-surface);
+  color: var(--pond-forest);
+  font-family: var(--pond-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.public-shell .coverflow-toggle:hover {
+  border-color: var(--pond-forest);
+  background: var(--pond-lime-soft);
+}
+
+/* Section 2: "One local marketplace. Two clear ways in." (MarketplacePaths) */
+.public-shell .marketplace-paths {
+  border-top: 1px solid var(--pond-line);
+}
+
+.public-shell .paths-heading .eyebrow {
+  display: inline-flex;
+  padding: 5px 10px;
+  border: 1px solid rgba(23, 60, 43, 0.16);
+  border-radius: 0;
+  background: var(--pond-lime-soft);
+  color: var(--pond-forest);
+  font-family: var(--pond-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.public-shell .paths-heading h2 {
+  font-family: var(--pond-serif);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  color: var(--pond-forest);
+}
+
+.public-shell .pond-paths-em {
+  font-style: italic;
+  font-weight: 500;
+  color: var(--pond-forest-soft);
+}
+
+.public-shell .paths-heading-aside > p {
+  color: var(--pond-muted);
+}
+
+.public-shell .paths-controls {
+  gap: 6px;
+  padding: 4px;
+  border: 1px solid rgba(23, 60, 43, 0.2);
+  border-radius: 0;
+  background: var(--pond-surface);
+}
+
+.public-shell .paths-control {
+  border-radius: 0;
+  font-family: var(--pond-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--pond-forest);
+}
+
+.public-shell .paths-control[aria-current="step"] {
+  background: var(--pond-forest);
+  color: var(--pond-cream);
+}
+
+.public-shell .paths-control[aria-current="step"] .paths-control-step {
+  color: var(--pond-lime);
+}
+
+.public-shell .path-stage {
+  border-color: rgba(23, 60, 43, 0.16);
+}
+
+.public-shell .path-copy {
+  position: relative;
+  overflow: hidden;
+  border-top: 0;
+  background: var(--pond-surface);
+}
+
+.public-shell .path-stage-sell .path-copy {
+  background: #f5faec;
+}
+
+.public-shell .path-copy > :not(.pond-path-decor) {
+  position: relative;
+  z-index: 1;
+}
+
+.public-shell .pond-path-decor {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.public-shell .pond-path-bar {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 6px;
+  display: block;
+}
+
+.public-shell .path-stage-buy .pond-path-bar {
+  background: linear-gradient(90deg, var(--pond-lime) 0 58%, var(--pond-mint) 58% 100%);
+}
+
+.public-shell .path-stage-sell .pond-path-bar {
+  background: linear-gradient(90deg, var(--pond-forest) 0 42%, var(--pond-lime-soft) 42% 82%, var(--pond-yellow) 82% 100%);
+}
+
+.public-shell .pond-path-sketch {
+  position: absolute;
+  height: auto;
+  opacity: 0.19;
+  mix-blend-mode: multiply;
+}
+
+.public-shell .path-stage-buy .pond-path-sketch-primary {
+  right: -12px;
+  bottom: -14px;
+  width: clamp(140px, 16vw, 210px);
+  transform: rotate(-5deg);
+}
+
+.public-shell .path-stage-buy .pond-path-sketch-secondary {
+  top: 18px;
+  right: 18px;
+  width: 108px;
+  opacity: 0.13;
+  transform: rotate(8deg);
+}
+
+.public-shell .path-stage-sell .pond-path-sketch-primary {
+  right: -10px;
+  bottom: -12px;
+  width: clamp(145px, 16vw, 212px);
+  transform: rotate(6deg);
+}
+
+.public-shell .path-stage-sell .pond-path-sketch-secondary {
+  top: 16px;
+  right: 16px;
+  width: 104px;
+  opacity: 0.13;
+  transform: rotate(-7deg);
+}
+
+.public-shell .pond-path-tint {
+  right: 26px;
+  bottom: 92px;
+  width: 78px;
+  height: 36px;
+}
+
+.public-shell .path-stage-buy .pond-path-tint {
+  background: rgba(155, 230, 207, 0.36);
+}
+
+.public-shell .path-stage-sell .pond-path-tint {
+  background: rgba(249, 237, 43, 0.28);
+}
+
+.public-shell .path-label {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 5px 10px;
+  border: 1px solid rgba(23, 60, 43, 0.18);
+  border-radius: 0;
+  font-family: var(--pond-mono);
+  font-size: 0.67rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--pond-forest);
+}
+
+.public-shell .path-stage-buy .path-label {
+  background: var(--pond-lime-soft);
+}
+
+.public-shell .path-stage-sell .path-label {
+  background: var(--pond-cream);
+}
+
+.public-shell .pond-path-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  pointer-events: none;
+}
+
+.public-shell .pond-path-chip {
+  padding: 3px 8px;
+  border: 1px solid rgba(23, 60, 43, 0.14);
+  border-radius: 0;
+  font-family: var(--pond-mono);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--pond-forest-soft);
+}
+
+.public-shell .path-stage-buy .pond-path-chip:first-child {
+  background: rgba(155, 230, 207, 0.42);
+}
+
+.public-shell .path-stage-buy .pond-path-chip:last-child {
+  background: rgba(244, 251, 239, 0.92);
+}
+
+.public-shell .path-stage-sell .pond-path-chip:first-child {
+  background: rgba(221, 245, 148, 0.56);
+}
+
+.public-shell .path-stage-sell .pond-path-chip:last-child {
+  background: rgba(247, 241, 229, 0.92);
+}
+
+.public-shell .path-copy h3 {
+  margin: 22px 0 12px;
+  font-family: var(--pond-serif);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  color: var(--pond-forest);
+}
+
+.public-shell .path-copy p {
+  color: var(--pond-muted);
+}
+
+.public-shell .path-stage-buy .button-primary {
+  background: var(--pond-forest);
+  color: var(--pond-cream);
+}
+
+.public-shell .path-stage-buy .button-primary:hover {
+  background: #102b1f;
+}
+
+.public-shell .path-stage-sell .button-outline {
+  border-color: var(--pond-forest);
+  background: var(--pond-lime-soft);
+  color: var(--pond-forest);
+}
+
+.public-shell .path-stage-sell .button-outline:hover {
+  background: var(--pond-lime);
+}
+
+/* Section 3: Marketplace Principles (5-slide editorial carousel + Demo finale) */
+.public-shell .mp {
+  position: relative;
+  overflow-x: clip;
+  border-top: 1px solid var(--pond-line);
+}
+
+.public-shell .pond-mp-decor {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.public-shell .pond-mp-linen-band {
+  position: absolute;
+  top: 22px;
+  left: 50%;
+  width: min(1080px, 94%);
+  height: 92px;
+  transform: translateX(-50%);
+  object-fit: cover;
+  opacity: 0.2;
+  mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.85) 18%, rgba(0, 0, 0, 0.85) 82%, transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.85) 18%, rgba(0, 0, 0, 0.85) 82%, transparent 100%);
+}
+
+.public-shell .pond-mp-books-sketch {
+  position: absolute;
+  top: 164px;
+  right: 0;
+  width: clamp(140px, 14vw, 200px);
+  height: auto;
+  opacity: 0.24;
+  mix-blend-mode: multiply;
+  transform: rotate(5deg);
+}
+
+.public-shell .pond-mp-tint {
+  top: 294px;
+  right: 18px;
+  width: 72px;
+  height: 36px;
+  background: rgba(155, 230, 207, 0.34);
+}
+
+.public-shell .mp-frame {
+  position: relative;
+  z-index: 1;
+}
+
+.public-shell .mp-viewport {
+  border: 1px solid rgba(23, 60, 43, 0.16);
+}
+
+.public-shell .mp-slide-access {
+  background: var(--pond-surface);
+}
+
+.public-shell .mp-slide-nearby {
+  background: var(--pond-canvas);
+}
+
+.public-shell .mp-slide-private {
+  background: var(--pond-canvas-soft);
+}
+
+/* Decorative Pond tag snap behind slide eyebrow & principle numbers */
+.public-shell .mp-cover-kicker,
+.public-shell .mp-num,
+.public-shell .pond-demo-kicker {
+  display: inline-flex;
+  align-items: center;
+  isolation: isolate;
+  padding: 0.45cqi 1.3cqi;
+  border-radius: 0;
+  font-family: var(--pond-mono);
+  font-weight: 700;
+  letter-spacing: 0.09em;
+}
+
+.public-shell .mp-num,
+.public-shell .pond-demo-kicker {
+  position: relative;
+}
+
+.public-shell .pond-mp-tag-bg {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 0;
+  transform-origin: left center;
+}
+
+.public-shell .mp-slide[data-current="true"] .pond-mp-tag-bg {
+  animation: pond-block-snap 280ms cubic-bezier(0.2, 0.9, 0.25, 1) 80ms both;
+}
+
+.public-shell .pond-mp-tag-text {
+  position: relative;
+  z-index: 1;
+}
+
+.public-shell .mp-cover-kicker {
+  color: var(--pond-forest);
+  border: 1px solid rgba(23, 60, 43, 0.2);
+}
+
+.public-shell .mp-cover-kicker .pond-mp-tag-bg {
+  background: var(--pond-lime-soft);
+}
+
+.public-shell .mp-cover-exchange {
+  color: var(--pond-espresso);
+}
+
+.public-shell .mp-principle[data-principle="access"] .mp-num {
+  color: var(--pond-forest);
+  border: 1px solid rgba(23, 60, 43, 0.2);
+}
+
+.public-shell .mp-principle[data-principle="access"] .pond-mp-tag-bg {
+  background: var(--pond-lime);
+}
+
+.public-shell .mp-principle[data-principle="nearby"] .mp-num {
+  color: var(--pond-forest);
+  border: 1px solid rgba(23, 60, 43, 0.2);
+}
+
+.public-shell .mp-principle[data-principle="nearby"] .pond-mp-tag-bg {
+  background: var(--pond-mint);
+}
+
+.public-shell .mp-principle[data-principle="private"] .mp-num {
+  color: var(--pond-forest);
+  border: 1px solid rgba(23, 60, 43, 0.2);
+}
+
+.public-shell .mp-principle[data-principle="private"] .pond-mp-tag-bg {
+  background: var(--pond-cream);
+}
+
+.public-shell .mp-principle-title h3 {
+  font-family: var(--pond-serif);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+}
+
+/* Slide 5: Demo Mode Finale — Pond deep forest + electric lime end-card look */
+.public-shell .mp-slide-demo {
+  position: relative;
+  overflow: hidden;
+  background: var(--pond-forest);
+  color: var(--pond-cream);
+}
+
+.public-shell .pond-demo-decor {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.public-shell .pond-demo-block-accent {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 1.1cqi;
+  min-height: 6px;
+  background: linear-gradient(90deg, var(--pond-lime) 0 42%, var(--pond-mint) 42% 68%, transparent 68% 100%);
+}
+
+.public-shell .pond-demo-tint {
+  position: absolute;
+  top: 9cqi;
+  right: 7cqi;
+  width: 14cqi;
+  height: 7cqi;
+  background: rgba(204, 251, 94, 0.12);
+  border: 1px solid rgba(204, 251, 94, 0.26);
+}
+
+.public-shell .pond-demo-swatch {
+  position: absolute;
+  top: 6.5cqi;
+  right: 17cqi;
+  width: 6.5cqi;
+  height: 6.5cqi;
+  min-width: 24px;
+  min-height: 24px;
+  object-fit: cover;
+  opacity: 0.78;
+  border: 1px solid rgba(247, 241, 229, 0.35);
+}
+
+.public-shell .mp-slide-demo > :not(.pond-demo-decor) {
+  position: relative;
+  z-index: 1;
+}
+
+.public-shell .mp-slide-demo .pond-demo-kicker {
+  color: var(--pond-forest);
+  margin-bottom: 2.2cqi;
+}
+
+.public-shell .mp-slide-demo .pond-demo-kicker .pond-mp-tag-bg {
+  background: var(--pond-lime);
+}
+
+.public-shell .mp-demo-title {
+  font-family: var(--pond-serif);
+  font-weight: 500;
+  color: var(--pond-cream);
+  letter-spacing: -0.025em;
+}
+
+.public-shell .mp-demo-note {
+  color: #d9e8dc;
+}
+
+.public-shell .mp-slide-demo .button-light {
+  background: var(--pond-lime);
+  color: var(--pond-forest);
+}
+
+.public-shell .mp-slide-demo .button-light:hover {
+  background: var(--pond-lime-soft);
+}
+
+.public-shell .mp-demo-loop {
+  stroke: var(--pond-cream);
+}
+
+.public-shell .mp-demo-brand {
+  color: var(--pond-lime-soft);
+}
+
+/* Principles carousel controls */
+.public-shell .mp-counter {
+  font-family: var(--pond-mono);
+  font-size: 0.74rem;
+  letter-spacing: 0.06em;
+  color: var(--pond-forest);
+}
+
+.public-shell .mp-counter-index {
+  display: inline-block;
+  padding: 2px 7px;
+  margin-right: 4px;
+  background: var(--pond-forest);
+  color: var(--pond-lime);
+  border-radius: 0;
+  font-family: var(--pond-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.public-shell .mp-counter-label {
+  text-transform: uppercase;
+  font-size: 0.68rem;
+  color: var(--pond-muted);
+}
+
+.public-shell .mp-dot[aria-current="true"] span {
+  background: var(--pond-forest);
+}
+
+.public-shell .mp-motion,
+.public-shell .mp-arrow {
+  border-color: rgba(23, 60, 43, 0.22);
+  background: var(--pond-surface);
+  color: var(--pond-forest);
+}
+
+.public-shell .mp-motion {
+  border-radius: 0;
+  font-family: var(--pond-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.public-shell .mp-motion:hover,
+.public-shell .mp-arrow:hover:not([aria-disabled="true"]) {
+  border-color: var(--pond-forest);
+  background: var(--pond-lime-soft);
+}
+
+/* Footer: calm Pond end-card nod */
+.public-shell .pond-footer {
+  position: relative;
+  overflow: hidden;
+  border-top: 1px solid var(--pond-line);
+  padding-block: 38px 46px;
+}
+
+.public-shell .pond-footer > :not(.pond-footer-decor) {
+  position: relative;
+  z-index: 1;
+}
+
+.public-shell .pond-footer-decor {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.public-shell .pond-footer-sketch {
+  position: absolute;
+  right: 196px;
+  bottom: -24px;
+  width: 120px;
+  height: auto;
+  opacity: 0.16;
+  mix-blend-mode: multiply;
+  transform: rotate(-6deg);
+}
+
+.public-shell .pond-footer-swatch {
+  position: absolute;
+  top: 14px;
+  left: 0;
+  width: 24px;
+  height: 6px;
+  object-fit: cover;
+  opacity: 0.72;
+}
+
+.public-shell .pond-footer-tagline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0;
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+
+.public-shell .pond-footer-block {
+  display: inline-block;
+  padding: 5px 11px;
+  border-radius: 0;
+}
+
+.public-shell .pond-footer-block-forest {
+  background: var(--pond-forest);
+  color: var(--pond-cream);
+  font-weight: 500;
+}
+
+.public-shell .pond-footer-block-lime {
+  background: var(--pond-lime-soft);
+  color: var(--pond-forest);
+  font-weight: 600;
+}
+
+.public-shell .pond-footer nav a {
+  font-family: var(--pond-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--pond-forest);
+}
+
+/* Responsive restraint so narrow viewports stay clean and within bounds */
+@media (max-width: 1180px) {
+  .public-shell .pond-mp-books-sketch,
+  .public-shell .pond-mp-tint {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .public-shell .pond-hero-sketch,
+  .public-shell .pond-hero-tint,
+  .public-shell .pond-path-sketch-secondary,
+  .public-shell .pond-footer-sketch {
+    display: none;
+  }
+
+  .public-shell .pond-hero-linen-band {
+    width: 100%;
+    height: 84px;
+    opacity: 0.14;
+  }
+}
+
+@media (max-width: 680px) {
+  .public-shell .hero h1 {
+    font-size: clamp(3rem, 13.5vw, 4.4rem);
+    line-height: 0.98;
+  }
+
+  .public-shell .pond-path-sketch-primary,
+  .public-shell .pond-path-tint,
+  .public-shell .pond-demo-tint,
+  .public-shell .pond-demo-swatch {
+    display: none;
+  }
+
+  .public-shell .pond-footer-tagline {
+    gap: 4px;
+  }
+}
+
+/* Reduced motion: disable all new Pond decorative animations immediately */
+@media (prefers-reduced-motion: reduce) {
+  .public-shell .pond-headline-block,
+  .public-shell .pond-term-bg,
+  .public-shell .mp-slide[data-current="true"] .pond-mp-tag-bg {
+    animation: none !important;
+    transform: none !important;
+  }
+}

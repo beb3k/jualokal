@@ -12,6 +12,9 @@ type PathStage = {
   alt: string;
   imagePosition: string;
   mediaSide: "left" | "right";
+  decorSketch: string;
+  decorSecondarySketch: string;
+  decorTags: readonly [string, string];
 };
 
 const pathStages: PathStage[] = [
@@ -27,6 +30,9 @@ const pathStages: PathStage[] = [
     alt: "Illustration of a woman in a forest-green overshirt smiling as she leafs through a secondhand book at a Bandung café table, more books stacked beside her coffee.",
     imagePosition: "40% 52%",
     mediaSide: "left",
+    decorSketch: "/landing/pond/sketch-handbag.png",
+    decorSecondarySketch: "/landing/pond/sketch-sneakers.png",
+    decorTags: ["Browse nearby", "Public meetup"],
   },
   {
     id: "sell",
@@ -40,6 +46,9 @@ const pathStages: PathStage[] = [
     alt: "Illustration of the same woman showing a secondhand camera to a man across a café table, with Bandung's hills behind them.",
     imagePosition: "62% 45%",
     mediaSide: "right",
+    decorSketch: "/landing/pond/sketch-cap.png",
+    decorSecondarySketch: "/landing/pond/sketch-dress.png",
+    decorTags: ["List item", "Private anchor"],
   },
 ];
 
@@ -135,7 +144,9 @@ export function MarketplacePaths() {
           <header className="paths-heading">
             <div>
               <p className="eyebrow">Choose your path</p>
-              <h2 id="marketplace-paths-title">One local marketplace. Two clear ways in.</h2>
+              <h2 id="marketplace-paths-title">
+                One local marketplace. <em className="pond-paths-em">Two clear ways in.</em>
+              </h2>
             </div>
             <div className="paths-heading-aside">
               <p>
@@ -189,7 +200,32 @@ export function MarketplacePaths() {
                   }}
                 >
                   <div className="path-panel path-copy" data-column={copySide}>
+                    <div aria-hidden="true" className="pond-path-decor">
+                      <span className="pond-path-bar" />
+                      <span className="pond-tint-block pond-path-tint" />
+                      <img
+                        alt=""
+                        className="pond-path-sketch pond-path-sketch-primary"
+                        decoding="async"
+                        loading="lazy"
+                        src={stage.decorSketch}
+                      />
+                      <img
+                        alt=""
+                        className="pond-path-sketch pond-path-sketch-secondary"
+                        decoding="async"
+                        loading="lazy"
+                        src={stage.decorSecondarySketch}
+                      />
+                    </div>
                     <span className="path-label">{stage.label}</span>
+                    <div aria-hidden="true" className="pond-path-chips">
+                      {stage.decorTags.map((tag) => (
+                        <span className="pond-path-chip" key={tag}>
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
                     <h3 id={`path-${stage.id}-title`}>{stage.title}</h3>
                     <p>{stage.description}</p>
                     <a className={`button ${stage.cta.variant}`} href={stage.cta.href}>

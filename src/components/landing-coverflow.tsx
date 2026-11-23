@@ -151,6 +151,7 @@ export function LandingCoverflow() {
       onKeyDown={handleKeyDown}
     >
       <h2 className="coverflow-title" id="coverflow-title">
+        <span aria-hidden="true" className="pond-coverflow-dot" />
         How a nearby handover works
       </h2>
 

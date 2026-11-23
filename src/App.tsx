@@ -51,9 +51,40 @@ function App() {
 
       <main id="top">
         <section className="hero">
+          <div aria-hidden="true" className="pond-hero-decor">
+            <img
+              alt=""
+              className="pond-hero-linen-band"
+              decoding="async"
+              src="/landing/pond/linen-band.png"
+            />
+            <img
+              alt=""
+              className="pond-hero-sketch"
+              decoding="async"
+              src="/landing/pond/sketch-camera.png"
+            />
+            <span className="pond-tint-block pond-hero-tint" />
+          </div>
+
           <div className="hero-copy">
-            <p className="eyebrow">Private by design · Bandung context</p>
-            <h1>Secondhand goods, handed over nearby.</h1>
+            <div className="pond-hero-kicker-row">
+              <img
+                alt=""
+                aria-hidden="true"
+                className="pond-hero-swatch"
+                decoding="async"
+                src="/landing/pond/linen-accent.png"
+              />
+              <p className="eyebrow">Private by design · Bandung context</p>
+            </div>
+            <h1>
+              Secondhand goods,{" "}
+              <span className="pond-headline-mark">
+                <span aria-hidden="true" className="pond-headline-block" />
+                <em className="pond-headline-em">handed over nearby.</em>
+              </span>
+            </h1>
             <p className="hero-lead">
               Jualokal is a private, hyperlocal marketplace for accountable people to buy
               and sell portable secondhand goods near home—without turning the neighbourhood
@@ -74,9 +105,18 @@ function App() {
               </a>
             </div>
             <ul className="hero-terms">
-              <li>Portable goods</li>
-              <li>Nearby handover</li>
-              <li>Protected location</li>
+              <li className="pond-term pond-term-1">
+                <span aria-hidden="true" className="pond-term-bg" />
+                <span className="pond-term-label">Portable goods</span>
+              </li>
+              <li className="pond-term pond-term-2">
+                <span aria-hidden="true" className="pond-term-bg" />
+                <span className="pond-term-label">Nearby handover</span>
+              </li>
+              <li className="pond-term pond-term-3">
+                <span aria-hidden="true" className="pond-term-bg" />
+                <span className="pond-term-label">Protected location</span>
+              </li>
             </ul>
           </div>
 
@@ -88,14 +128,37 @@ function App() {
         <MarketplacePrinciples onOpenDemo={openDemo} />
       </main>
 
-      <footer>
+      <footer className="pond-footer">
+        <div aria-hidden="true" className="pond-footer-decor">
+          <img
+            alt=""
+            className="pond-footer-sketch"
+            decoding="async"
+            loading="lazy"
+            src="/landing/pond/sketch-books-lamp.png"
+          />
+          <img
+            alt=""
+            className="pond-footer-swatch"
+            decoding="async"
+            loading="lazy"
+            src="/landing/pond/linen-accent.png"
+          />
+        </div>
         <a className="brand brand-footer" href="#top">
           <span className="brand-mark" aria-hidden="true">
             J
           </span>
           <span>jualokal</span>
         </a>
-        <p>Nearby secondhand handovers, designed around privacy.</p>
+        <p className="pond-footer-tagline">
+          <span className="pond-footer-block pond-footer-block-forest">
+            Nearby secondhand handovers,
+          </span>{" "}
+          <span className="pond-footer-block pond-footer-block-lime">
+            designed around privacy.
+          </span>
+        </p>
         <nav aria-label="Footer">
           <a href="https://github.com/beb3k/jualokal">GitHub</a>
           <a href="/terms">Terms</a>

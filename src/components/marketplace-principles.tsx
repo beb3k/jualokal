@@ -184,7 +184,10 @@ function PrincipleSlide({ principle }: { principle: Principle }) {
         ))}
       </div>
       <div className="mp-principle-title">
-        <p className="mp-num">{principle.number}</p>
+        <p className="mp-num">
+          <span aria-hidden="true" className="pond-mp-tag-bg" />
+          <span className="pond-mp-tag-text">{principle.number}</span>
+        </p>
         <h3>
           <MaskedLine>{principle.lines[0]}</MaskedLine> <MaskedLine>{principle.lines[1]}</MaskedLine>
         </h3>
@@ -399,6 +402,23 @@ export function MarketplacePrinciples({ onOpenDemo }: { onOpenDemo: () => void }
       className="mp"
       onKeyDown={handleKeyDown}
     >
+      <div aria-hidden="true" className="pond-mp-decor">
+        <img
+          alt=""
+          className="pond-mp-linen-band"
+          decoding="async"
+          loading="lazy"
+          src="/landing/pond/linen-band.png"
+        />
+        <img
+          alt=""
+          className="pond-mp-books-sketch"
+          decoding="async"
+          loading="lazy"
+          src="/landing/pond/sketch-books-lamp.png"
+        />
+        <span className="pond-tint-block pond-mp-tint" />
+      </div>
       <div className="mp-frame">
         <div
           aria-label="Slides"
@@ -437,7 +457,10 @@ export function MarketplacePrinciples({ onOpenDemo }: { onOpenDemo: () => void }
                 >
                   {kind === "cover" && (
                     <>
-                      <p className="eyebrow mp-cover-kicker">A more deliberate marketplace</p>
+                      <p className="eyebrow mp-cover-kicker">
+                        <span aria-hidden="true" className="pond-mp-tag-bg" />
+                        <span className="pond-mp-tag-text">A more deliberate marketplace</span>
+                      </p>
                       <h2 className="mp-cover-title" id="principles-title">
                         <MaskedLine className="mp-cover-local">Local</MaskedLine>{" "}
                         <MaskedLine className="mp-cover-exchange">exchange</MaskedLine>{" "}
@@ -503,8 +526,22 @@ export function MarketplacePrinciples({ onOpenDemo }: { onOpenDemo: () => void }
 
                   {kind === "demo" && (
                     <>
+                      <div aria-hidden="true" className="pond-demo-decor">
+                        <span className="pond-demo-block-accent" />
+                        <span className="pond-demo-tint" />
+                        <img
+                          alt=""
+                          className="pond-demo-swatch"
+                          decoding="async"
+                          loading="lazy"
+                          src="/landing/pond/linen-accent.png"
+                        />
+                      </div>
                       <div>
-                        <p className="eyebrow">Safe to explore</p>
+                        <p className="eyebrow pond-demo-kicker">
+                          <span aria-hidden="true" className="pond-mp-tag-bg" />
+                          <span className="pond-mp-tag-text">Safe to explore</span>
+                        </p>
                         <h3 className="mp-demo-title">
                           See the marketplace without sharing anything private.
                         </h3>
