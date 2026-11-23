@@ -3204,9 +3204,9 @@ footer nav a:hover {
   }
 }
 
-/* Split-panel stage sequence, driven by native document scroll through a bounded track. */
+/* Split-panel stage sequence, driven by native document scroll through a bounded track.
+   Width comes from the landing alignment grid below. */
 .marketplace-paths[data-mode="pinned"] {
-  width: min(1320px, calc(100% - 48px));
   padding: var(--jl-space-6) 0 0;
 }
 
@@ -7652,6 +7652,67 @@ textarea:focus-visible,
 
   .public-shell .pond-footer-tagline {
     gap: 4px;
+  }
+}
+
+/* ==========================================================================
+   Landing alignment grid
+   One desktop container for the header, hero, Buy/Sell section, principles
+   carousel and footer. It widens in steps and caps on very large screens.
+   Mobile and tablet keep their existing widths; the tokens live on
+   .public-shell so demo and member routes are untouched.
+   Intentional exceptions: the hero copy keeps a readable 32rem measure, the
+   square principles frame stays height-capped and centered, and the coverflow
+   stage centers its cards inside the wider column.
+   ========================================================================== */
+@media (min-width: 1024px) {
+  .public-shell {
+    --jl-landing-max: 1180px;
+    --jl-landing-gutter: 16px;
+  }
+
+  .public-shell .site-header,
+  .public-shell .hero,
+  .public-shell .marketplace-paths,
+  .public-shell .mp,
+  .public-shell .pond-footer {
+    width: min(var(--jl-landing-max), calc(100% - (var(--jl-landing-gutter) * 2)));
+    margin-inline: auto;
+  }
+}
+
+@media (min-width: 1280px) {
+  .public-shell {
+    --jl-landing-max: 1360px;
+    --jl-landing-gutter: clamp(32px, 2.5vw, 48px);
+  }
+
+  /* Extra room goes to the carousel side and the column gap, not the copy measure. */
+  .public-shell .hero {
+    grid-template-columns: minmax(0, 32rem) minmax(0, 1fr);
+    gap: clamp(56px, 5vw, 112px);
+  }
+
+  .public-shell .coverflow-controls {
+    gap: 8px 16px;
+    margin-top: 10px;
+  }
+}
+
+@media (min-width: 1440px) {
+  .public-shell {
+    --jl-landing-max: 1520px;
+    --jl-landing-gutter: clamp(40px, 2.5vw, 48px);
+  }
+
+  .public-shell .coverflow {
+    --coverflow-card-w: clamp(240px, 21vw, 320px);
+  }
+
+  /* On tall screens the square frame may grow, still inside its height cap. */
+  .public-shell .mp-frame {
+    width: min(100%, max(30rem, calc(100vh - 11rem)), 64rem);
+    width: min(100%, max(30rem, calc(100svh - 11rem)), 64rem);
   }
 }
 
