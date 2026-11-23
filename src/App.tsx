@@ -68,35 +68,24 @@ function App() {
           </div>
 
           <div className="hero-copy">
-            <div className="pond-hero-kicker-row">
-              <img
-                alt=""
-                aria-hidden="true"
-                className="pond-hero-swatch"
-                decoding="async"
-                src="/landing/pond/linen-accent.png"
-              />
-              <p className="eyebrow">Private by design · Bandung context</p>
-            </div>
             <h1>
-              Secondhand goods,{" "}
+              Buy and sell secondhand items{" "}
               <span className="pond-headline-mark">
                 <span aria-hidden="true" className="pond-headline-block" />
-                <em className="pond-headline-em">handed over nearby.</em>
+                <em className="pond-headline-em">near you.</em>
               </span>
             </h1>
             <p className="hero-lead">
-              Jualokal is a private, hyperlocal marketplace for accountable people to buy
-              and sell portable secondhand goods near home—without turning the neighbourhood
-              into a public catalogue.
+              Jualokal is a marketplace for secondhand items. Buy or sell things you can
+              carry, then meet nearby to hand them over. Your home address stays private.
             </p>
             <div className="hero-actions">
               <a className="button button-primary" href="/register">
-                See listing
+                Join Jualokal
                 <span aria-hidden="true">→</span>
               </a>
               <button className="button button-outline" onClick={openDemo} type="button">
-                Explore Demo Mode
+                Open the demo
                 <span aria-hidden="true">↗</span>
               </button>
               <a className="button button-quiet" href="/login">
@@ -107,7 +96,7 @@ function App() {
             <ul className="hero-terms">
               <li className="pond-term pond-term-1">
                 <span aria-hidden="true" className="pond-term-bg" />
-                <span className="pond-term-label">Portable goods</span>
+                <span className="pond-term-label">Secondhand items</span>
               </li>
               <li className="pond-term pond-term-2">
                 <span aria-hidden="true" className="pond-term-bg" />
@@ -115,7 +104,7 @@ function App() {
               </li>
               <li className="pond-term pond-term-3">
                 <span aria-hidden="true" className="pond-term-bg" />
-                <span className="pond-term-label">Protected location</span>
+                <span className="pond-term-label">Private address</span>
               </li>
             </ul>
           </div>
@@ -153,10 +142,10 @@ function App() {
         </a>
         <p className="pond-footer-tagline">
           <span className="pond-footer-block pond-footer-block-forest">
-            Nearby secondhand handovers,
+            Buy and sell secondhand items nearby.
           </span>{" "}
           <span className="pond-footer-block pond-footer-block-lime">
-            designed around privacy.
+            Your home address stays private.
           </span>
         </p>
         <nav aria-label="Footer">

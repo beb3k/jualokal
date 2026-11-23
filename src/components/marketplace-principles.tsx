@@ -83,22 +83,22 @@ const principles: Principle[] = [
   {
     id: "access",
     number: "01",
-    lines: ["Accountable", "access"],
-    copy: "Registration begins publicly. Marketplace details wait behind verification.",
+    lines: ["Verified", "access"],
+    copy: "You register first. Listings open after we verify your account.",
     pieces: ["browsing"],
   },
   {
     id: "nearby",
     number: "02",
-    lines: ["Neighbourhood", "scale"],
-    copy: "Portable goods move through short, in-person handovers—not delivery.",
+    lines: ["Nearby", "handovers"],
+    copy: "You buy and sell nearby. You hand items over in person. There is no delivery.",
     pieces: ["street", "walk", "finds", "cafe"],
   },
   {
     id: "private",
     number: "03",
-    lines: ["Location stays", "protected"],
-    copy: "People can meet nearby without publishing where a seller lives.",
+    lines: ["Your address", "stays private"],
+    copy: "Meet nearby. Buyers see the handover point, not your home address.",
     pieces: ["boundary", "meetup", "cafe"],
   },
 ];
@@ -459,15 +459,15 @@ export function MarketplacePrinciples({ onOpenDemo }: { onOpenDemo: () => void }
                     <>
                       <p className="eyebrow mp-cover-kicker">
                         <span aria-hidden="true" className="pond-mp-tag-bg" />
-                        <span className="pond-mp-tag-text">A more deliberate marketplace</span>
+                        <span className="pond-mp-tag-text">Your local secondhand marketplace</span>
                       </p>
                       <h2 className="mp-cover-title" id="principles-title">
-                        <MaskedLine className="mp-cover-local">Local</MaskedLine>{" "}
-                        <MaskedLine className="mp-cover-exchange">exchange</MaskedLine>{" "}
-                        <MaskedLine className="mp-cover-rest">without public exposure.</MaskedLine>
+                        <MaskedLine className="mp-cover-local">Good</MaskedLine>{" "}
+                        <MaskedLine className="mp-cover-exchange">finds,</MaskedLine>{" "}
+                        <MaskedLine className="mp-cover-rest">close to home.</MaskedLine>
                       </h2>
                       <img
-                        alt="Illustration of a smiling woman in a green overshirt sitting cross-legged on a cream plinth, pointing down."
+                        alt="Illustration of a smiling woman in a green overshirt sitting cross-legged on a cream plinth, pointing down at a moving strip of photos."
                         className="mp-cover-layer mp-cover-master"
                         decoding="async"
                         draggable={false}
@@ -517,7 +517,12 @@ export function MarketplacePrinciples({ onOpenDemo }: { onOpenDemo: () => void }
                         src={`${ASSET_DIR}/2-master-cover-cutout.webp`}
                         width={COVER_SIZE}
                       />
-                      <p className="mp-cover-note">Three principles, then a fictional demo.</p>
+                      <p className="mp-cover-note">
+                        <span className="mp-cover-privacy">
+                          Your home address stays private.
+                        </span>
+                        <span className="mp-cover-closing">Buy and sell nearby.</span>
+                      </p>
                       <svg aria-hidden="true" className="mp-cover-arrow" viewBox="0 0 100 40">
                         <path d="M0 20H96M78 4l18 16-18 16" />
                       </svg>
@@ -540,15 +545,15 @@ export function MarketplacePrinciples({ onOpenDemo }: { onOpenDemo: () => void }
                       <div>
                         <p className="eyebrow pond-demo-kicker">
                           <span aria-hidden="true" className="pond-mp-tag-bg" />
-                          <span className="pond-mp-tag-text">Safe to explore</span>
+                          <span className="pond-mp-tag-text">Try the demo</span>
                         </p>
                         <h3 className="mp-demo-title">
-                          See the marketplace without sharing anything private.
+                          Explore Jualokal with made-up accounts.
                         </h3>
                       </div>
                       <p className="mp-demo-note">
-                        Demo Mode uses isolated fictional accounts, listings, locations, and
-                        transaction history. Nothing shown is real marketplace activity.
+                        The demo uses fictional accounts, listings, locations, and activity.
+                        Nothing in it is real.
                       </p>
                       <div className="mp-demo-actions">
                         <span className="mp-demo-cta">

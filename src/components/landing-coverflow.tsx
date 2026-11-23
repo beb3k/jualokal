@@ -12,30 +12,31 @@ type JourneySlide = {
 
 const journeySlides: JourneySlide[] = [
   {
-    step: "01 · Access",
-    title: "Browse from home",
-    description: "Registration is public. Listings open once you become a Verified Member.",
+    step: "01 · Join",
+    title: "Create your account",
+    description: "Anyone can register. Listings open after we verify your account.",
     image: "/landing/journey-1-browse-from-home.png",
     alt: "Illustration of a woman at her desk at home, smiling at her phone, with Bandung rooftops and hills through the window.",
   },
   {
-    step: "02 · Nearby",
-    title: "Find what's close",
-    description: "Portable secondhand goods, shown only as Under 1 km or 1–2 km away.",
+    step: "02 · Browse",
+    title: "Find items nearby",
+    description: "See secondhand items near you. We show distance as under 1 km or 1–2 km.",
     image: "/landing/journey-2-find-nearby.png",
     alt: "Illustration of the same woman walking a hillside neighbourhood street with her phone, as nearby books, a desk lamp, and a tote bag appear beside her.",
   },
   {
-    step: "03 · Handover",
-    title: "Hand it over in person",
-    description: "Meet at an outdoor Handover Point the seller chooses near home—no delivery.",
+    step: "03 · Hand over",
+    title: "Meet in person",
+    description:
+      "Meet at an outdoor handover point. The seller picks a place near home. There is no delivery.",
     image: "/landing/journey-3-in-person-handover.png",
     alt: "Illustration of two women at an outdoor café table handing over a stack of books and a tote bag.",
   },
   {
-    step: "04 · Privacy",
-    title: "Home stays private",
-    description: "Arrange a nearby handover without publicly exposing the seller's home address.",
+    step: "04 · Stay private",
+    title: "Your address stays private",
+    description: "Buyers see the handover point, not your home address.",
     image: "/landing/journey-4-home-stays-private.png",
     alt: "Illustration of a phone showing a book listing and a map with a café handover pin, while the house icon stays locked.",
   },
@@ -143,18 +144,13 @@ export function LandingCoverflow() {
 
   return (
     <section
-      aria-labelledby="coverflow-title"
+      aria-label="Buying and selling nearby"
       aria-roledescription="carousel"
       className="coverflow"
       onBlur={handleBlur}
       onFocus={handleFocus}
       onKeyDown={handleKeyDown}
     >
-      <h2 className="coverflow-title" id="coverflow-title">
-        <span aria-hidden="true" className="pond-coverflow-dot" />
-        How a nearby handover works
-      </h2>
-
       <div
         aria-live={playing && !reducedMotion ? "off" : "polite"}
         className="coverflow-stage"
@@ -198,18 +194,18 @@ export function LandingCoverflow() {
 
       <div className="coverflow-controls">
         <button
-          aria-label="Previous step"
+          aria-label="Previous slide"
           className="coverflow-arrow coverflow-arrow-prev"
           onClick={() => goTo(current - 1)}
           type="button"
         >
           <ChevronLeft aria-hidden="true" />
         </button>
-        <div aria-label="Choose a step" className="coverflow-dots" role="group">
+        <div aria-label="Choose a slide" className="coverflow-dots" role="group">
           {journeySlides.map((slide, index) => (
             <button
               aria-current={index === current ? "true" : undefined}
-              aria-label={`Show step ${index + 1} of ${total}: ${slide.title}`}
+              aria-label={`Show slide ${index + 1} of ${total}: ${slide.title}`}
               className="coverflow-dot"
               key={slide.image}
               onClick={() => goTo(index)}
@@ -220,7 +216,7 @@ export function LandingCoverflow() {
           ))}
         </div>
         <button
-          aria-label="Next step"
+          aria-label="Next slide"
           className="coverflow-arrow coverflow-arrow-next"
           onClick={() => goTo(current + 1)}
           type="button"

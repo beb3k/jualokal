@@ -2750,33 +2750,6 @@ footer nav a:hover {
   min-width: 0;
 }
 
-.coverflow-title {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  margin: 0 0 18px;
-  color: var(--jl-color-accent-ink);
-  font-family: var(--jl-font-sans);
-  font-size: 0.72rem;
-  font-weight: 850;
-  letter-spacing: 0.16em;
-  line-height: 1.2;
-  text-transform: uppercase;
-}
-
-.coverflow-title::before,
-.coverflow-title::after {
-  width: 36px;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--jl-color-accent));
-  content: "";
-}
-
-.coverflow-title::after {
-  background: linear-gradient(90deg, var(--jl-color-accent), transparent);
-}
-
 .coverflow-stage {
   position: relative;
   display: flex;
@@ -3070,10 +3043,15 @@ footer nav a:hover {
 
 .paths-heading {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: end;
   gap: 24px clamp(32px, 6vw, 96px);
   margin-bottom: var(--jl-space-6);
+}
+
+/* The aside holds the Buy/Sell tabs and exists only while the stages are pinned. */
+.paths-heading[data-has-aside="true"] {
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
 }
 
 .paths-heading h2 {
@@ -3089,13 +3067,6 @@ footer nav a:hover {
   display: grid;
   justify-items: start;
   gap: 18px;
-}
-
-.paths-heading-aside p {
-  max-width: 460px;
-  margin-bottom: 0;
-  color: var(--jl-color-muted);
-  line-height: 1.7;
 }
 
 .paths-controls {
@@ -3265,11 +3236,6 @@ footer nav a:hover {
   line-height: 1;
 }
 
-.marketplace-paths[data-mode="pinned"] .paths-heading-aside p {
-  font-size: 0.95rem;
-  line-height: 1.6;
-}
-
 .marketplace-paths[data-mode="pinned"] .paths-stages {
   position: relative;
   display: block;
@@ -3338,6 +3304,13 @@ footer nav a:hover {
 
 .marketplace-paths[data-mode="pinned"][data-ready="true"] .path-panel {
   transition: transform 1000ms cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+/* Promote the two sliding panels ahead of the first state change. Without this
+   the compositor builds the layer on the first transition frame, which reads as
+   a hitch at the start of the slide. */
+.marketplace-paths[data-mode="pinned"] .path-panel {
+  will-change: transform;
 }
 
 /* Marketplace principles and demo invitation: a square editorial carousel.
@@ -3495,10 +3468,12 @@ footer nav a:hover {
   transition-delay: 160ms;
 }
 
+/* Above the cutout so the strip crosses in front of the figure, starting just
+   below the fingertip in the artwork (45.1% of the canvas height). */
 .mp-band {
   position: absolute;
-  z-index: 2;
-  top: 49%;
+  z-index: 4;
+  top: 46.5%;
   right: 0;
   left: 0;
   height: 19%;
@@ -3543,6 +3518,20 @@ footer nav a:hover {
   text-align: right;
   text-wrap: balance;
   pointer-events: none;
+}
+
+.mp-cover-note span {
+  display: block;
+}
+
+.mp-cover-privacy {
+  font-weight: 650;
+}
+
+.mp-cover-closing {
+  margin-top: 0.8cqi;
+  color: var(--jl-color-brand);
+  font-weight: 800;
 }
 
 .mp-cover-arrow {
@@ -4081,7 +4070,8 @@ footer nav a:hover {
 
   .mp-cover-note {
     right: 4cqi;
-    bottom: 9cqi;
+    /* Two extra copy lines sit above the arrow, so lift the block clear of it. */
+    bottom: 13cqi;
   }
 
   .mp-cover-arrow {
@@ -6851,38 +6841,6 @@ textarea:focus-visible,
   background: linear-gradient(90deg, var(--pond-forest) 0 56%, var(--pond-lime) 56% 100%);
 }
 
-.public-shell .pond-hero-kicker-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 20px;
-}
-
-.public-shell .pond-hero-swatch {
-  width: 22px;
-  height: 22px;
-  flex: none;
-  object-fit: cover;
-  border: 1px solid rgba(23, 60, 43, 0.2);
-  border-radius: 0;
-}
-
-.public-shell .hero-copy .eyebrow {
-  display: inline-flex;
-  align-items: center;
-  margin: 0;
-  padding: 5px 10px;
-  border: 1px solid rgba(23, 60, 43, 0.16);
-  border-radius: 0;
-  background: var(--pond-cream);
-  color: var(--pond-forest);
-  font-family: var(--pond-mono);
-  font-size: 0.68rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  line-height: 1.2;
-}
-
 .public-shell .hero h1 {
   font-family: var(--pond-serif);
   font-size: clamp(3.3rem, 5.5vw, 5.25rem);
@@ -7003,28 +6961,6 @@ textarea:focus-visible,
 }
 
 /* Hero handover carousel (visual harmony only — all motion/timings preserved) */
-.public-shell .coverflow-title {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  font-family: var(--pond-mono);
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--pond-forest);
-}
-
-.public-shell .pond-coverflow-dot {
-  width: 9px;
-  height: 9px;
-  flex: none;
-  background: var(--pond-lime);
-  border: 1px solid var(--pond-forest);
-  border-radius: 0;
-}
-
 .public-shell .coverflow-step {
   display: inline-block;
   margin-bottom: 6px;
@@ -7079,22 +7015,9 @@ textarea:focus-visible,
   background: var(--pond-lime-soft);
 }
 
-/* Section 2: "One local marketplace. Two clear ways in." (MarketplacePaths) */
+/* Section 2: "One marketplace. Buy or sell." (MarketplacePaths) */
 .public-shell .marketplace-paths {
   border-top: 1px solid var(--pond-line);
-}
-
-.public-shell .paths-heading .eyebrow {
-  display: inline-flex;
-  padding: 5px 10px;
-  border: 1px solid rgba(23, 60, 43, 0.16);
-  border-radius: 0;
-  background: var(--pond-lime-soft);
-  color: var(--pond-forest);
-  font-family: var(--pond-mono);
-  font-size: 0.68rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
 }
 
 .public-shell .paths-heading h2 {
@@ -7108,10 +7031,6 @@ textarea:focus-visible,
   font-style: italic;
   font-weight: 500;
   color: var(--pond-forest-soft);
-}
-
-.public-shell .paths-heading-aside > p {
-  color: var(--pond-muted);
 }
 
 .public-shell .paths-controls {

@@ -24,7 +24,7 @@ const pathStages: PathStage[] = [
     label: "Buyer · included with membership",
     title: "Buy nearby",
     description:
-      "Discover portable secondhand goods, inspect the full listing, and complete a protected in-person handover.",
+      "Find secondhand items near you. Read the full listing. Then meet in person for a protected handover.",
     cta: { label: "Join Jualokal to buy", href: "/register", variant: "button-primary" },
     image: "/landing/path-1-buy-nearby.webp",
     alt: "Illustration of a woman in a forest-green overshirt smiling as she leafs through a secondhand book at a Bandung café table, more books stacked beside her coffee.",
@@ -32,7 +32,7 @@ const pathStages: PathStage[] = [
     mediaSide: "left",
     decorSketch: "/landing/pond/sketch-handbag.png",
     decorSecondarySketch: "/landing/pond/sketch-sneakers.png",
-    decorTags: ["Browse nearby", "Public meetup"],
+    decorTags: ["Browse nearby", "Meet in public"],
   },
   {
     id: "sell",
@@ -40,7 +40,7 @@ const pathStages: PathStage[] = [
     label: "Seller · activated separately",
     title: "Sell nearby",
     description:
-      "Join as a member first, then activate selling while keeping your exact Home Anchor private.",
+      "Join as a member first. Then activate selling. Your exact home location stays private.",
     cta: { label: "Join Jualokal to sell", href: "/register", variant: "button-outline" },
     image: "/landing/path-2-sell-nearby.webp",
     alt: "Illustration of the same woman showing a secondhand camera to a man across a café table, with Bandung's hills behind them.",
@@ -48,7 +48,7 @@ const pathStages: PathStage[] = [
     mediaSide: "right",
     decorSketch: "/landing/pond/sketch-cap.png",
     decorSecondarySketch: "/landing/pond/sketch-dress.png",
-    decorTags: ["List item", "Private anchor"],
+    decorTags: ["List your item", "Private address"],
   },
 ];
 
@@ -73,6 +73,20 @@ export function MarketplacePaths() {
   const stageRefs = useRef<(HTMLElement | null)[]>([]);
   const controlRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const focusedStage = useRef<number | null>(null);
+
+  // An inactive stage starts visibility:hidden and its artwork is lazy, so the
+  // browser defers that work until the slide begins and the first frames pay for
+  // it. Warm every stage image while the section is still off-screen instead.
+  useEffect(() => {
+    for (const stage of stageRefs.current) {
+      for (const image of stage?.querySelectorAll("img") ?? []) {
+        image.loading = "eager";
+        const warm = () => void image.decode?.().catch(() => {});
+        if (image.complete) warm();
+        else image.addEventListener("load", warm, { once: true });
+      }
+    }
+  }, []);
 
   useEffect(() => {
     const query = window.matchMedia(PINNED_QUERY);
@@ -141,19 +155,12 @@ export function MarketplacePaths() {
     >
       <div className="paths-track" ref={trackRef} style={{ "--path-count": total } as CSSProperties}>
         <div className="paths-sticky" ref={stickyRef}>
-          <header className="paths-heading">
-            <div>
-              <p className="eyebrow">Choose your path</p>
-              <h2 id="marketplace-paths-title">
-                One local marketplace. <em className="pond-paths-em">Two clear ways in.</em>
-              </h2>
-            </div>
-            <div className="paths-heading-aside">
-              <p>
-                Every participant begins with accountable membership. Selling becomes available
-                through a separate Seller Activation step.
-              </p>
-              {pinned && (
+          <header className="paths-heading" data-has-aside={pinned ? "true" : undefined}>
+            <h2 id="marketplace-paths-title">
+              One marketplace. <em className="pond-paths-em">Buy or sell.</em>
+            </h2>
+            {pinned && (
+              <div className="paths-heading-aside">
                 <div aria-label="Marketplace path stages" className="paths-controls" role="group">
                   {pathStages.map((stage, index) => (
                     <button
@@ -173,8 +180,8 @@ export function MarketplacePaths() {
                     </button>
                   ))}
                 </div>
-              )}
-            </div>
+              </div>
+            )}
           </header>
 
           <div className="paths-stages">
