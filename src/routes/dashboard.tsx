@@ -11,6 +11,7 @@ import {
   getCurrentMember,
   signOut,
 } from "@/utils/auth";
+import { getSellerListings } from "@/utils/seller";
 
 export const Route = createFileRoute("/dashboard")({
   validateSearch: (search: Record<string, unknown>): { mode?: "buy" | "sell" } => ({
@@ -19,7 +20,11 @@ export const Route = createFileRoute("/dashboard")({
   beforeLoad: async () => {
     const member = await getCurrentMember();
     if (member === null) throw redirect({ to: "/login" });
-    return { member };
+    const initialListings =
+      member.identityVerified && member.seller.sellerActivated
+        ? await getSellerListings()
+        : [];
+    return { member, initialListings };
   },
   component: DashboardPage,
 });
@@ -42,7 +47,7 @@ async function endAuthenticatedSession() {
 }
 
 function DashboardPage() {
-  const { member } = Route.useRouteContext();
+  const { member, initialListings } = Route.useRouteContext();
   const { mode } = Route.useSearch();
 
   if (member.restricted) return <RestrictedMemberStage />;
@@ -56,7 +61,9 @@ function DashboardPage() {
     <VerifiedMemberExperience
       buyerTier={buyerTierLabels[member.buyerTier]}
       differentPartnerCount={member.transactionPartnerCount}
-      initialSellerActivationOpen={mode === "sell"}
+      initialListings={initialListings}
+      initialSeller={member.seller}
+      initialSellerActivationOpen={mode === "sell" && !member.seller.sellerActivated}
       onExit={endAuthenticatedSession}
       profilePictureAdded={member.profilePicturePath !== null}
       publicIdentity={publicIdentity}

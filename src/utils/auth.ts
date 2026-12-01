@@ -9,6 +9,11 @@ import {
   memberProfileRef,
 } from "./firebase.server";
 import type { BuyerTier, MemberProfile } from "./firebase.server";
+import {
+  isValidMapPoint,
+  normalizeSellerTier,
+  type SellerProfileState,
+} from "@/seller-domain";
 
 const SESSION_COOKIE = "__session";
 const SESSION_LIFETIME_MS = 5 * 24 * 60 * 60 * 1000;
@@ -50,6 +55,7 @@ type CurrentMemberBase = {
   transactionPartnerCount: number;
   buyerTier: BuyerTier;
   restricted: boolean;
+  seller: SellerProfileState;
 };
 
 type CurrentMember =
@@ -195,6 +201,21 @@ export const getCurrentMember = createServerFn({ method: "GET" }).handler(
       transactionPartnerCount: profile.transaction_partner_count,
       buyerTier: profile.buyer_tier,
       restricted: profile.is_restricted,
+      seller: {
+        sellerActivated: Boolean(profile.seller_activated),
+        sellerTier: normalizeSellerTier(profile.seller_tier),
+        satisfiedTransactionsCount:
+          typeof profile.satisfied_transactions_count === "number" &&
+          Number.isFinite(profile.satisfied_transactions_count)
+            ? profile.satisfied_transactions_count
+            : 0,
+        homeAnchor: isValidMapPoint(profile.home_anchor) ? profile.home_anchor : null,
+        publicLocation: isValidMapPoint(profile.public_location) ? profile.public_location : null,
+        homeAnchorAddress:
+          typeof profile.home_anchor_address === "string" ? profile.home_anchor_address : null,
+        homeAnchorLandmark:
+          typeof profile.home_anchor_landmark === "string" ? profile.home_anchor_landmark : null,
+      },
     };
 
     if (profile.identity_verification_status === "unverified") {
