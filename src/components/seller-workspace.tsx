@@ -141,6 +141,9 @@ export function SellerWorkspace({
   } | null>(null);
 
   const [listings, setListings] = useState<SellerListingItem[]>(initialListings);
+  useEffect(() => {
+    setListings(initialListings);
+  }, [initialListings]);
   const [createFormOpen, setCreateFormOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState<SellerListingCategory>(SELLER_LISTING_CATEGORIES[0]);

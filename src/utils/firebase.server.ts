@@ -69,6 +69,13 @@ export type MarketplaceOrderDocument = {
   payment_method: PaymentMethod;
   escrow_status: EscrowStatus;
   status: OrderStatus;
+  handover_point: MapPoint | null;
+  handover_address: string | null;
+  handover_landmark: string | null;
+  handover_time: string | null;
+  accepted_at: Timestamp | null;
+  completed_at: Timestamp | null;
+  buyer_satisfied: boolean;
   created_at: Timestamp;
   updated_at: Timestamp;
 };

@@ -8916,3 +8916,298 @@ textarea:focus-visible,
   font-weight: 700;
   color: #173c2b;
 }
+
+/* ==========================================================================
+   Checkpoint 4: Seller-Grouped Buyer Pin, Orders Workspace, Stepper & COD Map
+   ========================================================================== */
+
+.buyer-seller-pin {
+  border: 1.5px solid #173c2b;
+  border-radius: 999px;
+  padding: 5px 12px;
+  background: #fffdf8;
+  color: #173c2b;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(10, 27, 19, 0.22);
+  transition: transform 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.buyer-seller-pin:hover,
+.buyer-seller-pin.is-selected {
+  background: #173c2b;
+  color: #fffdf8;
+  border-color: #fffdf8;
+  transform: scale(1.06);
+  z-index: 4;
+}
+
+.handover-pin-invalid {
+  background: #b91c1c;
+  color: #ffffff;
+  border: 2px solid #ffffff;
+  cursor: grab;
+}
+
+.handover-map-stage {
+  position: relative;
+  width: 100%;
+  background: #e3e8d8;
+  overflow: hidden;
+}
+
+.handover-map-picker {
+  height: clamp(320px, 46svh, 460px);
+  border-bottom: 1px solid rgba(23, 60, 43, 0.14);
+}
+
+@media (min-width: 1024px) {
+  .handover-map-picker {
+    height: 100%;
+    border-bottom: 0;
+    border-right: 1px solid rgba(23, 60, 43, 0.14);
+  }
+}
+
+.handover-map-viewer {
+  height: 260px;
+  border-radius: 14px;
+  border: 1px solid rgba(23, 60, 43, 0.14);
+}
+
+.handover-missing-anchor {
+  padding: 32px 24px;
+  display: grid;
+  place-items: center;
+  gap: 12px;
+  text-align: center;
+  color: #365043;
+}
+
+.orders-page-main {
+  width: min(1080px, calc(100% - 32px));
+  margin: 24px auto 48px;
+  display: grid;
+  gap: 18px;
+}
+
+.orders-page-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.orders-page-header h1 {
+  margin: 4px 0 0;
+  font-size: clamp(1.5rem, 2.5vw, 2rem);
+  color: #17251e;
+}
+
+.orders-page-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.orders-filter-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(255, 253, 248, 0.9);
+  border: 1px solid rgba(23, 60, 43, 0.14);
+}
+
+.orders-filter-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 999px;
+  padding: 6px 12px;
+  background: transparent;
+  color: #365043;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.orders-filter-tab.is-active {
+  background: #173c2b;
+  color: #fffdf8;
+}
+
+.orders-cards-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+}
+
+.order-full-card {
+  gap: 16px;
+}
+
+.order-card-item {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.order-stepper {
+  list-style: none;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #faf7f0;
+  border: 1px solid rgba(23, 60, 43, 0.1);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 639px) {
+  .order-stepper {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.order-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: #6b7d73;
+  font-weight: 600;
+}
+
+.order-step-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: #e5ebe6;
+  color: #495b51;
+}
+
+.order-step.is-done {
+  color: #173c2b;
+}
+
+.order-step.is-done .order-step-dot {
+  background: #173c2b;
+  color: #ffffff;
+}
+
+.order-step.is-current {
+  color: #17251e;
+  font-weight: 800;
+}
+
+.order-step.is-current .order-step-dot {
+  background: #d97706;
+  color: #ffffff;
+}
+
+.cod-distance-indicator {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.cod-distance-indicator.is-valid {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+}
+
+.cod-distance-indicator.is-invalid {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+}
+
+.order-action-box,
+.order-info-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 14px;
+  border-radius: 12px;
+  background: #f5f9f6;
+  border: 1px solid rgba(23, 60, 43, 0.14);
+}
+
+.order-handover-section {
+  display: grid;
+  gap: 14px;
+}
+
+.order-handover-details {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 12px;
+  background: #faf7f0;
+  border: 1px solid rgba(23, 60, 43, 0.14);
+}
+
+.order-handover-address {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #17251e;
+  line-height: 1.45;
+}
+
+.order-handover-time {
+  margin: 0;
+  font-size: 0.86rem;
+  color: #173c2b;
+}
+
+.order-buyer-confirm-box {
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(23, 60, 43, 0.12);
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
+.order-completed-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+  font-size: 0.85rem;
+}
+
+.order-completed-banner p {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+}

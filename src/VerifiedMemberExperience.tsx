@@ -2,8 +2,11 @@ import { useState } from "react";
 
 import { isActiveOrderStatus, type MarketplaceOrderItem } from "@/buyer-domain";
 import { BuyerWorkspace } from "@/components/buyer-workspace";
+import { OrdersWorkspace } from "@/components/orders-workspace";
 import { SellerWorkspace } from "@/components/seller-workspace";
 import type { SellerListingItem, SellerProfileState } from "@/seller-domain";
+import { getCurrentMember } from "@/utils/auth";
+import { getMyOrders } from "@/utils/buyer";
 import { completeSellerActivation, getSellerListings } from "@/utils/seller";
 
 type VerifiedMemberExperienceProps = {
@@ -135,8 +138,7 @@ function VerifiedMemberExperience({
   const [sellerState, setSellerState] = useState<SellerProfileState>(initialSeller);
   const [sellerListings, setSellerListings] = useState<SellerListingItem[]>(initialListings);
   const [orders, setOrders] = useState<MarketplaceOrderItem[]>(initialOrders);
-  const [buyerInitialPanel, setBuyerInitialPanel] = useState<"browse" | "orders">("browse");
-  const [activeView, setActiveView] = useState<"buyer" | "seller" | "member">(() => {
+  const [activeView, setActiveView] = useState<"buyer" | "seller" | "orders" | "member">(() => {
     if (initialMode === "buy") return "buyer";
     if (initialSeller.sellerActivated) return "seller";
     return "buyer";
@@ -189,22 +191,58 @@ function VerifiedMemberExperience({
     }
   }
 
+  async function openOrdersView() {
+    setActiveView("orders");
+    const freshOrders = await getMyOrders().catch(() => null);
+    if (freshOrders) setOrders(freshOrders);
+  }
+
+  async function openSellerView() {
+    setActiveView("seller");
+    const [freshMember, freshListings, freshOrders] = await Promise.all([
+      getCurrentMember().catch(() => null),
+      getSellerListings().catch(() => null),
+      getMyOrders().catch(() => null),
+    ]);
+    if (freshMember) setSellerState(freshMember.seller);
+    if (freshListings) setSellerListings(freshListings);
+    if (freshOrders) setOrders(freshOrders);
+  }
+
   if (sellerActivated && activeView === "seller") {
     return (
       <SellerWorkspace
         activeOrderCount={activeOrderCount}
         initialListings={sellerListings}
-        onOpenBuyerMode={() => {
-          setBuyerInitialPanel("browse");
-          setActiveView("buyer");
-        }}
+        onOpenBuyerMode={() => setActiveView("buyer")}
         onOpenBuyerView={() => setActiveView("member")}
-        onOpenOrders={() => {
-          setBuyerInitialPanel("orders");
-          setActiveView("buyer");
-        }}
+        onOpenOrders={() => void openOrdersView()}
         onSellerChange={setSellerState}
         onSignOut={handleSignOut}
+        publicIdentity={publicIdentity}
+        seller={sellerState}
+        signingOut={signingOut}
+        signOutError={signOutError}
+      />
+    );
+  }
+
+  if (activeView === "orders") {
+    return (
+      <OrdersWorkspace
+        onOpenBuyerMode={() => setActiveView("buyer")}
+        onOpenProfile={() => setActiveView("member")}
+        onOpenSellerMode={sellerActivated ? () => void openSellerView() : undefined}
+        onOrdersChange={setOrders}
+        onSellerTierProgressUpdate={(nextTier, satisfiedCount) =>
+          setSellerState((current) => ({
+            ...current,
+            sellerTier: nextTier,
+            satisfiedTransactionsCount: satisfiedCount,
+          }))
+        }
+        onSignOut={handleSignOut}
+        orders={orders}
         publicIdentity={publicIdentity}
         seller={sellerState}
         signingOut={signingOut}
@@ -217,11 +255,11 @@ function VerifiedMemberExperience({
     return (
       <>
         <BuyerWorkspace
-          initialPanel={buyerInitialPanel}
           initialSearchCenter={sellerState.homeAnchor ?? sellerState.publicLocation}
+          onOpenOrders={() => void openOrdersView()}
           onOpenProfile={() => setActiveView("member")}
           onOpenSellerMode={
-            sellerActivated ? () => setActiveView("seller") : undefined
+            sellerActivated ? () => void openSellerView() : undefined
           }
           onOrdersChange={setOrders}
           onSignOut={handleSignOut}
@@ -280,10 +318,7 @@ function VerifiedMemberExperience({
           <div className="member-hero-actions">
             <button
               className="button member-hero-cta"
-              onClick={() => {
-                setBuyerInitialPanel("browse");
-                setActiveView("buyer");
-              }}
+              onClick={() => setActiveView("buyer")}
               type="button"
             >
               Buka Peta Buyer (10 km)
@@ -291,7 +326,7 @@ function VerifiedMemberExperience({
             {sellerActivated ? (
               <button
                 className="button member-hero-cta"
-                onClick={() => setActiveView("seller")}
+                onClick={() => void openSellerView()}
                 type="button"
               >
                 Buka Seller Map Workspace

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -16,6 +16,7 @@ import {
   formatEscrowStatusLabel,
   formatOrderStatusLabel,
   formatPaymentMethodLabel,
+  groupListingsBySeller,
   isActiveOrderStatus,
   PAYMENT_METHODS,
   type MarketplaceOrderItem,
@@ -29,11 +30,11 @@ import { DISCOVERY_CATEGORIES, type DiscoveryCategory } from "@/discovery";
 import { formatRupiah } from "@/format";
 import type { MapPoint } from "@/map-points";
 import { getSellerTierLabel } from "@/seller-domain";
-import { createBuyerOrder, getMyOrders, getNearbyActiveListings } from "@/utils/buyer";
+import { createBuyerOrder, getNearbyActiveListings } from "@/utils/buyer";
 
 const DEFAULT_SEARCH_CENTER: MapPoint = { lat: -6.9175, lng: 107.6191 };
 
-type PanelView = "browse" | "detail" | "checkout" | "confirmation" | "orders";
+type PanelView = "browse" | "seller" | "detail" | "checkout" | "confirmation";
 
 type BuyerWorkspaceProps = {
   publicIdentity: string;
@@ -41,7 +42,7 @@ type BuyerWorkspaceProps = {
   initialSearchCenter?: MapPoint | null;
   orders: MarketplaceOrderItem[];
   onOrdersChange: (nextOrders: MarketplaceOrderItem[]) => void;
-  initialPanel?: "browse" | "orders";
+  onOpenOrders: () => void;
   onOpenSellerMode?: () => void;
   onOpenProfile: () => void;
   onSignOut: () => Promise<void>;
@@ -55,7 +56,7 @@ export function BuyerWorkspace({
   initialSearchCenter,
   orders,
   onOrdersChange,
-  initialPanel = "browse",
+  onOpenOrders,
   onOpenSellerMode,
   onOpenProfile,
   onSignOut,
@@ -73,15 +74,19 @@ export function BuyerWorkspace({
   const [loadingListings, setLoadingListings] = useState(true);
   const [listingsError, setListingsError] = useState<string | null>(null);
 
-  const [panelView, setPanelView] = useState<PanelView>(initialPanel);
+  const [panelView, setPanelView] = useState<PanelView>("browse");
+  const [selectedSellerId, setSelectedSellerId] = useState<string | null>(null);
   const [selectedListingId, setSelectedListingId] = useState<string | null>(null);
+  const [detailReturnView, setDetailReturnView] = useState<"browse" | "seller">("browse");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("qris");
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [latestOrder, setLatestOrder] = useState<MarketplaceOrderItem | null>(null);
-  const [refreshingOrders, setRefreshingOrders] = useState(false);
 
   const activeOrderCount = orders.filter((order) => isActiveOrderStatus(order.status)).length;
+  const sellerGroups = useMemo(() => groupListingsBySeller(listings), [listings]);
+  const selectedSellerGroup =
+    sellerGroups.find((group) => group.sellerId === selectedSellerId) ?? null;
   const selectedListing = listings.find((item) => item.id === selectedListingId) ?? null;
 
   const loadNearbyListings = useCallback(
@@ -111,31 +116,26 @@ export function BuyerWorkspace({
     setSearchLabel(
       label ?? `Koordinat ${nextPoint.lat.toFixed(4)}, ${nextPoint.lng.toFixed(4)}`,
     );
-    if (panelView === "detail" || panelView === "checkout") {
+    if (panelView === "seller" || panelView === "detail" || panelView === "checkout") {
       setPanelView("browse");
+      setSelectedSellerId(null);
       setSelectedListingId(null);
     }
   }
 
-  function handleSelectListing(listingId: string) {
-    setSelectedListingId(listingId);
+  function handleSelectSeller(sellerId: string) {
+    setSelectedSellerId(sellerId);
+    setSelectedListingId(null);
+    setCheckoutError(null);
+    setPanelView("seller");
+  }
+
+  function handleSelectListing(listing: NearbyListingItem, fromView: "browse" | "seller") {
+    setSelectedSellerId(listing.sellerId);
+    setSelectedListingId(listing.id);
+    setDetailReturnView(fromView);
     setCheckoutError(null);
     setPanelView("detail");
-  }
-
-  async function handleRefreshOrders() {
-    setRefreshingOrders(true);
-    try {
-      const fresh = await getMyOrders();
-      onOrdersChange(fresh);
-    } finally {
-      setRefreshingOrders(false);
-    }
-  }
-
-  function openOrdersPanel() {
-    setPanelView("orders");
-    void handleRefreshOrders();
   }
 
   async function handlePayAndLockOrder() {
@@ -183,7 +183,9 @@ export function BuyerWorkspace({
               className="buyer-category-select"
               onChange={(event) => {
                 setCategory(event.target.value as DiscoveryCategory);
-                if (panelView !== "orders") setPanelView("browse");
+                setPanelView("browse");
+                setSelectedSellerId(null);
+                setSelectedListingId(null);
               }}
               value={category}
             >
@@ -198,14 +200,8 @@ export function BuyerWorkspace({
 
         <div className="seller-ws-header-end">
           <button
-            className={
-              panelView === "orders"
-                ? "button button-compact buyer-header-orders is-active"
-                : "button button-compact button-outline buyer-header-orders"
-            }
-            onClick={() =>
-              panelView === "orders" ? setPanelView("browse") : openOrdersPanel()
-            }
+            className="button button-compact button-outline buyer-header-orders"
+            onClick={onOpenOrders}
             type="button"
           >
             <Package aria-hidden="true" className="size-4" />
@@ -255,11 +251,12 @@ export function BuyerWorkspace({
 
       <main aria-label="Buyer Discovery Workspace" className="seller-workspace-main">
         <BuyerDiscoveryMap
-          listings={listings}
           onChangeCenter={handleChangeCenter}
-          onSelectListing={handleSelectListing}
+          onSelectSeller={handleSelectSeller}
           searchCenter={searchCenter}
-          selectedListingId={selectedListingId}
+          selectedSellerId={selectedSellerId}
+          sellerGroups={sellerGroups}
+          totalListingsCount={listings.length}
         />
 
         <div className="seller-workspace-panel">
@@ -271,7 +268,7 @@ export function BuyerWorkspace({
                   <h1>
                     {loadingListings
                       ? "Mencari barang di sekitar…"
-                      : `${listings.length} barang aktif terdekat`}
+                      : `${listings.length} barang dari ${sellerGroups.length} Seller`}
                   </h1>
                   <p className="seller-helper-text">
                     <MapPin aria-hidden="true" className="seller-inline-icon" /> {searchLabel}
@@ -322,7 +319,7 @@ export function BuyerWorkspace({
                     <li key={item.id}>
                       <button
                         className="seller-listing-card buyer-listing-card-btn"
-                        onClick={() => handleSelectListing(item.id)}
+                        onClick={() => handleSelectListing(item, "browse")}
                         type="button"
                       >
                         <div className="seller-listing-thumb">
@@ -361,18 +358,96 @@ export function BuyerWorkspace({
             </section>
           ) : null}
 
+          {panelView === "seller" && selectedSellerGroup ? (
+            <section aria-label="Profil dan Barang Seller" className="seller-panel-card">
+              <button
+                className="buyer-back-btn"
+                onClick={() => {
+                  setPanelView("browse");
+                  setSelectedSellerId(null);
+                }}
+                type="button"
+              >
+                <ArrowLeft aria-hidden="true" className="size-4" />
+                Semua barang terdekat
+              </button>
+
+              <div className="buyer-detail-seller-box">
+                <div>
+                  <p className="eyebrow">Profil Seller</p>
+                  <h1 style={{ margin: "4px 0 0", fontSize: "1.25rem" }}>
+                    {selectedSellerGroup.sellerPublicIdentity}
+                  </h1>
+                  <p className="seller-helper-text" style={{ marginTop: 4 }}>
+                    {selectedSellerGroup.listings.length} barang aktif tersedia di area ini
+                  </p>
+                </div>
+                <div className="buyer-detail-badges">
+                  <span className="buyer-tier-pill">
+                    {getSellerTierLabel(selectedSellerGroup.sellerTier)}
+                  </span>
+                  <span className="buyer-distance-pill">
+                    <MapPin aria-hidden="true" className="seller-inline-icon" />{" "}
+                    {formatDistanceKm(selectedSellerGroup.distanceKm)}
+                  </span>
+                  {selectedSellerGroup.isOwnSeller ? (
+                    <span className="buyer-own-pill">Akun Anda</span>
+                  ) : null}
+                </div>
+              </div>
+
+              <ul className="seller-listings-grid">
+                {selectedSellerGroup.listings.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      className="seller-listing-card buyer-listing-card-btn"
+                      onClick={() => handleSelectListing(item, "seller")}
+                      type="button"
+                    >
+                      <div className="seller-listing-thumb">
+                        {item.photoDataUrl ? (
+                          <img alt={`Foto ${item.title}`} src={item.photoDataUrl} />
+                        ) : (
+                          <span aria-hidden="true">
+                            <ImageIcon className="seller-inline-icon" /> Tanpa foto
+                          </span>
+                        )}
+                      </div>
+                      <div className="seller-listing-body">
+                        <div className="seller-listing-topline">
+                          <Badge>{item.category}</Badge>
+                          <span className="seller-condition-pill">{item.condition}</span>
+                        </div>
+                        <h3>{item.title}</h3>
+                        <p className="seller-listing-price">{formatRupiah(item.priceIdr)}</p>
+                        <p className="seller-listing-desc">{item.description}</p>
+                      </div>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
           {panelView === "detail" && selectedListing ? (
             <section aria-label="Detail Barang" className="seller-panel-card">
               <button
                 className="buyer-back-btn"
                 onClick={() => {
-                  setPanelView("browse");
                   setSelectedListingId(null);
+                  if (detailReturnView === "seller" && selectedSellerGroup) {
+                    setPanelView("seller");
+                  } else {
+                    setSelectedSellerId(null);
+                    setPanelView("browse");
+                  }
                 }}
                 type="button"
               >
                 <ArrowLeft aria-hidden="true" className="size-4" />
-                Kembali ke daftar barang
+                {detailReturnView === "seller" && selectedSellerGroup
+                  ? `Kembali ke barang ${selectedSellerGroup.sellerPublicIdentity}`
+                  : "Kembali ke daftar barang"}
               </button>
 
               <div className="buyer-detail-photo">
@@ -423,7 +498,8 @@ export function BuyerWorkspace({
                 <ShieldCheck aria-hidden="true" className="seller-inline-icon" />
                 <p>
                   Lokasi di peta adalah <strong>area publik perkiraan</strong> Seller. Titik
-                  ketemuan resmi akan disepakati setelah pembayaran Escrow terkunci.
+                  ketemuan COD resmi akan ditentukan Seller (dalam 4 km) setelah pembayaran Escrow
+                  terkunci.
                 </p>
               </div>
 
@@ -592,7 +668,7 @@ export function BuyerWorkspace({
               </div>
 
               <div className="buyer-checkout-actions">
-                <Button className="w-full" onClick={openOrdersPanel} size="lg" type="button">
+                <Button className="w-full" onClick={onOpenOrders} size="lg" type="button">
                   Lihat Daftar Orders
                 </Button>
                 <Button
@@ -604,87 +680,6 @@ export function BuyerWorkspace({
                   Kembali Eksplorasi Peta
                 </Button>
               </div>
-            </section>
-          ) : null}
-
-          {panelView === "orders" ? (
-            <section aria-label="Daftar Orders" className="seller-panel-card">
-              <div className="seller-panel-heading">
-                <div>
-                  <button
-                    className="buyer-back-btn"
-                    onClick={() => setPanelView("browse")}
-                    type="button"
-                  >
-                    <ArrowLeft aria-hidden="true" className="size-4" />
-                    Kembali ke Peta
-                  </button>
-                  <p className="eyebrow" style={{ marginTop: 8 }}>
-                    Pesanan Anda
-                  </p>
-                  <h1>Orders ({orders.length})</h1>
-                </div>
-                <button
-                  className="seller-copy-btn"
-                  disabled={refreshingOrders}
-                  onClick={() => void handleRefreshOrders()}
-                  type="button"
-                >
-                  <RefreshCw aria-hidden="true" className="seller-inline-icon" />
-                  {refreshingOrders ? "Memuat…" : "Refresh"}
-                </button>
-              </div>
-
-              {orders.length === 0 ? (
-                <div className="seller-empty-listings">
-                  <p>
-                    Belum ada pesanan aktif. Pilih barang di peta untuk mulai bertransaksi dengan
-                    Escrow Jualokal.
-                  </p>
-                </div>
-              ) : (
-                <ul className="seller-listings-grid">
-                  {orders.map((order) => (
-                    <li className="seller-listing-card" key={order.id}>
-                      <div className="seller-listing-thumb">
-                        {order.listingSnapshot.photoDataUrl ? (
-                          <img
-                            alt={`Foto ${order.listingSnapshot.title}`}
-                            src={order.listingSnapshot.photoDataUrl}
-                          />
-                        ) : (
-                          <span aria-hidden="true">
-                            <ImageIcon className="seller-inline-icon" /> Tanpa foto
-                          </span>
-                        )}
-                      </div>
-                      <div className="seller-listing-body">
-                        <div className="seller-listing-topline">
-                          <Badge>
-                            {order.role === "buyer" ? "Pembelian" : "Pesanan Masuk"}
-                          </Badge>
-                          <span className="seller-condition-pill">
-                            {formatOrderStatusLabel(order.status)}
-                          </span>
-                        </div>
-                        <h3>{order.listingSnapshot.title}</h3>
-                        <p className="seller-listing-price">
-                          {formatRupiah(order.listingSnapshot.priceIdr)}
-                        </p>
-                        <p className="seller-helper-text">
-                          {order.role === "buyer" ? "Seller" : "Buyer"}:{" "}
-                          <strong>{order.counterpartyName}</strong> ·{" "}
-                          {formatPaymentMethodLabel(order.paymentMethod)}
-                        </p>
-                        <p className="buyer-escrow-pill">
-                          <ShieldCheck aria-hidden="true" className="seller-inline-icon" />{" "}
-                          {formatEscrowStatusLabel(order.escrowStatus)}
-                        </p>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
             </section>
           ) : null}
         </div>

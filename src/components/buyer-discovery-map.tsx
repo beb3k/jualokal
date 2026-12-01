@@ -12,7 +12,7 @@ import type { FeatureCollection } from "geojson";
 
 import {
   BUYER_DISCOVERY_RADIUS_KM,
-  type NearbyListingItem,
+  type SellerMapGroup,
 } from "@/buyer-domain";
 import { circleRing, type MapPoint } from "@/map-points";
 
@@ -98,17 +98,6 @@ function createRadiusGeoJson(center: MapPoint): FeatureCollection {
   };
 }
 
-function formatCompactPrice(priceIdr: number): string {
-  if (priceIdr >= 1_000_000) {
-    const jt = priceIdr / 1_000_000;
-    return `Rp ${jt % 1 === 0 ? jt.toFixed(0) : jt.toFixed(1).replace(".", ",")}jt`;
-  }
-  if (priceIdr >= 1_000) {
-    return `Rp ${Math.round(priceIdr / 1_000)}rb`;
-  }
-  return `Rp ${priceIdr}`;
-}
-
 function createCenterPinElement() {
   const el = document.createElement("div");
   el.className = "buyer-center-pin";
@@ -119,28 +108,30 @@ function createCenterPinElement() {
 
 type BuyerDiscoveryMapProps = {
   searchCenter: MapPoint;
-  listings: NearbyListingItem[];
-  selectedListingId: string | null;
+  sellerGroups: SellerMapGroup[];
+  totalListingsCount: number;
+  selectedSellerId: string | null;
   onChangeCenter: (point: MapPoint, label?: string) => void;
-  onSelectListing: (listingId: string) => void;
+  onSelectSeller: (sellerId: string) => void;
 };
 
 export function BuyerDiscoveryMap({
   searchCenter,
-  listings,
-  selectedListingId,
+  sellerGroups,
+  totalListingsCount,
+  selectedSellerId,
   onChangeCenter,
-  onSelectListing,
+  onSelectSeller,
 }: BuyerDiscoveryMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const maplibreRef = useRef<typeof import("maplibre-gl") | null>(null);
   const centerMarkerRef = useRef<MapLibreMarker | null>(null);
-  const listingMarkersRef = useRef<MapLibreMarker[]>([]);
+  const sellerMarkersRef = useRef<MapLibreMarker[]>([]);
   const onChangeCenterRef = useRef(onChangeCenter);
-  const onSelectListingRef = useRef(onSelectListing);
+  const onSelectSellerRef = useRef(onSelectSeller);
   onChangeCenterRef.current = onChangeCenter;
-  onSelectListingRef.current = onSelectListing;
+  onSelectSellerRef.current = onSelectSeller;
 
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
@@ -288,8 +279,8 @@ export function BuyerDiscoveryMap({
       resizeObserver?.disconnect();
       centerMarkerRef.current?.remove();
       centerMarkerRef.current = null;
-      for (const marker of listingMarkersRef.current) marker.remove();
-      listingMarkersRef.current = [];
+      for (const marker of sellerMarkersRef.current) marker.remove();
+      sellerMarkersRef.current = [];
       map?.remove();
       mapRef.current = null;
       maplibreRef.current = null;
@@ -323,50 +314,50 @@ export function BuyerDiscoveryMap({
     const maplibre = maplibreRef.current;
     if (!map || !maplibre || !mapReady) return;
 
-    for (const marker of listingMarkersRef.current) {
+    for (const marker of sellerMarkersRef.current) {
       marker.remove();
     }
-    listingMarkersRef.current = [];
+    sellerMarkersRef.current = [];
 
-    for (const item of listings) {
+    for (const group of sellerGroups) {
       const button = document.createElement("button");
       button.type = "button";
       button.className =
-        item.id === selectedListingId
-          ? "buyer-listing-pin is-selected"
-          : "buyer-listing-pin";
+        group.sellerId === selectedSellerId
+          ? "buyer-seller-pin is-selected"
+          : "buyer-seller-pin";
       button.setAttribute(
         "aria-label",
-        `${item.title}, ${formatCompactPrice(item.priceIdr)}, sekitar ${item.distanceKm.toFixed(1)} km`,
+        `Seller ${group.sellerPublicIdentity}, ${group.listings.length} barang aktif, sekitar ${group.distanceKm.toFixed(1)} km`,
       );
-      button.textContent = formatCompactPrice(item.priceIdr);
+      button.textContent = group.sellerPublicIdentity;
       button.addEventListener("click", (event) => {
         event.stopPropagation();
         setResultsOpen(false);
-        onSelectListingRef.current(item.id);
+        onSelectSellerRef.current(group.sellerId);
       });
 
       const marker = new maplibre.Marker({
         element: button,
         anchor: "bottom",
       })
-        .setLngLat([item.publicLocation.lng, item.publicLocation.lat])
+        .setLngLat([group.publicLocation.lng, group.publicLocation.lat])
         .addTo(map);
 
-      listingMarkersRef.current.push(marker);
+      sellerMarkersRef.current.push(marker);
     }
-  }, [listings, selectedListingId, mapReady]);
+  }, [sellerGroups, selectedSellerId, mapReady]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mapReady || !selectedListingId) return;
-    const target = listings.find((item) => item.id === selectedListingId);
+    if (!map || !mapReady || !selectedSellerId) return;
+    const target = sellerGroups.find((group) => group.sellerId === selectedSellerId);
     if (!target) return;
     map.easeTo({
       center: [target.publicLocation.lng, target.publicLocation.lat],
       duration: 380,
     });
-  }, [selectedListingId, listings, mapReady]);
+  }, [selectedSellerId, sellerGroups, mapReady]);
 
   function selectSearchResult(result: SearchResult) {
     skipNextSearchRef.current = true;
@@ -458,7 +449,8 @@ export function BuyerDiscoveryMap({
         </div>
 
         <span className="seller-map-hint">
-          Radius {BUYER_DISCOVERY_RADIUS_KM} km · {listings.length} barang ditemukan · Klik pin atau geser area di peta
+          Radius {BUYER_DISCOVERY_RADIUS_KM} km · {sellerGroups.length} seller ({totalListingsCount}{" "}
+          barang) · Klik pin Seller untuk melihat barangnya
         </span>
 
         {!mapReady && !mapError ? (

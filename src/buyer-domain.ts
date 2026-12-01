@@ -7,6 +7,31 @@ import type {
 } from "./seller-domain";
 
 export const BUYER_DISCOVERY_RADIUS_KM = 10;
+export const COD_HANDOVER_MAX_RADIUS_KM = 4;
+
+export const HANDOVER_TIME_SLOTS = [
+  "08:00",
+  "08:30",
+  "09:00",
+  "09:30",
+  "10:00",
+  "10:30",
+  "11:00",
+  "11:30",
+  "12:00",
+  "12:30",
+  "13:00",
+  "13:30",
+  "14:00",
+  "14:30",
+  "15:00",
+  "15:30",
+  "16:00",
+  "16:30",
+  "17:00",
+  "17:30",
+  "18:00",
+] as const;
 
 export const PAYMENT_METHODS = [
   {
@@ -27,7 +52,11 @@ export const PAYMENT_METHODS = [
 ] as const;
 
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number]["id"];
-export type OrderStatus = "awaiting_seller" | "scheduled" | "completed" | "cancelled";
+export type OrderStatus =
+  | "awaiting_seller"
+  | "handover_scheduled"
+  | "completed"
+  | "cancelled";
 export type EscrowStatus = "held" | "released" | "refunded";
 
 export type NearbyListingItem = {
@@ -45,6 +74,16 @@ export type NearbyListingItem = {
   publicLocation: MapPoint;
   distanceKm: number;
   createdAtMs: number;
+};
+
+export type SellerMapGroup = {
+  sellerId: string;
+  sellerPublicIdentity: string;
+  sellerTier: SellerTier;
+  isOwnSeller: boolean;
+  publicLocation: MapPoint;
+  distanceKm: number;
+  listings: NearbyListingItem[];
 };
 
 export type MarketplaceOrderSnapshot = {
@@ -66,6 +105,13 @@ export type MarketplaceOrderItem = {
   paymentMethod: PaymentMethod;
   escrowStatus: EscrowStatus;
   status: OrderStatus;
+  handoverPoint: MapPoint | null;
+  handoverAddress: string | null;
+  handoverLandmark: string | null;
+  handoverTime: string | null;
+  acceptedAtMs: number | null;
+  completedAtMs: number | null;
+  buyerSatisfied: boolean;
   createdAtMs: number;
 };
 
@@ -89,6 +135,55 @@ export function formatDistanceKm(distanceKm: number): string {
   return `${distanceKm.toFixed(1).replace(".", ",")} km`;
 }
 
+export function groupListingsBySeller(listings: NearbyListingItem[]): SellerMapGroup[] {
+  const bySeller = new Map<string, SellerMapGroup>();
+  for (const item of listings) {
+    const existing = bySeller.get(item.sellerId);
+    if (!existing) {
+      bySeller.set(item.sellerId, {
+        sellerId: item.sellerId,
+        sellerPublicIdentity: item.sellerPublicIdentity,
+        sellerTier: item.sellerTier,
+        isOwnSeller: item.isOwnListing,
+        publicLocation: item.publicLocation,
+        distanceKm: item.distanceKm,
+        listings: [item],
+      });
+    } else {
+      existing.listings.push(item);
+      if (item.distanceKm < existing.distanceKm) {
+        existing.distanceKm = item.distanceKm;
+      }
+    }
+  }
+
+  return Array.from(bySeller.values()).sort((a, b) => a.distanceKm - b.distanceKm);
+}
+
+export function computeSellerTierFromSatisfiedCount(satisfiedCount: number): SellerTier {
+  if (satisfiedCount >= 5) return "trusted";
+  if (satisfiedCount >= 2) return "verified";
+  return "basic";
+}
+
+export function isValidHandoverTimeWib(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(trimmed);
+  if (!match) return false;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const totalMinutes = hours * 60 + minutes;
+  return totalMinutes >= 8 * 60 && totalMinutes <= 18 * 60;
+}
+
+export function normalizeOrderStatus(value: unknown): OrderStatus {
+  if (value === "handover_scheduled" || value === "scheduled") return "handover_scheduled";
+  if (value === "completed") return "completed";
+  if (value === "cancelled") return "cancelled";
+  return "awaiting_seller";
+}
+
 export function isValidPaymentMethod(value: unknown): value is PaymentMethod {
   return value === "qris" || value === "virtual_account" || value === "e_wallet";
 }
@@ -100,20 +195,20 @@ export function formatPaymentMethodLabel(method: PaymentMethod): string {
 }
 
 export function formatOrderStatusLabel(status: OrderStatus): string {
-  if (status === "awaiting_seller") return "Menunggu Konfirmasi Seller";
-  if (status === "scheduled") return "Jadwal Ketemuan Disepakati";
+  if (status === "awaiting_seller") return "Menunggu Seller";
+  if (status === "handover_scheduled") return "Titik COD Dijadwalkan";
   if (status === "completed") return "Selesai";
   return "Dibatalkan";
 }
 
 export function formatEscrowStatusLabel(status: EscrowStatus): string {
   if (status === "held") return "Escrow Ditahan Aman";
-  if (status === "released") return "Dana Diteruskan ke Seller";
+  if (status === "released") return "Dana Dicairkan ke Seller";
   return "Dana Dikembalikan";
 }
 
 export function isActiveOrderStatus(status: OrderStatus): boolean {
-  return status === "awaiting_seller" || status === "scheduled";
+  return status === "awaiting_seller" || status === "handover_scheduled";
 }
 
 export type BuyerCategoryFilter = DiscoveryCategory;

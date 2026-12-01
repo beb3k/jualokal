@@ -16,10 +16,10 @@ import {
   BUYER_DISCOVERY_RADIUS_KM,
   haversineDistanceKm,
   isValidPaymentMethod,
+  normalizeOrderStatus,
   type EscrowStatus,
   type MarketplaceOrderItem,
   type NearbyListingItem,
-  type OrderStatus,
   type PaymentMethod,
 } from "@/buyer-domain";
 import { DISCOVERY_CATEGORIES, type DiscoveryCategory } from "@/discovery";
@@ -290,6 +290,13 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
             payment_method: data.paymentMethod,
             escrow_status: "held",
             status: "awaiting_seller",
+            handover_point: null,
+            handover_address: null,
+            handover_landmark: null,
+            handover_time: null,
+            accepted_at: null,
+            completed_at: null,
+            buyer_satisfied: false,
             created_at: FieldValue.serverTimestamp(),
             updated_at: FieldValue.serverTimestamp(),
           });
@@ -311,6 +318,13 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
             paymentMethod: data.paymentMethod,
             escrowStatus: "held",
             status: "awaiting_seller",
+            handoverPoint: null,
+            handoverAddress: null,
+            handoverLandmark: null,
+            handoverTime: null,
+            acceptedAtMs: null,
+            completedAtMs: null,
+            buyerSatisfied: false,
             createdAtMs: nowMs,
           };
           return item;
@@ -395,7 +409,16 @@ export const getMyOrders = createServerFn({ method: "GET" }).handler(
       },
       paymentMethod: isValidPaymentMethod(raw.payment_method) ? raw.payment_method : "qris",
       escrowStatus: (raw.escrow_status ?? "held") as EscrowStatus,
-      status: (raw.status ?? "awaiting_seller") as OrderStatus,
+      status: normalizeOrderStatus(raw.status),
+      handoverPoint: isValidMapPoint(raw.handover_point) ? raw.handover_point : null,
+      handoverAddress:
+        typeof raw.handover_address === "string" ? raw.handover_address : null,
+      handoverLandmark:
+        typeof raw.handover_landmark === "string" ? raw.handover_landmark : null,
+      handoverTime: typeof raw.handover_time === "string" ? raw.handover_time : null,
+      acceptedAtMs: raw.accepted_at?.toMillis?.() ?? null,
+      completedAtMs: raw.completed_at?.toMillis?.() ?? null,
+      buyerSatisfied: Boolean(raw.buyer_satisfied),
       createdAtMs: raw.created_at?.toMillis?.() ?? Date.now(),
     }));
 
