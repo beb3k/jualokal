@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Camera, Check, Copy, ImageIcon, MapPin, ShieldCheck } from "lucide-react";
+import { Camera, Check, Copy, ImageIcon, MapPin, Package, ShieldCheck, ShoppingBag } from "lucide-react";
 
 import { SellerAnchorMap } from "@/components/seller-anchor-map";
 import { Badge } from "@/components/ui/badge";
@@ -105,7 +105,10 @@ type SellerWorkspaceProps = {
   publicIdentity: string;
   seller: SellerProfileState;
   initialListings: SellerListingItem[];
+  activeOrderCount?: number;
   onSellerChange: (nextSeller: SellerProfileState) => void;
+  onOpenBuyerMode?: () => void;
+  onOpenOrders?: () => void;
   onOpenBuyerView?: () => void;
   onSignOut: () => Promise<void>;
   signingOut: boolean;
@@ -116,7 +119,10 @@ export function SellerWorkspace({
   publicIdentity,
   seller,
   initialListings,
+  activeOrderCount = 0,
   onSellerChange,
+  onOpenBuyerMode,
+  onOpenOrders,
   onOpenBuyerView,
   onSignOut,
   signingOut,
@@ -360,7 +366,29 @@ export function SellerWorkspace({
           <span className="seller-ws-badge">Seller Workspace</span>
         </div>
         <div className="seller-ws-header-end">
-          <span className="seller-ws-identity">{publicIdentity}</span>
+          {onOpenOrders ? (
+            <button
+              className="button button-compact button-outline buyer-header-orders"
+              onClick={onOpenOrders}
+              type="button"
+            >
+              <Package aria-hidden="true" className="size-4" />
+              <span>Orders</span>
+              {activeOrderCount > 0 ? (
+                <span className="buyer-order-badge">{activeOrderCount}</span>
+              ) : null}
+            </button>
+          ) : null}
+          {onOpenBuyerMode ? (
+            <button
+              className="button button-compact button-outline"
+              onClick={onOpenBuyerMode}
+              type="button"
+            >
+              <ShoppingBag aria-hidden="true" className="size-4" />
+              Mode Buyer
+            </button>
+          ) : null}
           {onOpenBuyerView ? (
             <button
               className="button button-compact button-outline"
@@ -370,6 +398,7 @@ export function SellerWorkspace({
               Profil Member
             </button>
           ) : null}
+          <span className="seller-ws-identity">{publicIdentity}</span>
           <button
             className="button button-compact button-outline"
             disabled={signingOut}

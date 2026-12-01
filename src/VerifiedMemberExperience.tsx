@@ -1,5 +1,7 @@
 import { useState } from "react";
 
+import { isActiveOrderStatus, type MarketplaceOrderItem } from "@/buyer-domain";
+import { BuyerWorkspace } from "@/components/buyer-workspace";
 import { SellerWorkspace } from "@/components/seller-workspace";
 import type { SellerListingItem, SellerProfileState } from "@/seller-domain";
 import { completeSellerActivation, getSellerListings } from "@/utils/seller";
@@ -8,6 +10,8 @@ type VerifiedMemberExperienceProps = {
   buyerTier: "Verified Buyer" | "Reliable Buyer" | "Trusted Buyer";
   differentPartnerCount: number;
   initialListings: SellerListingItem[];
+  initialMode?: "buy" | "sell";
+  initialOrders: MarketplaceOrderItem[];
   initialSeller: SellerProfileState;
   initialSellerActivationOpen?: boolean;
   onExit: () => Promise<boolean>;
@@ -119,6 +123,8 @@ function VerifiedMemberExperience({
   buyerTier,
   differentPartnerCount,
   initialListings,
+  initialMode,
+  initialOrders,
   initialSeller,
   initialSellerActivationOpen = false,
   onExit,
@@ -128,9 +134,13 @@ function VerifiedMemberExperience({
 }: VerifiedMemberExperienceProps) {
   const [sellerState, setSellerState] = useState<SellerProfileState>(initialSeller);
   const [sellerListings, setSellerListings] = useState<SellerListingItem[]>(initialListings);
-  const [activeView, setActiveView] = useState<"member" | "seller">(
-    initialSeller.sellerActivated ? "seller" : "member",
-  );
+  const [orders, setOrders] = useState<MarketplaceOrderItem[]>(initialOrders);
+  const [buyerInitialPanel, setBuyerInitialPanel] = useState<"browse" | "orders">("browse");
+  const [activeView, setActiveView] = useState<"buyer" | "seller" | "member">(() => {
+    if (initialMode === "buy") return "buyer";
+    if (initialSeller.sellerActivated) return "seller";
+    return "buyer";
+  });
   const [activationOpen, setActivationOpen] = useState(
     initialSellerActivationOpen && !initialSeller.sellerActivated,
   );
@@ -139,6 +149,7 @@ function VerifiedMemberExperience({
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const sellerActivated = sellerState.sellerActivated;
+  const activeOrderCount = orders.filter((order) => isActiveOrderStatus(order.status)).length;
   const initials = publicIdentity
     .split(/\s+/)
     .filter(Boolean)
@@ -181,8 +192,17 @@ function VerifiedMemberExperience({
   if (sellerActivated && activeView === "seller") {
     return (
       <SellerWorkspace
+        activeOrderCount={activeOrderCount}
         initialListings={sellerListings}
+        onOpenBuyerMode={() => {
+          setBuyerInitialPanel("browse");
+          setActiveView("buyer");
+        }}
         onOpenBuyerView={() => setActiveView("member")}
+        onOpenOrders={() => {
+          setBuyerInitialPanel("orders");
+          setActiveView("buyer");
+        }}
         onSellerChange={setSellerState}
         onSignOut={handleSignOut}
         publicIdentity={publicIdentity}
@@ -190,6 +210,36 @@ function VerifiedMemberExperience({
         signingOut={signingOut}
         signOutError={signOutError}
       />
+    );
+  }
+
+  if (activeView === "buyer") {
+    return (
+      <>
+        <BuyerWorkspace
+          initialPanel={buyerInitialPanel}
+          initialSearchCenter={sellerState.homeAnchor ?? sellerState.publicLocation}
+          onOpenProfile={() => setActiveView("member")}
+          onOpenSellerMode={
+            sellerActivated ? () => setActiveView("seller") : undefined
+          }
+          onOrdersChange={setOrders}
+          onSignOut={handleSignOut}
+          orders={orders}
+          publicIdentity={publicIdentity}
+          sellerActivated={sellerActivated}
+          signingOut={signingOut}
+          signOutError={signOutError}
+        />
+        {activationOpen ? (
+          <SellerActivationPanel
+            error={activationError}
+            onActivated={handleCompleteSellerActivation}
+            onClose={() => setActivationOpen(false)}
+            submitting={activatingSeller}
+          />
+        ) : null}
+      </>
     );
   }
 
@@ -227,17 +277,27 @@ function VerifiedMemberExperience({
                 : "Simulated Identity Verification is complete. You can browse and buy as an accountable member without becoming a Seller."}
             </p>
           </div>
-          {sellerActivated ? (
+          <div className="member-hero-actions">
             <button
               className="button member-hero-cta"
-              onClick={() => setActiveView("seller")}
+              onClick={() => {
+                setBuyerInitialPanel("browse");
+                setActiveView("buyer");
+              }}
               type="button"
             >
-              Buka Seller Map Workspace
+              Buka Peta Buyer (10 km)
             </button>
-          ) : (
-            <span className="member-status">Identity · Simulated as verified</span>
-          )}
+            {sellerActivated ? (
+              <button
+                className="button member-hero-cta"
+                onClick={() => setActiveView("seller")}
+                type="button"
+              >
+                Buka Seller Map Workspace
+              </button>
+            ) : null}
+          </div>
         </section>
 
         <section aria-label="Marketplace next steps" className="member-next-steps">

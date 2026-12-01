@@ -11,6 +11,7 @@ import {
   getCurrentMember,
   signOut,
 } from "@/utils/auth";
+import { getMyOrders } from "@/utils/buyer";
 import { getSellerListings } from "@/utils/seller";
 
 export const Route = createFileRoute("/dashboard")({
@@ -20,11 +21,13 @@ export const Route = createFileRoute("/dashboard")({
   beforeLoad: async () => {
     const member = await getCurrentMember();
     if (member === null) throw redirect({ to: "/login" });
-    const initialListings =
-      member.identityVerified && member.seller.sellerActivated
-        ? await getSellerListings()
-        : [];
-    return { member, initialListings };
+    const [initialListings, initialOrders] = member.identityVerified
+      ? await Promise.all([
+          member.seller.sellerActivated ? getSellerListings() : Promise.resolve([]),
+          getMyOrders(),
+        ])
+      : [[], []];
+    return { member, initialListings, initialOrders };
   },
   component: DashboardPage,
 });
@@ -47,7 +50,7 @@ async function endAuthenticatedSession() {
 }
 
 function DashboardPage() {
-  const { member, initialListings } = Route.useRouteContext();
+  const { member, initialListings, initialOrders } = Route.useRouteContext();
   const { mode } = Route.useSearch();
 
   if (member.restricted) return <RestrictedMemberStage />;
@@ -62,6 +65,8 @@ function DashboardPage() {
       buyerTier={buyerTierLabels[member.buyerTier]}
       differentPartnerCount={member.transactionPartnerCount}
       initialListings={initialListings}
+      initialMode={mode}
+      initialOrders={initialOrders}
       initialSeller={member.seller}
       initialSellerActivationOpen={mode === "sell" && !member.seller.sellerActivated}
       onExit={endAuthenticatedSession}

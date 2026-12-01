@@ -4,6 +4,7 @@ import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import type { Timestamp } from "firebase-admin/firestore";
 
 import { firebaseEmulatorHosts, getFirebaseProjectId, useFirebaseEmulators } from "./firebase-config";
+import type { EscrowStatus, OrderStatus, PaymentMethod } from "@/buyer-domain";
 import type { MapPoint } from "@/map-points";
 import type {
   SellerListingCategory,
@@ -49,13 +50,32 @@ export type SellerListingDocument = {
   price_idr: number;
   photo_data_url: string | null;
   public_location: MapPoint;
-  status: "active";
+  status: "active" | "reserved" | "sold";
+  created_at: Timestamp;
+  updated_at: Timestamp;
+};
+
+export type MarketplaceOrderDocument = {
+  listing_id: string;
+  buyer_id: string;
+  seller_id: string;
+  listing_snapshot: {
+    title: string;
+    photo_data_url: string | null;
+    price_idr: number;
+    category: SellerListingCategory;
+    condition: SellerListingCondition;
+  };
+  payment_method: PaymentMethod;
+  escrow_status: EscrowStatus;
+  status: OrderStatus;
   created_at: Timestamp;
   updated_at: Timestamp;
 };
 
 export const MEMBER_PROFILES = "member_profiles";
 export const SELLER_LISTINGS = "listings";
+export const MARKETPLACE_ORDERS = "orders";
 
 function getAdminApp() {
   if (useFirebaseEmulators) {
@@ -80,6 +100,10 @@ export function memberProfileRef(memberId: string) {
 
 export function sellerListingsCollection() {
   return getAdminFirestore().collection(SELLER_LISTINGS);
+}
+
+export function marketplaceOrdersCollection() {
+  return getAdminFirestore().collection(MARKETPLACE_ORDERS);
 }
 
 // Replaces the former `create_member_profile` signup trigger: every
