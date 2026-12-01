@@ -76,7 +76,15 @@ test("registration collects account credentials but no identity evidence", async
   await expect(
     registration.locator('input[type="file"], input[type="tel"]'),
   ).toHaveCount(0);
-  await expect(registration).toContainText("Identity verification remains simulated");
+  await expect(registration).toContainText(
+    "Identity verification happens on the next step. Never upload identity documents, selfies, or biometrics here.",
+  );
+  await expect(registration).toContainText("BUYER & MEMBER ACCESS");
+  await expect(registration).not.toContainText(/simulated/i);
+
+  await page.goto("/register?mode=sell");
+  await expect(registration).toContainText("SELLER REGISTRATION · STEP 1 OF 2");
+  await expect(registration).not.toContainText(/simulated/i);
 });
 
 test("registration rejects mismatched passwords without sending credentials", async ({ page }) => {
@@ -170,6 +178,35 @@ test("a member registers, completes onboarding, signs out, and signs back in", a
   await expect(page).toHaveURL(/\/dashboard$/, { timeout: 15_000 });
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
   await expect(page.getByText("Rani W").first()).toBeVisible();
+});
+
+test("registering through mode=sell automatically opens Seller Activation on the dashboard", async ({
+  page,
+}, testInfo) => {
+  const email = uniqueEmail("seller", testInfo.project.name);
+
+  await page.goto("/register?mode=sell");
+  await expect(page.getByRole("main")).toContainText("SELLER REGISTRATION · STEP 1 OF 2");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password", { exact: true }).fill("correct-password");
+  await page.getByLabel("Confirm password").fill("correct-password");
+  await page.getByRole("button", { name: "Create account" }).click();
+
+  await expect(page).toHaveURL(/\/dashboard\?mode=sell$/, { timeout: 15_000 });
+  const completeVerification = page.getByRole("button", {
+    name: "Complete simulated verification",
+  });
+  await expect(async () => {
+    await page.getByLabel("Public first name").fill("");
+    await page.getByLabel("Public first name").fill("Budi");
+    await page.getByRole("checkbox").setChecked(false);
+    await page.getByRole("checkbox").setChecked(true);
+    await expect(completeVerification).toBeEnabled({ timeout: 1_000 });
+  }).toPass();
+  await completeVerification.click();
+
+  await expect(page).toHaveURL(/\/dashboard\?mode=sell$/, { timeout: 15_000 });
+  await expect(page.getByRole("dialog", { name: "Seller Activation" })).toBeVisible();
 });
 
 test("Firestore rules keep member profiles private to their owner", async ({

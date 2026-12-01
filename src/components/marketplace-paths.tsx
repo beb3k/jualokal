@@ -25,7 +25,7 @@ const pathStages: PathStage[] = [
     title: "Buy nearby",
     description:
       "Find secondhand items near you. Read the full listing. Then meet in person for a protected handover.",
-    cta: { label: "Join Jualokal to buy", href: "/register", variant: "button-primary" },
+    cta: { label: "Join Jualokal to buy", href: "/register?mode=buy", variant: "button-primary" },
     image: "/landing/path-1-buy-nearby.webp",
     alt: "Illustration of a woman in a forest-green overshirt smiling as she leafs through a secondhand book at a Bandung café table, more books stacked beside her coffee.",
     imagePosition: "40% 52%",
@@ -41,7 +41,7 @@ const pathStages: PathStage[] = [
     title: "Sell nearby",
     description:
       "Join as a member first. Then activate selling. Your exact home location stays private.",
-    cta: { label: "Join Jualokal to sell", href: "/register", variant: "button-outline" },
+    cta: { label: "Join Jualokal to sell", href: "/register?mode=sell", variant: "button-outline" },
     image: "/landing/path-2-sell-nearby.webp",
     alt: "Illustration of the same woman showing a secondhand camera to a man across a café table, with Bandung's hills behind them.",
     imagePosition: "62% 45%",

@@ -13,6 +13,9 @@ import {
 } from "@/utils/auth";
 
 export const Route = createFileRoute("/dashboard")({
+  validateSearch: (search: Record<string, unknown>): { mode?: "buy" | "sell" } => ({
+    mode: search.mode === "sell" ? "sell" : search.mode === "buy" ? "buy" : undefined,
+  }),
   beforeLoad: async () => {
     const member = await getCurrentMember();
     if (member === null) throw redirect({ to: "/login" });
@@ -40,9 +43,10 @@ async function endAuthenticatedSession() {
 
 function DashboardPage() {
   const { member } = Route.useRouteContext();
+  const { mode } = Route.useSearch();
 
   if (member.restricted) return <RestrictedMemberStage />;
-  if (!member.identityVerified) return <OnboardingStage />;
+  if (!member.identityVerified) return <OnboardingStage mode={mode} />;
 
   const publicIdentity = [member.publicFirstName, member.publicLastInitial]
     .filter((namePart) => namePart !== null)
@@ -52,6 +56,7 @@ function DashboardPage() {
     <VerifiedMemberExperience
       buyerTier={buyerTierLabels[member.buyerTier]}
       differentPartnerCount={member.transactionPartnerCount}
+      initialSellerActivationOpen={mode === "sell"}
       onExit={endAuthenticatedSession}
       profilePictureAdded={member.profilePicturePath !== null}
       publicIdentity={publicIdentity}
@@ -98,7 +103,7 @@ function RestrictedMemberStage() {
   );
 }
 
-function OnboardingStage() {
+function OnboardingStage({ mode }: { mode?: "buy" | "sell" }) {
   const [acknowledged, setAcknowledged] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [publicFirstName, setPublicFirstName] = useState("");
@@ -114,7 +119,7 @@ function OnboardingStage() {
         data: { publicFirstName, publicLastName },
       });
       if (result.status === "verified") {
-        window.location.assign("/dashboard");
+        window.location.assign(mode === "sell" ? "/dashboard?mode=sell" : "/dashboard");
         return;
       }
 

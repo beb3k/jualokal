@@ -650,6 +650,10 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
   const [mapZoom, setMapZoom] = useState(14);
   const [mapInstanceKey, setMapInstanceKey] = useState(0);
   const [mapStatus, setMapStatus] = useState("Buyer-centered view ready");
+  const [backgroundRefreshNotice, setBackgroundRefreshNotice] = useState<string | null>(null);
+  const backgroundRefreshTimerRef = useRef<number | null>(null);
+  const browsingLocationSnapshotRef = useRef(browsingLocationSnapshot);
+  browsingLocationSnapshotRef.current = browsingLocationSnapshot;
   const shellRef = useRef<HTMLDivElement | null>(null);
   const headerRef = useRef<HTMLElement | null>(null);
   const panelReturnFocusRef = useRef<PanelTrigger | null>(null);
@@ -824,24 +828,25 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
 
   useEffect(() => {
     let pageWasHidden = document.visibilityState === "hidden";
-    const markPersistedResumeStale = (event: PageTransitionEvent) => {
-      if (event.persisted) markBrowsingLocationStale();
+    const refreshPersistedResume = (event: PageTransitionEvent) => {
+      if (event.persisted) silentRefreshNearbyListings();
     };
-    const markBackgroundResumeStale = () => {
+    const refreshBackgroundResume = () => {
       if (document.visibilityState === "hidden") {
         pageWasHidden = true;
       } else if (pageWasHidden) {
         pageWasHidden = false;
-        markBrowsingLocationStale();
+        silentRefreshNearbyListings();
       }
     };
-    window.addEventListener("pagehide", markBrowsingLocationStale);
-    window.addEventListener("pageshow", markPersistedResumeStale);
-    document.addEventListener("visibilitychange", markBackgroundResumeStale);
+    window.addEventListener("pageshow", refreshPersistedResume);
+    document.addEventListener("visibilitychange", refreshBackgroundResume);
     return () => {
-      window.removeEventListener("pagehide", markBrowsingLocationStale);
-      window.removeEventListener("pageshow", markPersistedResumeStale);
-      document.removeEventListener("visibilitychange", markBackgroundResumeStale);
+      window.removeEventListener("pageshow", refreshPersistedResume);
+      document.removeEventListener("visibilitychange", refreshBackgroundResume);
+      if (backgroundRefreshTimerRef.current !== null) {
+        window.clearTimeout(backgroundRefreshTimerRef.current);
+      }
     };
   }, []);
 
@@ -1453,7 +1458,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
   }
 
   function markStaleFromControls() {
-    markBrowsingLocationStale();
+    silentRefreshNearbyListings();
     closeDemoControls();
   }
 
@@ -1630,17 +1635,22 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
     });
   }
 
-  function markBrowsingLocationStale() {
-    setBrowsingLocationSnapshot((currentSnapshot) =>
-      currentSnapshot.kind === "valid"
-        ? { kind: "stale", revision: currentSnapshot.revision }
-        : currentSnapshot,
-    );
-    setPanelStages([]);
-    setCompletedCheckoutCommitmentId(null);
+  function silentRefreshNearbyListings() {
+    const currentSnapshot = browsingLocationSnapshotRef.current;
+    if (currentSnapshot.kind !== "valid") return;
+    const nextRevision = currentSnapshot.revision + 1;
+    setBrowsingLocationSnapshot({ ...currentSnapshot, revision: nextRevision });
     setDiscoveryAnnouncement(
-      "Browsing Location is stale after resume. Refresh nearby listings to continue.",
+      `Nearby listings refreshed automatically with simulated snapshot ${nextRevision}.`,
     );
+    setBackgroundRefreshNotice("Nearby listings refreshed");
+    if (backgroundRefreshTimerRef.current !== null) {
+      window.clearTimeout(backgroundRefreshTimerRef.current);
+    }
+    backgroundRefreshTimerRef.current = window.setTimeout(() => {
+      setBackgroundRefreshNotice(null);
+      backgroundRefreshTimerRef.current = null;
+    }, 4000);
   }
 
   function handleMapPhaseChange(nextPhase: MapPhase) {
@@ -3372,6 +3382,24 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
           <p aria-atomic="true" className="visually-hidden" role="status">
             {checkoutNotice}
           </p>
+
+          {backgroundRefreshNotice && discoveryOutcome.kind === "results" ? (
+            <div
+              aria-hidden={modalOpen ? true : undefined}
+              className="discovery-refresh-toast"
+              inert={modalOpen}
+              role="status"
+            >
+              <span>{backgroundRefreshNotice}</span>
+              <button
+                className="discovery-refresh-toast-action"
+                onClick={refreshNearbyListings}
+                type="button"
+              >
+                Refresh
+              </button>
+            </div>
+          ) : null}
 
           {!panelOpen && discoveryOutcome.kind === "results" ? (
             <button

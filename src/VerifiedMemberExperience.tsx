@@ -3,6 +3,7 @@ import { useState } from "react";
 type VerifiedMemberExperienceProps = {
   buyerTier: "Verified Buyer" | "Reliable Buyer" | "Trusted Buyer";
   differentPartnerCount: number;
+  initialSellerActivationOpen?: boolean;
   onExit: () => Promise<boolean>;
   profilePictureAdded: boolean;
   publicIdentity: string;
@@ -101,12 +102,13 @@ function SellerActivationPanel({
 function VerifiedMemberExperience({
   buyerTier,
   differentPartnerCount,
+  initialSellerActivationOpen = false,
   onExit,
   profilePictureAdded,
   publicIdentity,
   successfulHandoverCount,
 }: VerifiedMemberExperienceProps) {
-  const [activationOpen, setActivationOpen] = useState(false);
+  const [activationOpen, setActivationOpen] = useState(initialSellerActivationOpen);
   const [sellerActivated, setSellerActivated] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);

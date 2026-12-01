@@ -6215,6 +6215,42 @@ textarea:focus-visible,
     0 16px 36px rgba(10, 27, 19, 0.26);
 }
 
+.discovery-refresh-toast {
+  position: absolute;
+  z-index: 26;
+  top: 84px;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 32px);
+  border: 1px solid rgba(23, 60, 43, 0.16);
+  border-radius: 999px;
+  padding: 6px 12px 6px 14px;
+  color: #173c2b;
+  background: rgba(255, 253, 248, 0.94);
+  box-shadow: 0 10px 24px rgba(23, 37, 30, 0.14);
+  backdrop-filter: blur(8px);
+  font-size: 0.78rem;
+  font-weight: 600;
+  transform: translateX(-50%);
+}
+
+.discovery-refresh-toast-action {
+  border: 0;
+  border-left: 1px solid rgba(23, 60, 43, 0.16);
+  padding: 0 0 0 10px;
+  color: #173c2b;
+  background: transparent;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.discovery-refresh-toast-action:hover {
+  text-decoration: underline;
+}
+
 .discovery-panel {
   position: absolute;
   z-index: 35;

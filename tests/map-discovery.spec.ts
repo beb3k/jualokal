@@ -360,7 +360,7 @@ test("refresh replaces only the snapshot while preserving view and category", as
   await expect(listings.getByText("1-2 km", { exact: true }).first()).toBeVisible();
 });
 
-test("returning from the background marks the Browsing Location stale without requesting location", async ({
+test("returning from the background silently refreshes nearby listings without blocking the map or requesting location", async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -394,10 +394,10 @@ test("returning from the background marks the Browsing Location stale without re
 
   await expect(
     page.getByRole("heading", { name: "Browsing Location needs refresh" }),
-  ).toBeVisible();
-  await expect(map.getByRole("img", { name: "Your location" })).toHaveCount(0);
-  await expect(map.locator(".seller-discovery-marker")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /Open List panel:/ })).toHaveCount(0);
+  ).toHaveCount(0);
+  await expect(map.getByRole("img", { name: "Your location" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Open List panel:/ })).toBeVisible();
+  await expect(page.getByText("Nearby listings refreshed")).toBeVisible();
   await expect(
     page.evaluate(
       () => (window as typeof window & { __locationRequests: number }).__locationRequests,
@@ -415,14 +415,9 @@ test("stale resume, location errors, service failure, and empty states stay dist
   await drawer.getByRole("button", { name: "Simulate stale resumed session" }).click();
   await expect(
     page.getByRole("heading", { name: "Browsing Location needs refresh" }),
-  ).toBeVisible();
-  await expect(map.locator(".seller-discovery-marker")).toHaveCount(0);
-
-  await page
-    .getByRole("region", { name: "Nearby discovery status" })
-    .getByRole("button", { name: "Refresh nearby listings" })
-    .click();
+  ).toHaveCount(0);
   await expect(map.getByRole("img", { name: "Your location" })).toBeVisible();
+  await expect(page.getByText("Nearby listings refreshed")).toBeVisible();
 
   drawer = await openDemoControls(page);
   await drawer.getByLabel("Simulated Browsing Location").selectOption("denied");
