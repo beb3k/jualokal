@@ -9211,3 +9211,291 @@ textarea:focus-visible,
   margin: 2px 0 0;
   font-size: 0.8rem;
 }
+
+/* ==========================================================================
+   Checkpoint 5: Order Chat Panel & Complaint / Refund / Mediation Banners
+   ========================================================================== */
+
+.seller-condition-pill.is-dispute {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.seller-condition-pill.is-refunded {
+  background: #e0f2fe;
+  color: #075985;
+}
+
+.order-buyer-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.order-complain-trigger-btn {
+  border-color: rgba(185, 28, 28, 0.35);
+  color: #991b1b;
+}
+
+.order-complain-trigger-btn:hover {
+  background: #fef2f2;
+  color: #7f1d1d;
+}
+
+.order-complaint-form {
+  width: 100%;
+  margin-top: 8px;
+  padding: 16px;
+  border-radius: 12px;
+  background: #fff8f6;
+  border: 1px solid #fecaca;
+  display: grid;
+  gap: 12px;
+}
+
+.order-dispute-banner {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #fef2f2;
+  border: 1.5px solid #fca5a5;
+  color: #991b1b;
+  display: grid;
+  gap: 10px;
+}
+
+.order-under-review-banner {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #fffbeb;
+  border: 1.5px solid #fcd34d;
+  color: #92400e;
+  display: grid;
+  gap: 10px;
+}
+
+.order-refunded-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  color: #075985;
+  font-size: 0.85rem;
+}
+
+.order-refunded-banner p {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+}
+
+.order-dispute-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 0.86rem;
+}
+
+.order-dispute-header p {
+  margin: 2px 0 0;
+  font-size: 0.81rem;
+  line-height: 1.45;
+}
+
+.order-dispute-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.78);
+  color: #17251e;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.order-dispute-photo {
+  max-width: 240px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+}
+
+.order-dispute-photo img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.order-dispute-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.order-chat-wrapper {
+  padding-top: 12px;
+  border-top: 1px solid rgba(23, 60, 43, 0.12);
+  display: grid;
+  gap: 10px;
+}
+
+.order-chat-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.order-chat-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(23, 60, 43, 0.22);
+  background: #faf7f0;
+  color: #173c2b;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.order-chat-toggle-btn:hover {
+  background: #edf3ee;
+}
+
+.order-chat-readonly-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #e5ebe6;
+  color: #495b51;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.order-chat-box {
+  border-radius: 14px;
+  border: 1px solid rgba(23, 60, 43, 0.14);
+  background: #f7f4ec;
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+}
+
+.order-chat-messages {
+  max-height: 260px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 2px;
+}
+
+.order-chat-empty {
+  margin: 8px 0;
+  text-align: center;
+  font-size: 0.82rem;
+  color: #5b6d63;
+}
+
+.order-chat-bubble {
+  max-width: min(85%, 440px);
+  padding: 9px 12px;
+  border-radius: 12px;
+  display: grid;
+  gap: 4px;
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.order-chat-bubble p {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.order-chat-bubble.is-mine {
+  align-self: flex-end;
+  background: #173c2b;
+  color: #fffdf8;
+  border-bottom-right-radius: 4px;
+}
+
+.order-chat-bubble.is-theirs {
+  align-self: flex-start;
+  background: #ffffff;
+  color: #17251e;
+  border: 1px solid rgba(23, 60, 43, 0.12);
+  border-bottom-left-radius: 4px;
+}
+
+.order-chat-bubble-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.7rem;
+  opacity: 0.82;
+}
+
+.order-chat-quick-tag {
+  font-size: 0.68rem;
+  font-weight: 700;
+  opacity: 0.78;
+}
+
+.order-chat-composer {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(23, 60, 43, 0.1);
+}
+
+.order-chat-predefined {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.order-chat-quick-btn {
+  border: 1px solid rgba(23, 60, 43, 0.22);
+  border-radius: 999px;
+  padding: 5px 11px;
+  background: #ffffff;
+  color: #173c2b;
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.order-chat-quick-btn:hover:not(:disabled) {
+  background: #173c2b;
+  color: #fffdf8;
+}
+
+.order-chat-quick-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.order-chat-form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.order-chat-archive-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #ebe7dc;
+  color: #495b51;
+  font-size: 0.78rem;
+  font-weight: 600;
+}

@@ -13,9 +13,9 @@ import type { FeatureCollection } from "geojson";
 import { COD_HANDOVER_MAX_RADIUS_KM } from "@/buyer-domain";
 import { circleRing, type MapPoint } from "@/map-points";
 
-const COD_RADIUS_SOURCE_ID = "seller-cod-radius-4km";
-const COD_RADIUS_FILL_ID = "seller-cod-radius-4km-fill";
-const COD_RADIUS_LINE_ID = "seller-cod-radius-4km-line";
+const COD_RADIUS_SOURCE_ID = "seller-cod-radius-2km";
+const COD_RADIUS_FILL_ID = "seller-cod-radius-2km-fill";
+const COD_RADIUS_LINE_ID = "seller-cod-radius-2km-line";
 
 const OSM_RASTER_STYLE: StyleSpecification = {
   version: 8,
@@ -105,7 +105,7 @@ function createPinElement(kind: "home" | "cod-valid" | "cod-invalid" | "cod-read
   }
   if (kind === "cod-invalid") {
     el.className = "seller-anchor-pin handover-pin-invalid";
-    el.innerHTML = `<span class="seller-anchor-pin-dot"></span><span>Di luar 4 km</span>`;
+    el.innerHTML = `<span class="seller-anchor-pin-dot"></span><span>Di luar ${COD_HANDOVER_MAX_RADIUS_KM} km</span>`;
     return el;
   }
   el.className = "seller-anchor-pin seller-anchor-pin-home";
@@ -217,7 +217,7 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
           container,
           style: OSM_RASTER_STYLE,
           center: [initialCenter.lng, initialCenter.lat],
-          zoom: isPicker ? 12.6 : 15,
+          zoom: isPicker ? 13.5 : 15,
           minZoom: 5,
           maxZoom: 18,
           dragRotate: false,

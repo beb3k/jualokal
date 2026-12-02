@@ -7,7 +7,7 @@ import type {
 } from "./seller-domain";
 
 export const BUYER_DISCOVERY_RADIUS_KM = 10;
-export const COD_HANDOVER_MAX_RADIUS_KM = 4;
+export const COD_HANDOVER_MAX_RADIUS_KM = 2;
 
 export const HANDOVER_TIME_SLOTS = [
   "08:00",
@@ -33,6 +33,21 @@ export const HANDOVER_TIME_SLOTS = [
   "18:00",
 ] as const;
 
+export const PREDEFINED_ORDER_CHAT_MESSAGES = [
+  "Saya sedang OTW",
+  "Sudah sampai di titik temu",
+  "Tunggu 5 menit ya",
+  "Posisi saya di depan...",
+] as const;
+
+export const DISPUTE_REASONS = [
+  "Barang tidak sesuai",
+  "Seller tidak datang",
+  "Lainnya",
+] as const;
+
+export type DisputeReason = (typeof DISPUTE_REASONS)[number];
+
 export const PAYMENT_METHODS = [
   {
     id: "qris",
@@ -56,6 +71,9 @@ export type OrderStatus =
   | "awaiting_seller"
   | "handover_scheduled"
   | "completed"
+  | "disputed"
+  | "refunded"
+  | "under_review"
   | "cancelled";
 export type EscrowStatus = "held" | "released" | "refunded";
 
@@ -112,6 +130,22 @@ export type MarketplaceOrderItem = {
   acceptedAtMs: number | null;
   completedAtMs: number | null;
   buyerSatisfied: boolean;
+  disputeReason: string | null;
+  disputeNote: string | null;
+  disputePhotoUrl: string | null;
+  disputedAtMs: number | null;
+  resolvedAtMs: number | null;
+  createdAtMs: number;
+};
+
+export type OrderChatMessageItem = {
+  id: string;
+  orderId: string;
+  senderId: string;
+  senderName: string;
+  senderRole: "buyer" | "seller";
+  text: string;
+  isPredefined: boolean;
   createdAtMs: number;
 };
 
@@ -177,9 +211,19 @@ export function isValidHandoverTimeWib(value: unknown): value is string {
   return totalMinutes >= 8 * 60 && totalMinutes <= 18 * 60;
 }
 
+export function isValidDisputeReason(value: unknown): value is DisputeReason {
+  return (
+    typeof value === "string" &&
+    (DISPUTE_REASONS as readonly string[]).includes(value)
+  );
+}
+
 export function normalizeOrderStatus(value: unknown): OrderStatus {
   if (value === "handover_scheduled" || value === "scheduled") return "handover_scheduled";
   if (value === "completed") return "completed";
+  if (value === "disputed") return "disputed";
+  if (value === "refunded") return "refunded";
+  if (value === "under_review") return "under_review";
   if (value === "cancelled") return "cancelled";
   return "awaiting_seller";
 }
@@ -198,17 +242,29 @@ export function formatOrderStatusLabel(status: OrderStatus): string {
   if (status === "awaiting_seller") return "Menunggu Seller";
   if (status === "handover_scheduled") return "Titik COD Dijadwalkan";
   if (status === "completed") return "Selesai";
+  if (status === "disputed") return "Komplain Diajukan";
+  if (status === "refunded") return "Refund Selesai";
+  if (status === "under_review") return "Menunggu Mediasi Admin";
   return "Dibatalkan";
 }
 
 export function formatEscrowStatusLabel(status: EscrowStatus): string {
   if (status === "held") return "Escrow Ditahan Aman";
   if (status === "released") return "Dana Dicairkan ke Seller";
-  return "Dana Dikembalikan";
+  return "Dana Dikembalikan ke Buyer";
 }
 
 export function isActiveOrderStatus(status: OrderStatus): boolean {
-  return status === "awaiting_seller" || status === "handover_scheduled";
+  return (
+    status === "awaiting_seller" ||
+    status === "handover_scheduled" ||
+    status === "disputed" ||
+    status === "under_review"
+  );
+}
+
+export function isOrderChatReadOnly(status: OrderStatus): boolean {
+  return status === "completed" || status === "refunded" || status === "cancelled";
 }
 
 export type BuyerCategoryFilter = DiscoveryCategory;

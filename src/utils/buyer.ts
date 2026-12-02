@@ -297,6 +297,11 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
             accepted_at: null,
             completed_at: null,
             buyer_satisfied: false,
+            dispute_reason: null,
+            dispute_note: null,
+            dispute_photo_url: null,
+            disputed_at: null,
+            resolved_at: null,
             created_at: FieldValue.serverTimestamp(),
             updated_at: FieldValue.serverTimestamp(),
           });
@@ -325,6 +330,11 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
             acceptedAtMs: null,
             completedAtMs: null,
             buyerSatisfied: false,
+            disputeReason: null,
+            disputeNote: null,
+            disputePhotoUrl: null,
+            disputedAtMs: null,
+            resolvedAtMs: null,
             createdAtMs: nowMs,
           };
           return item;
@@ -419,6 +429,13 @@ export const getMyOrders = createServerFn({ method: "GET" }).handler(
       acceptedAtMs: raw.accepted_at?.toMillis?.() ?? null,
       completedAtMs: raw.completed_at?.toMillis?.() ?? null,
       buyerSatisfied: Boolean(raw.buyer_satisfied),
+      disputeReason: typeof raw.dispute_reason === "string" ? raw.dispute_reason : null,
+      disputeNote: typeof raw.dispute_note === "string" ? raw.dispute_note : null,
+      disputePhotoUrl: isValidListingPhotoDataUrl(raw.dispute_photo_url)
+        ? raw.dispute_photo_url
+        : null,
+      disputedAtMs: raw.disputed_at?.toMillis?.() ?? null,
+      resolvedAtMs: raw.resolved_at?.toMillis?.() ?? null,
       createdAtMs: raw.created_at?.toMillis?.() ?? Date.now(),
     }));
 

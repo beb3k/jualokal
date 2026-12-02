@@ -12,6 +12,7 @@ import {
 
 import {
   BUYER_DISCOVERY_RADIUS_KM,
+  COD_HANDOVER_MAX_RADIUS_KM,
   formatDistanceKm,
   formatEscrowStatusLabel,
   formatOrderStatusLabel,
@@ -498,8 +499,8 @@ export function BuyerWorkspace({
                 <ShieldCheck aria-hidden="true" className="seller-inline-icon" />
                 <p>
                   Lokasi di peta adalah <strong>area publik perkiraan</strong> Seller. Titik
-                  ketemuan COD resmi akan ditentukan Seller (dalam 4 km) setelah pembayaran Escrow
-                  terkunci.
+                  ketemuan COD resmi akan ditentukan Seller (dalam {COD_HANDOVER_MAX_RADIUS_KM} km)
+                  setelah pembayaran Escrow terkunci.
                 </p>
               </div>
 

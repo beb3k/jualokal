@@ -76,13 +76,29 @@ export type MarketplaceOrderDocument = {
   accepted_at: Timestamp | null;
   completed_at: Timestamp | null;
   buyer_satisfied: boolean;
+  dispute_reason?: string | null;
+  dispute_note?: string | null;
+  dispute_photo_url?: string | null;
+  disputed_at?: Timestamp | null;
+  resolved_at?: Timestamp | null;
   created_at: Timestamp;
   updated_at: Timestamp;
+};
+
+export type OrderMessageDocument = {
+  order_id: string;
+  sender_id: string;
+  sender_name: string;
+  sender_role: "buyer" | "seller";
+  text: string;
+  is_predefined: boolean;
+  created_at: Timestamp;
 };
 
 export const MEMBER_PROFILES = "member_profiles";
 export const SELLER_LISTINGS = "listings";
 export const MARKETPLACE_ORDERS = "orders";
+export const ORDER_MESSAGES_SUBCOLLECTION = "messages";
 
 function getAdminApp() {
   if (useFirebaseEmulators) {
@@ -111,6 +127,10 @@ export function sellerListingsCollection() {
 
 export function marketplaceOrdersCollection() {
   return getAdminFirestore().collection(MARKETPLACE_ORDERS);
+}
+
+export function orderMessagesCollection(orderId: string) {
+  return marketplaceOrdersCollection().doc(orderId).collection(ORDER_MESSAGES_SUBCOLLECTION);
 }
 
 // Replaces the former `create_member_profile` signup trigger: every

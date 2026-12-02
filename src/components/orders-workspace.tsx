@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
+  AlertTriangle,
   ArrowLeft,
+  Camera,
   Check,
   CheckCircle2,
   Clock,
@@ -9,6 +11,8 @@ import {
   ImageIcon,
   MapPin,
   RefreshCw,
+  RotateCcw,
+  Scale,
   ShieldCheck,
   ShoppingBag,
   Store,
@@ -16,30 +20,43 @@ import {
 
 import {
   COD_HANDOVER_MAX_RADIUS_KM,
+  DISPUTE_REASONS,
   formatDistanceKm,
   formatEscrowStatusLabel,
   formatOrderStatusLabel,
   formatPaymentMethodLabel,
   HANDOVER_TIME_SLOTS,
   haversineDistanceKm,
+  type DisputeReason,
   type MarketplaceOrderItem,
   type OrderStatus,
 } from "@/buyer-domain";
 import { HandoverLocationMap } from "@/components/handover-location-map";
+import { OrderChatPanel } from "@/components/order-chat-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatRupiah } from "@/format";
 import type { MapPoint } from "@/map-points";
-import { getSellerTierLabel, type SellerProfileState, type SellerTier } from "@/seller-domain";
+import {
+  getSellerTierLabel,
+  isValidListingPhotoDataUrl,
+  type SellerProfileState,
+  type SellerTier,
+} from "@/seller-domain";
 import { getMyOrders } from "@/utils/buyer";
 import {
   acceptOrderAndSetHandover,
+  approveOrderRefund,
   confirmOrderReceivedAndSatisfied,
+  escalateOrderDispute,
+  submitOrderComplaint,
 } from "@/utils/orders";
 
 const NOMINATIM_TIMEOUT_MS = 6_000;
+const PHOTO_MAX_WIDTH = 800;
+const PHOTO_QUALITY = 0.75;
 
 const ORDER_STEPS = [
   { step: 1, label: "Menunggu Seller" },
@@ -50,13 +67,62 @@ const ORDER_STEPS = [
 
 function getOrderStepNumber(status: OrderStatus): number {
   if (status === "awaiting_seller") return 1;
-  if (status === "handover_scheduled") return 3;
-  if (status === "completed") return 4;
+  if (status === "handover_scheduled" || status === "disputed" || status === "under_review") {
+    return 3;
+  }
+  if (status === "completed" || status === "refunded") return 4;
   return 1;
 }
 
 function formatCoordsFallback(point: MapPoint) {
   return `Koordinat ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`;
+}
+
+function loadImage(file: File): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(image);
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("Gambar bukti tidak dapat dibaca."));
+    };
+    image.src = url;
+  });
+}
+
+async function compressDisputePhoto(file: File): Promise<string> {
+  if (!file.type.startsWith("image/")) {
+    throw new Error("Pilih file gambar (JPG, PNG, atau WebP).");
+  }
+  const image = await loadImage(file);
+  const scale = Math.min(1, PHOTO_MAX_WIDTH / image.naturalWidth);
+  const width = Math.max(1, Math.round(image.naturalWidth * scale));
+  const height = Math.max(1, Math.round(image.naturalHeight * scale));
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Browser tidak dapat memproses gambar.");
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, width, height);
+  context.drawImage(image, 0, 0, width, height);
+
+  let dataUrl = canvas.toDataURL("image/webp", PHOTO_QUALITY);
+  if (!dataUrl.startsWith("data:image/webp")) {
+    dataUrl = canvas.toDataURL("image/jpeg", PHOTO_QUALITY);
+  }
+  if (!isValidListingPhotoDataUrl(dataUrl)) {
+    dataUrl = canvas.toDataURL("image/jpeg", 0.55);
+  }
+  if (!isValidListingPhotoDataUrl(dataUrl)) {
+    throw new Error("Foto terlalu besar setelah dikompres. Pilih gambar lain.");
+  }
+  return dataUrl;
 }
 
 async function reverseGeocodeNominatim(
@@ -83,14 +149,18 @@ async function reverseGeocodeNominatim(
 
 function OrderStepper({ status }: { status: OrderStatus }) {
   const activeStep = getOrderStepNumber(status);
+  const isFinished = status === "completed" || status === "refunded";
   return (
     <ol aria-label="Tahap status pesanan" className="order-stepper">
       {ORDER_STEPS.map((item) => {
         const isDone =
-          status === "completed" ||
+          isFinished ||
           item.step < activeStep ||
-          (status === "handover_scheduled" && item.step <= 2);
-        const isCurrent = status !== "completed" && item.step === activeStep;
+          ((status === "handover_scheduled" ||
+            status === "disputed" ||
+            status === "under_review") &&
+            item.step <= 2);
+        const isCurrent = !isFinished && item.step === activeStep;
         return (
           <li
             className={
@@ -103,7 +173,9 @@ function OrderStepper({ status }: { status: OrderStatus }) {
             key={item.step}
           >
             <span className="order-step-dot">{isDone ? "✓" : item.step}</span>
-            <span className="order-step-label">{item.label}</span>
+            <span className="order-step-label">
+              {item.step === 4 && status === "refunded" ? "Refund" : item.label}
+            </span>
           </li>
         );
       })}
@@ -153,8 +225,20 @@ export function OrdersWorkspace({
   const [submittingAccept, setSubmittingAccept] = useState(false);
   const [acceptError, setAcceptError] = useState<string | null>(null);
 
-  // Buyer completion state
+  // Buyer completion & complaint state
   const [confirmingOrderId, setConfirmingOrderId] = useState<string | null>(null);
+  const [complainingOrderId, setComplainingOrderId] = useState<string | null>(null);
+  const [disputeReason, setDisputeReason] = useState<DisputeReason>(DISPUTE_REASONS[0]);
+  const [disputeNote, setDisputeNote] = useState("");
+  const [disputePhotoUrl, setDisputePhotoUrl] = useState<string | null>(null);
+  const [disputePhotoProcessing, setDisputePhotoProcessing] = useState(false);
+  const [disputePhotoError, setDisputePhotoError] = useState<string | null>(null);
+  const [submittingComplaint, setSubmittingComplaint] = useState(false);
+  const disputePhotoInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Seller dispute resolution state
+  const [resolvingDisputeOrderId, setResolvingDisputeOrderId] = useState<string | null>(null);
+
   const [orderNotice, setOrderNotice] = useState<{
     kind: "success" | "error";
     text: string;
@@ -172,7 +256,9 @@ export function OrdersWorkspace({
   );
 
   const incomingSellerCount = orders.filter(
-    (order) => order.role === "seller" && order.status === "awaiting_seller",
+    (order) =>
+      order.role === "seller" &&
+      (order.status === "awaiting_seller" || order.status === "disputed"),
   ).length;
 
   const codDistanceKm =
@@ -335,6 +421,7 @@ export function OrdersWorkspace({
       onOrdersChange(
         orders.map((item) => (item.id === result.order.id ? result.order : item)),
       );
+      if (complainingOrderId === order.id) setComplainingOrderId(null);
       if (order.sellerId === order.buyerId) {
         onSellerTierProgressUpdate?.(result.sellerNextTier, result.sellerSatisfiedCount);
       }
@@ -349,6 +436,110 @@ export function OrdersWorkspace({
       });
     } finally {
       setConfirmingOrderId(null);
+    }
+  }
+
+  function openComplaintForm(orderId: string) {
+    setComplainingOrderId(orderId);
+    setDisputeReason(DISPUTE_REASONS[0]);
+    setDisputeNote("");
+    setDisputePhotoUrl(null);
+    setDisputePhotoError(null);
+    setOrderNotice(null);
+  }
+
+  async function handleDisputePhotoChange(file: File | undefined) {
+    setDisputePhotoError(null);
+    if (!file) return;
+    setDisputePhotoProcessing(true);
+    try {
+      setDisputePhotoUrl(await compressDisputePhoto(file));
+    } catch (error) {
+      setDisputePhotoUrl(null);
+      setDisputePhotoError(error instanceof Error ? error.message : "Foto gagal diproses.");
+    } finally {
+      setDisputePhotoProcessing(false);
+      if (disputePhotoInputRef.current) disputePhotoInputRef.current.value = "";
+    }
+  }
+
+  async function handleSubmitComplaint(event: FormEvent<HTMLFormElement>, orderId: string) {
+    event.preventDefault();
+    setOrderNotice(null);
+    setSubmittingComplaint(true);
+    try {
+      const result = await submitOrderComplaint({
+        data: {
+          orderId,
+          reason: disputeReason,
+          note: disputeNote,
+          photoDataUrl: disputePhotoUrl,
+        },
+      });
+      if (!result.ok) {
+        setOrderNotice({ kind: "error", text: result.message });
+        return;
+      }
+      onOrdersChange(
+        orders.map((item) => (item.id === result.order.id ? result.order : item)),
+      );
+      setComplainingOrderId(null);
+      setDisputeNote("");
+      setDisputePhotoUrl(null);
+      setOrderNotice({
+        kind: "success",
+        text: "Komplain berhasil dikirim. Dana Escrow dibekukan sementara menunggu respon Seller.",
+      });
+    } catch {
+      setOrderNotice({ kind: "error", text: "Komplain gagal dikirim. Coba lagi." });
+    } finally {
+      setSubmittingComplaint(false);
+    }
+  }
+
+  async function handleSellerApproveRefund(order: MarketplaceOrderItem) {
+    setOrderNotice(null);
+    setResolvingDisputeOrderId(order.id);
+    try {
+      const result = await approveOrderRefund({ data: { orderId: order.id } });
+      if (!result.ok) {
+        setOrderNotice({ kind: "error", text: result.message });
+        return;
+      }
+      onOrdersChange(
+        orders.map((item) => (item.id === result.order.id ? result.order : item)),
+      );
+      setOrderNotice({
+        kind: "success",
+        text: `Refund disetujui! Dana dikembalikan ke Buyer dan "${result.order.listingSnapshot.title}" aktif kembali untuk dijual.`,
+      });
+    } catch {
+      setOrderNotice({ kind: "error", text: "Refund gagal diproses. Coba lagi." });
+    } finally {
+      setResolvingDisputeOrderId(null);
+    }
+  }
+
+  async function handleSellerEscalateDispute(order: MarketplaceOrderItem) {
+    setOrderNotice(null);
+    setResolvingDisputeOrderId(order.id);
+    try {
+      const result = await escalateOrderDispute({ data: { orderId: order.id } });
+      if (!result.ok) {
+        setOrderNotice({ kind: "error", text: result.message });
+        return;
+      }
+      onOrdersChange(
+        orders.map((item) => (item.id === result.order.id ? result.order : item)),
+      );
+      setOrderNotice({
+        kind: "success",
+        text: "Komplain dieskalasi ke tim mediasi Jualokal. Dana Escrow tetap dibekukan hingga mediasi selesai.",
+      });
+    } catch {
+      setOrderNotice({ kind: "error", text: "Eskalasi komplain gagal diproses. Coba lagi." });
+    } finally {
+      setResolvingDisputeOrderId(null);
     }
   }
 
@@ -414,8 +605,14 @@ export function OrdersWorkspace({
       </header>
 
       {acceptingOrder ? (
-        <main aria-label="Pilih Titik COD 4 km" className="seller-workspace-main">
-          <section aria-label="Peta Penentuan Titik COD 4 km" className="seller-map-section">
+        <main
+          aria-label={`Pilih Titik COD ${COD_HANDOVER_MAX_RADIUS_KM} km`}
+          className="seller-workspace-main"
+        >
+          <section
+            aria-label={`Peta Penentuan Titik COD ${COD_HANDOVER_MAX_RADIUS_KM} km`}
+            className="seller-map-section"
+          >
             {seller.homeAnchor ? (
               <HandoverLocationMap
                 handoverPoint={codPoint}
@@ -445,7 +642,9 @@ export function OrdersWorkspace({
               </button>
 
               <div>
-                <p className="eyebrow">Accept Pesanan · Peta COD 4 km</p>
+                <p className="eyebrow">
+                  Accept Pesanan · Peta COD {COD_HANDOVER_MAX_RADIUS_KM} km
+                </p>
                 <h1>{acceptingOrder.listingSnapshot.title}</h1>
                 <p className="seller-helper-text">
                   Pembeli: <strong>{acceptingOrder.counterpartyName}</strong> ·{" "}
@@ -595,7 +794,7 @@ export function OrdersWorkspace({
         <main aria-label="Daftar Orders" className="orders-page-main">
           <div className="orders-page-header">
             <div>
-              <p className="eyebrow">Transaksi & Serah-Terima COD</p>
+              <p className="eyebrow">Transaksi, Chat & Serah-Terima COD</p>
               <h1>Daftar Orders ({orders.length})</h1>
             </div>
             <div className="orders-page-controls">
@@ -689,9 +888,19 @@ export function OrdersWorkspace({
                       <div className="seller-listing-body">
                         <div className="seller-listing-topline">
                           <Badge>
-                            {order.role === "seller" ? "Pesanan Masuk (Seller)" : "Pembelian (Buyer)"}
+                            {order.role === "seller"
+                              ? "Pesanan Masuk (Seller)"
+                              : "Pembelian (Buyer)"}
                           </Badge>
-                          <span className="seller-condition-pill">
+                          <span
+                            className={
+                              order.status === "disputed" || order.status === "under_review"
+                                ? "seller-condition-pill is-dispute"
+                                : order.status === "refunded"
+                                  ? "seller-condition-pill is-refunded"
+                                  : "seller-condition-pill"
+                            }
+                          >
                             {formatOrderStatusLabel(order.status)}
                           </span>
                         </div>
@@ -733,12 +942,13 @@ export function OrdersWorkspace({
                     <div className="order-info-box">
                       <p className="seller-helper-text">
                         Menunggu Seller <strong>{order.counterpartyName}</strong> menerima pesanan
-                        dan menentukan titik pertemuan COD (maks 4 km, sebelum pukul 18:00 WIB).
+                        dan menentukan titik pertemuan COD (maks {COD_HANDOVER_MAX_RADIUS_KM} km,
+                        sebelum pukul 18:00 WIB).
                       </p>
                     </div>
                   ) : null}
 
-                  {/* Scheduled COD view (both Buyer and Seller see COD details; Buyer gets Map + Copy + Confirm Received) */}
+                  {/* Scheduled COD view */}
                   {order.status === "handover_scheduled" && order.handoverPoint ? (
                     <div className="order-handover-section">
                       {order.role === "buyer" ? (
@@ -799,20 +1009,162 @@ export function OrdersWorkspace({
                           <div className="order-buyer-confirm-box">
                             <p className="seller-helper-text">
                               Pastikan Anda sudah memeriksa barang secara langsung saat ketemuan.
-                              Konfirmasi ini akan mencairkan dana Escrow ke Seller dan meningkatkan
-                              progres tier Seller.
+                              Konfirmasi ini mencairkan dana Escrow ke Seller, atau ajukan komplain
+                              jika ada kendala.
                             </p>
-                            <Button
-                              disabled={confirmingOrderId === order.id}
-                              onClick={() => void handleBuyerConfirmSatisfied(order)}
-                              size="lg"
-                              type="button"
-                            >
-                              <CheckCircle2 aria-hidden="true" className="size-4" />
-                              {confirmingOrderId === order.id
-                                ? "Menyelesaikan transaksi…"
-                                : "Barang Diterima & Puas"}
-                            </Button>
+                            <div className="order-buyer-actions-row">
+                              <Button
+                                disabled={confirmingOrderId === order.id || submittingComplaint}
+                                onClick={() => void handleBuyerConfirmSatisfied(order)}
+                                size="lg"
+                                type="button"
+                              >
+                                <CheckCircle2 aria-hidden="true" className="size-4" />
+                                {confirmingOrderId === order.id
+                                  ? "Menyelesaikan transaksi…"
+                                  : "Barang Diterima & Puas"}
+                              </Button>
+
+                              <Button
+                                className="order-complain-trigger-btn"
+                                disabled={confirmingOrderId === order.id || submittingComplaint}
+                                onClick={() =>
+                                  complainingOrderId === order.id
+                                    ? setComplainingOrderId(null)
+                                    : openComplaintForm(order.id)
+                                }
+                                size="lg"
+                                type="button"
+                                variant="outline"
+                              >
+                                <AlertTriangle aria-hidden="true" className="size-4" />
+                                {complainingOrderId === order.id
+                                  ? "Tutup Form Komplain"
+                                  : "Ajukan Komplain"}
+                              </Button>
+                            </div>
+
+                            {complainingOrderId === order.id ? (
+                              <form
+                                className="order-complaint-form"
+                                onSubmit={(event) => void handleSubmitComplaint(event, order.id)}
+                              >
+                                <p className="eyebrow">Form Komplain & Pembekuan Escrow</p>
+
+                                <div className="seller-field-group">
+                                  <Label htmlFor={`dispute-reason-${order.id}`}>
+                                    Alasan Komplain
+                                  </Label>
+                                  <select
+                                    className="seller-select"
+                                    id={`dispute-reason-${order.id}`}
+                                    onChange={(event) =>
+                                      setDisputeReason(event.target.value as DisputeReason)
+                                    }
+                                    value={disputeReason}
+                                  >
+                                    {DISPUTE_REASONS.map((reasonOption) => (
+                                      <option key={reasonOption} value={reasonOption}>
+                                        {reasonOption}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+
+                                <div className="seller-field-group">
+                                  <Label htmlFor={`dispute-note-${order.id}`}>
+                                    Catatan Singkat
+                                  </Label>
+                                  <textarea
+                                    className="seller-textarea"
+                                    id={`dispute-note-${order.id}`}
+                                    maxLength={600}
+                                    minLength={5}
+                                    onChange={(event) => setDisputeNote(event.target.value)}
+                                    placeholder="Jelaskan kendala secara jelas (misal: cacat tidak disebutkan atau Seller tidak datang)."
+                                    required
+                                    rows={3}
+                                    value={disputeNote}
+                                  />
+                                </div>
+
+                                <div className="seller-field-group">
+                                  <Label htmlFor={`dispute-photo-${order.id}`}>
+                                    Foto Bukti (opsional)
+                                  </Label>
+                                  <div className="seller-photo-field">
+                                    <div className="seller-photo-preview">
+                                      {disputePhotoUrl ? (
+                                        <img alt="Preview foto bukti" src={disputePhotoUrl} />
+                                      ) : (
+                                        <span>
+                                          <ImageIcon
+                                            aria-hidden="true"
+                                            className="seller-inline-icon"
+                                          />
+                                          {disputePhotoProcessing ? "Memproses…" : "Opsional"}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="seller-photo-actions">
+                                      <input
+                                        accept="image/*"
+                                        capture="environment"
+                                        className="visually-hidden"
+                                        id={`dispute-photo-${order.id}`}
+                                        onChange={(event) =>
+                                          void handleDisputePhotoChange(event.target.files?.[0])
+                                        }
+                                        ref={disputePhotoInputRef}
+                                        type="file"
+                                      />
+                                      <Button
+                                        disabled={disputePhotoProcessing}
+                                        onClick={() => disputePhotoInputRef.current?.click()}
+                                        type="button"
+                                        variant="outline"
+                                      >
+                                        <Camera aria-hidden="true" className="size-4" />
+                                        {disputePhotoUrl ? "Ganti Foto Bukti" : "Upload Foto Bukti"}
+                                      </Button>
+                                      {disputePhotoUrl ? (
+                                        <button
+                                          className="seller-photo-remove"
+                                          onClick={() => setDisputePhotoUrl(null)}
+                                          type="button"
+                                        >
+                                          Hapus foto
+                                        </button>
+                                      ) : null}
+                                    </div>
+                                  </div>
+                                  {disputePhotoError ? (
+                                    <p className="seller-feedback-error" role="alert">
+                                      {disputePhotoError}
+                                    </p>
+                                  ) : null}
+                                </div>
+
+                                <div className="seller-form-actions">
+                                  <Button
+                                    disabled={submittingComplaint || disputePhotoProcessing}
+                                    type="submit"
+                                  >
+                                    {submittingComplaint
+                                      ? "Mengirim komplain…"
+                                      : "Kirim Komplain & Bekukan Escrow"}
+                                  </Button>
+                                  <Button
+                                    disabled={submittingComplaint}
+                                    onClick={() => setComplainingOrderId(null)}
+                                    type="button"
+                                    variant="outline"
+                                  >
+                                    Batal
+                                  </Button>
+                                </div>
+                              </form>
+                            ) : null}
                           </div>
                         ) : (
                           <p className="seller-helper-text">
@@ -821,6 +1173,103 @@ export function OrdersWorkspace({
                             serah-terima untuk mencairkan dana Escrow.
                           </p>
                         )}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {/* Disputed status banner (Seller gets Approve Refund / Escalate; Buyer sees frozen status) */}
+                  {order.status === "disputed" ? (
+                    <div className="order-dispute-banner" role="alert">
+                      <div className="order-dispute-header">
+                        <AlertTriangle aria-hidden="true" className="size-5" />
+                        <div>
+                          <strong>
+                            Komplain Diajukan · Dana Escrow Dibekukan (
+                            {order.disputeReason ?? "Komplain"})
+                          </strong>
+                          <p>
+                            {order.role === "seller"
+                              ? `Pembeli ${order.counterpartyName} mengajukan komplain. Tinjau catatan & bukti lalu pilih Setujui Refund atau Eskalasi ke Admin.`
+                              : "Komplain Anda telah diterima. Dana Escrow dibekukan menunggu respon Seller."}
+                          </p>
+                        </div>
+                      </div>
+
+                      {order.disputeNote ? (
+                        <p className="order-dispute-note">
+                          <strong>Catatan Pembeli:</strong> {order.disputeNote}
+                        </p>
+                      ) : null}
+
+                      {order.disputePhotoUrl ? (
+                        <div className="order-dispute-photo">
+                          <img alt="Foto bukti komplain Buyer" src={order.disputePhotoUrl} />
+                        </div>
+                      ) : null}
+
+                      {order.role === "seller" ? (
+                        <div className="order-dispute-actions">
+                          <Button
+                            disabled={resolvingDisputeOrderId === order.id}
+                            onClick={() => void handleSellerApproveRefund(order)}
+                            type="button"
+                          >
+                            <RotateCcw aria-hidden="true" className="size-4" />
+                            {resolvingDisputeOrderId === order.id
+                              ? "Memproses…"
+                              : "Setujui Refund"}
+                          </Button>
+                          <Button
+                            disabled={resolvingDisputeOrderId === order.id}
+                            onClick={() => void handleSellerEscalateDispute(order)}
+                            type="button"
+                            variant="outline"
+                          >
+                            <Scale aria-hidden="true" className="size-4" />
+                            Eskalasi ke Admin
+                          </Button>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {/* Under review status (Admin Mediation) */}
+                  {order.status === "under_review" ? (
+                    <div className="order-under-review-banner" role="status">
+                      <div className="order-dispute-header">
+                        <Scale aria-hidden="true" className="size-5" />
+                        <div>
+                          <strong>Dana Dibekukan — Menunggu Mediasi Tim Jualokal</strong>
+                          <p>
+                            Komplain ({order.disputeReason ?? "Kendala transaksi"}) sedang ditinjau
+                            oleh tim mediasi Jualokal. Dana Escrow tetap aman dibekukan hingga ada
+                            keputusan resmi.
+                          </p>
+                        </div>
+                      </div>
+                      {order.disputeNote ? (
+                        <p className="order-dispute-note">
+                          <strong>Catatan Komplain:</strong> {order.disputeNote}
+                        </p>
+                      ) : null}
+                      {order.disputePhotoUrl ? (
+                        <div className="order-dispute-photo">
+                          <img alt="Foto bukti komplain" src={order.disputePhotoUrl} />
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {/* Refunded status */}
+                  {order.status === "refunded" ? (
+                    <div className="order-refunded-banner" role="status">
+                      <RotateCcw aria-hidden="true" className="size-5" />
+                      <div>
+                        <strong>Refund Selesai · Dana Dikembalikan ke Buyer</strong>
+                        <p>
+                          Dana Escrow telah dikembalikan ke Buyer dan barang dikembalikan ke status{" "}
+                          <strong>aktif</strong> agar dapat dijual lagi.
+                        </p>
                       </div>
                     </div>
                   ) : null}
@@ -838,6 +1287,13 @@ export function OrdersWorkspace({
                       </div>
                     </div>
                   ) : null}
+
+                  {/* In-Order Chat (Predefined + Free Chat; Read-Only Archive if completed/refunded) */}
+                  <OrderChatPanel
+                    currentUserRole={order.role}
+                    orderId={order.id}
+                    status={order.status}
+                  />
                 </li>
               ))}
             </ul>
