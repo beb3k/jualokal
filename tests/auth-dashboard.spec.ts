@@ -140,20 +140,20 @@ test("a member registers, completes onboarding, signs out, and signs back in", a
   // Session creation waits on the emulators and the first dashboard compile.
   await expect(page).toHaveURL(/\/dashboard$/, { timeout: 15_000 });
   await expect(
-    page.getByRole("heading", { name: "Identity Verification walkthrough" }),
+    page.getByRole("heading", { name: "Lengkapi Profil Anda" }),
   ).toBeVisible();
   expect(page.url()).not.toContain("correct-password");
 
   const completeVerification = page.getByRole("button", {
-    name: "Complete simulated verification",
+    name: "Simpan Profil & Lanjutkan",
   });
   // Retry until hydration has attached the controlled inputs. Values typed
   // before hydration stay in the DOM but not in React state, so reset them first.
   await expect(async () => {
-    await page.getByLabel("Public first name").fill("");
-    await page.getByLabel("Public first name").fill("Rani");
-    await page.getByLabel("Last name (optional)").fill("");
-    await page.getByLabel("Last name (optional)").fill("Wijaya");
+    await page.getByLabel("Nama Depan").fill("");
+    await page.getByLabel("Nama Depan").fill("Rani");
+    await page.getByLabel("Nama Belakang (opsional)").fill("");
+    await page.getByLabel("Nama Belakang (opsional)").fill("Wijaya");
     await page.getByRole("checkbox").setChecked(false);
     await page.getByRole("checkbox").setChecked(true);
     await expect(completeVerification).toBeEnabled({ timeout: 1_000 });
@@ -194,11 +194,11 @@ test("registering through mode=sell automatically opens Seller Activation on the
 
   await expect(page).toHaveURL(/\/dashboard\?mode=sell$/, { timeout: 15_000 });
   const completeVerification = page.getByRole("button", {
-    name: "Complete simulated verification",
+    name: "Simpan Profil & Lanjutkan",
   });
   await expect(async () => {
-    await page.getByLabel("Public first name").fill("");
-    await page.getByLabel("Public first name").fill("Budi");
+    await page.getByLabel("Nama Depan").fill("");
+    await page.getByLabel("Nama Depan").fill("Budi");
     await page.getByRole("checkbox").setChecked(false);
     await page.getByRole("checkbox").setChecked(true);
     await expect(completeVerification).toBeEnabled({ timeout: 1_000 });

@@ -56,7 +56,13 @@ export function RegisterForm({ mode }: { mode?: RegistrationMode }) {
         return;
       }
 
-      window.location.assign(isSellMode ? "/dashboard?mode=sell" : "/dashboard");
+      window.location.assign(
+        mode === "sell"
+          ? "/dashboard?mode=sell"
+          : mode === "buy"
+            ? "/dashboard?mode=buy"
+            : "/dashboard",
+      );
     } catch {
       setError("Registration is temporarily unavailable. Try again.");
     } finally {
