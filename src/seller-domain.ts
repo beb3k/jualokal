@@ -99,12 +99,13 @@ export function formatQuotaFullMessage(tier: SellerTier): string {
 }
 
 /**
- * Computes a randomized public coordinate 300–800 meters away from the seller's
- * private Home Anchor so the exact home address is never exposed to buyers.
+ * Computes a randomized public coordinate 200–950 meters (<= 1 km) away from the
+ * seller's private Home Anchor at a random 0–360° bearing so the exact home
+ * address is never exposed to buyers.
  */
 export function computePublicLocationOffset(homeAnchor: MapPoint): MapPoint {
-  const minKm = 0.3;
-  const maxKm = 0.8;
+  const minKm = 0.2;
+  const maxKm = 0.95;
   const distanceKm = minKm + Math.random() * (maxKm - minKm);
   const bearingDegrees = Math.random() * 360;
   const shifted = offsetPoint(homeAnchor, bearingDegrees, distanceKm);

@@ -13,9 +13,10 @@ import type { FeatureCollection } from "geojson";
 import { circleRing, type MapPoint } from "@/map-points";
 
 const DEFAULT_CENTER: MapPoint = { lat: -6.9175, lng: 107.6191 };
-const PUBLIC_AREA_SOURCE_ID = "seller-public-area";
-const PUBLIC_AREA_FILL_ID = "seller-public-area-fill";
-const PUBLIC_AREA_LINE_ID = "seller-public-area-line";
+const PRIVACY_ZONE_RADIUS_KM = 1;
+const PRIVACY_ZONE_SOURCE_ID = "seller-privacy-zone-1km";
+const PRIVACY_ZONE_FILL_ID = "seller-privacy-zone-1km-fill";
+const PRIVACY_ZONE_LINE_ID = "seller-privacy-zone-1km-line";
 
 const OSM_RASTER_STYLE: StyleSpecification = {
   version: 8,
@@ -37,11 +38,11 @@ const OSM_RASTER_STYLE: StyleSpecification = {
   ],
 };
 
-function createPublicAreaGeoJson(center: MapPoint | null): FeatureCollection {
+function createPrivacyZoneGeoJson(center: MapPoint | null): FeatureCollection {
   if (!center) {
     return { type: "FeatureCollection", features: [] };
   }
-  const ring = circleRing(center, 0.4, 64).map(
+  const ring = circleRing(center, PRIVACY_ZONE_RADIUS_KM, 96).map(
     (point) => [point.lng, point.lat] as [number, number],
   );
   return {
@@ -59,24 +60,16 @@ function createPublicAreaGeoJson(center: MapPoint | null): FeatureCollection {
   };
 }
 
-function createPinElement(kind: "home" | "public") {
+function createHomeAnchorPinElement() {
   const el = document.createElement("div");
-  el.className =
-    kind === "home" ? "seller-anchor-pin seller-anchor-pin-home" : "seller-anchor-pin seller-anchor-pin-public";
-  el.setAttribute(
-    "aria-label",
-    kind === "home" ? "Pin Home Anchor privat" : "Area lokasi publik untuk Buyer",
-  );
-  el.innerHTML =
-    kind === "home"
-      ? `<span class="seller-anchor-pin-dot"></span><span class="seller-anchor-pin-label">Home Anchor</span>`
-      : `<span class="seller-anchor-pin-dot"></span><span class="seller-anchor-pin-label">Area Publik</span>`;
+  el.className = "seller-anchor-pin seller-anchor-pin-home";
+  el.setAttribute("aria-label", "Pin Home Anchor privat");
+  el.innerHTML = `<span class="seller-anchor-pin-dot"></span><span class="seller-anchor-pin-label">Home Anchor</span>`;
   return el;
 }
 
 type SellerAnchorMapProps = {
   homeAnchor: MapPoint | null;
-  publicLocation: MapPoint | null;
   onPickLocation: (point: MapPoint) => void;
   onSearchSelect: (point: MapPoint, address: string) => void;
 };
@@ -122,7 +115,6 @@ async function searchNominatim(query: string, signal: AbortSignal): Promise<Sear
 
 export function SellerAnchorMap({
   homeAnchor,
-  publicLocation,
   onPickLocation,
   onSearchSelect,
 }: SellerAnchorMapProps) {
@@ -190,7 +182,6 @@ export function SellerAnchorMap({
   const mapRef = useRef<MapLibreMap | null>(null);
   const maplibreRef = useRef<typeof import("maplibre-gl") | null>(null);
   const homeMarkerRef = useRef<MapLibreMarker | null>(null);
-  const publicMarkerRef = useRef<MapLibreMarker | null>(null);
   const onPickRef = useRef(onPickLocation);
   onPickRef.current = onPickLocation;
 
@@ -218,7 +209,7 @@ export function SellerAnchorMap({
           container,
           style: OSM_RASTER_STYLE,
           center: [initial.lng, initial.lat],
-          zoom: homeAnchor ? 15 : 13,
+          zoom: homeAnchor ? 14 : 13,
           minZoom: 5,
           maxZoom: 18,
           dragRotate: false,
@@ -234,28 +225,28 @@ export function SellerAnchorMap({
 
         map.on("load", () => {
           if (cancelled || !map) return;
-          if (!map.getSource(PUBLIC_AREA_SOURCE_ID)) {
-            map.addSource(PUBLIC_AREA_SOURCE_ID, {
+          if (!map.getSource(PRIVACY_ZONE_SOURCE_ID)) {
+            map.addSource(PRIVACY_ZONE_SOURCE_ID, {
               type: "geojson",
-              data: createPublicAreaGeoJson(publicLocation),
+              data: createPrivacyZoneGeoJson(homeAnchor),
             });
             map.addLayer({
-              id: PUBLIC_AREA_FILL_ID,
+              id: PRIVACY_ZONE_FILL_ID,
               type: "fill",
-              source: PUBLIC_AREA_SOURCE_ID,
+              source: PRIVACY_ZONE_SOURCE_ID,
               paint: {
                 "fill-color": "#173c2b",
-                "fill-opacity": 0.12,
+                "fill-opacity": 0.1,
               },
             });
             map.addLayer({
-              id: PUBLIC_AREA_LINE_ID,
+              id: PRIVACY_ZONE_LINE_ID,
               type: "line",
-              source: PUBLIC_AREA_SOURCE_ID,
+              source: PRIVACY_ZONE_SOURCE_ID,
               paint: {
                 "line-color": "#173c2b",
-                "line-width": 1.5,
-                "line-dasharray": [3, 2],
+                "line-width": 2,
+                "line-dasharray": [4, 3],
               },
             });
           }
@@ -290,8 +281,6 @@ export function SellerAnchorMap({
       resizeObserver?.disconnect();
       homeMarkerRef.current?.remove();
       homeMarkerRef.current = null;
-      publicMarkerRef.current?.remove();
-      publicMarkerRef.current = null;
       map?.remove();
       mapRef.current = null;
       maplibreRef.current = null;
@@ -308,7 +297,7 @@ export function SellerAnchorMap({
     if (homeAnchor) {
       if (!homeMarkerRef.current) {
         const marker = new maplibre.Marker({
-          element: createPinElement("home"),
+          element: createHomeAnchorPinElement(),
           anchor: "bottom",
           draggable: true,
         })
@@ -330,25 +319,11 @@ export function SellerAnchorMap({
       homeMarkerRef.current = null;
     }
 
-    const areaSource = map.getSource(PUBLIC_AREA_SOURCE_ID) as GeoJSONSource | undefined;
-    areaSource?.setData(createPublicAreaGeoJson(publicLocation));
-
-    if (publicLocation) {
-      if (!publicMarkerRef.current) {
-        publicMarkerRef.current = new maplibre.Marker({
-          element: createPinElement("public"),
-          anchor: "bottom",
-        })
-          .setLngLat([publicLocation.lng, publicLocation.lat])
-          .addTo(map);
-      } else {
-        publicMarkerRef.current.setLngLat([publicLocation.lng, publicLocation.lat]);
-      }
-    } else if (publicMarkerRef.current) {
-      publicMarkerRef.current.remove();
-      publicMarkerRef.current = null;
-    }
-  }, [homeAnchor, publicLocation, mapReady]);
+    const privacyZoneSource = map.getSource(PRIVACY_ZONE_SOURCE_ID) as
+      | GeoJSONSource
+      | undefined;
+    privacyZoneSource?.setData(createPrivacyZoneGeoJson(homeAnchor));
+  }, [homeAnchor, mapReady]);
 
   function useCurrentDeviceLocation() {
     if (typeof navigator === "undefined" || !navigator.geolocation) {

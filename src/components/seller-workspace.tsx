@@ -281,7 +281,7 @@ export function SellerWorkspace({
       onSellerChange(result.seller);
       setLocationMessage({
         kind: "success",
-        text: "Home Anchor tersimpan privat. Lokasi publik otomatis digeser 300–800 m untuk menjaga privasi alamat Anda.",
+        text: "Home Anchor tersimpan. Lokasi asli Anda dirahasiakan — pembeli hanya melihat titik acak dalam radius 1 km dari lokasi ini.",
       });
     } catch {
       setLocationMessage({
@@ -422,7 +422,6 @@ export function SellerWorkspace({
         {/* Map: top on mobile, sticky left column on desktop */}
         <SellerAnchorMap
           homeAnchor={draftAnchor}
-          publicLocation={seller.publicLocation}
           onPickLocation={handlePickLocation}
           onSearchSelect={handleSearchSelect}
         />
@@ -494,9 +493,6 @@ export function SellerWorkspace({
                   <p className="seller-coords-meta">
                     Pin Home Anchor (privat): {draftAnchor.lat.toFixed(5)},{" "}
                     {draftAnchor.lng.toFixed(5)}
-                    {seller.publicLocation
-                      ? ` · Lokasi publik tersamarkan: ${seller.publicLocation.lat.toFixed(5)}, ${seller.publicLocation.lng.toFixed(5)}`
-                      : ""}
                   </p>
                 ) : null}
               </div>
@@ -515,8 +511,8 @@ export function SellerWorkspace({
               <div className="seller-privacy-banner">
                 <ShieldCheck aria-hidden="true" className="seller-inline-icon" />
                 <p>
-                  Koordinat <strong>Home Anchor</strong> disimpan privat. Pembeli hanya melihat{" "}
-                  <strong>lokasi publik</strong> yang digeser acak 300–800 meter dari titik asli.
+                  Lokasi asli Anda dirahasiakan. Pembeli hanya akan melihat titik acak dalam radius
+                  1 km dari lokasi ini.
                 </p>
               </div>
 
@@ -811,8 +807,7 @@ export function SellerWorkspace({
                       <p className="seller-listing-price">{formatRupiah(item.priceIdr)}</p>
                       <p className="seller-listing-desc">{item.description}</p>
                       <p className="seller-listing-location">
-                        Lokasi publik: {item.publicLocation.lat.toFixed(4)},{" "}
-                        {item.publicLocation.lng.toFixed(4)}
+                        Zona privasi aktif · Titik publik acak dalam radius 1 km
                       </p>
                     </div>
                   </li>

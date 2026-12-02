@@ -139,11 +139,7 @@ export const getNearbyActiveListings = createServerFn({ method: "GET" })
         : await baseQuery.get();
 
     const origin: MapPoint = { lat: data.lat, lng: data.lng };
-    const candidates: Array<{
-      id: string;
-      raw: SellerListingDocument;
-      distanceKm: number;
-    }> = [];
+    const activeDocs: Array<{ id: string; raw: SellerListingDocument }> = [];
 
     for (const doc of snapshot.docs) {
       const raw = doc.data() as Partial<SellerListingDocument>;
@@ -153,30 +149,33 @@ export const getNearbyActiveListings = createServerFn({ method: "GET" })
         typeof raw.category !== "string" ||
         typeof raw.condition !== "string" ||
         typeof raw.description !== "string" ||
-        typeof raw.price_idr !== "number" ||
-        !isValidMapPoint(raw.public_location)
+        typeof raw.price_idr !== "number"
       ) {
         continue;
       }
-
-      const distanceKm = haversineDistanceKm(origin, raw.public_location);
-      if (distanceKm > BUYER_DISCOVERY_RADIUS_KM) continue;
-
-      candidates.push({
-        id: doc.id,
-        raw: raw as SellerListingDocument,
-        distanceKm: Number(distanceKm.toFixed(2)),
-      });
+      activeDocs.push({ id: doc.id, raw: raw as SellerListingDocument });
     }
 
-    if (candidates.length === 0) return [];
+    if (activeDocs.length === 0) return [];
 
-    const sellerProfiles = await fetchProfilesByIds(candidates.map((c) => c.raw.seller_id));
+    const sellerProfiles = await fetchProfilesByIds(activeDocs.map((entry) => entry.raw.seller_id));
     const results: NearbyListingItem[] = [];
 
-    for (const { id, raw, distanceKm } of candidates) {
+    for (const { id, raw } of activeDocs) {
       const sellerProfile = sellerProfiles.get(raw.seller_id);
       if (sellerProfile?.is_restricted) continue;
+
+      // Always filter and measure distance strictly against the locked public_location
+      // (never home_anchor) so every returned pin sits cleanly inside Buyer's 10 km circle.
+      const effectivePublicLocation = isValidMapPoint(sellerProfile?.public_location)
+        ? sellerProfile.public_location
+        : isValidMapPoint(raw.public_location)
+          ? raw.public_location
+          : null;
+      if (!effectivePublicLocation) continue;
+
+      const distanceKm = haversineDistanceKm(origin, effectivePublicLocation);
+      if (distanceKm > BUYER_DISCOVERY_RADIUS_KM) continue;
 
       // Privacy boundary: expose ONLY public_location, public identity, and sellerTier.
       // Never return home_anchor, home_anchor_address, or home_anchor_landmark.
@@ -192,8 +191,8 @@ export const getNearbyActiveListings = createServerFn({ method: "GET" })
         description: raw.description,
         priceIdr: raw.price_idr,
         photoDataUrl: isValidListingPhotoDataUrl(raw.photo_data_url) ? raw.photo_data_url : null,
-        publicLocation: raw.public_location,
-        distanceKm,
+        publicLocation: effectivePublicLocation,
+        distanceKm: Number(distanceKm.toFixed(2)),
         createdAtMs: raw.created_at?.toMillis?.() ?? Date.now(),
       });
     }

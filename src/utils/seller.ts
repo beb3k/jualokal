@@ -220,7 +220,7 @@ export const saveSellerHomeAnchor = createServerFn({ method: "POST" })
       }
 
       const ref = memberProfileRef(user.id);
-      const publicLocation = computePublicLocationOffset(data.homeAnchor);
+      const listingsCol = sellerListingsCollection();
 
       try {
         await getAdminFirestore().runTransaction(async (transaction) => {
@@ -236,13 +236,44 @@ export const saveSellerHomeAnchor = createServerFn({ method: "POST" })
             throw new Error("Akun sedang dibatasi.");
           }
 
+          const existingAnchor = isValidMapPoint(profile.home_anchor)
+            ? profile.home_anchor
+            : null;
+          const anchorUnchanged =
+            existingAnchor !== null &&
+            existingAnchor.lat === data.homeAnchor.lat &&
+            existingAnchor.lng === data.homeAnchor.lng;
+
+          // Keep the previously generated public_location locked unless the Seller
+          // actually moves their Home Anchor (prevents triangulation across saves).
+          const nextPublicLocation =
+            anchorUnchanged && isValidMapPoint(profile.public_location)
+              ? profile.public_location
+              : computePublicLocationOffset(data.homeAnchor);
+
+          const activeListingsQuery = listingsCol
+            .where("seller_id", "==", user.id)
+            .where("status", "==", "active");
+          const activeListingsSnap = !anchorUnchanged
+            ? await transaction.get(activeListingsQuery)
+            : null;
+
           transaction.update(ref, {
             home_anchor: data.homeAnchor,
-            public_location: publicLocation,
+            public_location: nextPublicLocation,
             home_anchor_address: data.address,
             home_anchor_landmark: data.landmark,
             updated_at: FieldValue.serverTimestamp(),
           });
+
+          if (activeListingsSnap) {
+            for (const doc of activeListingsSnap.docs) {
+              transaction.update(doc.ref, {
+                public_location: nextPublicLocation,
+                updated_at: FieldValue.serverTimestamp(),
+              });
+            }
+          }
         });
 
         const updatedSnapshot = await ref.get();
