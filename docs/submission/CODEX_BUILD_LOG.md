@@ -734,6 +734,14 @@ Eight focused Playwright checks passed across phone and desktop. They covered th
 
 Manual testing exposed a local routing error. An image request returned HTTP 404 even though a direct download succeeded. After correcting the route, Chromium decoded the reported PNG as a 191 by 215 pixel image. All six photo checks passed on the phone and desktop configurations, including new assertions that the preview and saved cover actually decode.
 
+## 2026-12-04 - My Listings and checkout locks
+
+Work began from `f630d99`. Sellers can publish, edit, pause, reactivate, and delete listings. The server applies the member tier limit when a listing becomes active. Starting checkout locks the listing for five minutes. A paid order keeps it locked. [Issue #71](https://github.com/beb3k/jualokal/issues/71)
+
+All 16 listing and photo checks passed across phone and desktop. Tests covered concurrent requests for the last slot, the three tier limits, owner access, checkout cancellation, paid orders, and editing an older listing that used an inline cover. The photo and original publication time survived the edit.
+
+The production bundle built. Of 40 listing, photo, and account checks, 36 passed. Two landing-page tests expected text that was already absent at the starting commit. Both failed on phone and desktop. The existing TypeScript error in `DemoExperience.tsx` remains. Manual acceptance is pending.
+
 ## Supporting session template
 
 Copy this section for every meaningful supporting Codex task.

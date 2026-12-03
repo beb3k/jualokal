@@ -1,44 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { expect, test, type BrowserContext } from "@playwright/test";
-import { getApps, initializeApp } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
-import { getFirestore } from "firebase-admin/firestore";
+import { expect, test } from "@playwright/test";
 import sharp from "sharp";
-
-async function signIn(context: BrowserContext) {
-  process.env.FIREBASE_AUTH_EMULATOR_HOST = "127.0.0.1:9099";
-  process.env.FIRESTORE_EMULATOR_HOST = "127.0.0.1:8080";
-  const app = getApps()[0] ?? initializeApp({ projectId: "demo-jualokal" });
-  const signup = await context.request.post(
-    "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-api-key",
-    {
-      data: {
-        email: `photo-${randomUUID()}@example.com`,
-        password: "correct-password",
-        returnSecureToken: true,
-      },
-    },
-  );
-  expect(signup.ok()).toBe(true);
-  const { idToken, localId } = await signup.json();
-  const cookie = await getAuth(app).createSessionCookie(idToken, { expiresIn: 600000 });
-  await context.addCookies([{ name: "__session", value: cookie, domain: "localhost", path: "/" }]);
-  const point = { lat: -6.9, lng: 107.61 };
-  await getFirestore(app).collection("member_profiles").doc(localId).set({
-    member_id: localId,
-    identity_verification_status: "simulated_verified",
-    public_first_name: "Photo",
-    public_last_initial: "S",
-    seller_activated: true,
-    is_restricted: false,
-    buyer_tier: "verified_buyer",
-    successful_handover_count: 0,
-    transaction_partner_count: 0,
-    profile_picture_path: null,
-    public_location: point,
-    home_anchor: point,
-  });
-}
+import { signIn } from "./emulator-member";
 
 function sample() {
   return sharp({ create: { width: 1800, height: 48, channels: 3, background: "navy" } });
@@ -101,12 +64,12 @@ test("seller previews clean photos, selects a cover, removes a photo and publish
   await signIn(context);
   await page.goto("/dashboard?mode=sell");
   await expect(async () => {
-    const open = page.getByRole("button", { name: "+ Tambah Barang" });
+    const open = page.getByRole("button", { name: "Create listing" });
     if (await open.isVisible()) await open.click();
     await expect(page.getByLabel("Add photos")).toBeVisible({ timeout: 1000 });
   }).toPass();
   const input = page.getByLabel("Add photos");
-  const save = page.getByRole("button", { name: "Simpan Barang" });
+  const save = page.getByRole("button", { name: "Publish listing" });
   await expect(save).toBeDisabled();
   const jpeg = await sample()
     .jpeg()
@@ -153,22 +116,23 @@ test("seller previews clean photos, selects a cover, removes a photo and publish
   expect((await page.request.get(second)).status()).toBe(404);
   await page.getByRole("button", { name: "Make photo 2 the cover" }).click();
   await expect(preview(1)).toHaveAttribute("src", third);
-  await page.getByRole("button", { name: "Tutup Form" }).click();
-  await page.getByRole("button", { name: "+ Tambah Barang" }).click();
+  await page.getByRole("button", { name: "Close form" }).click();
+  await page.getByRole("button", { name: "Create listing" }).click();
   await expect(input).toBeEnabled();
   await expect(preview(1)).toHaveAttribute("src", third);
   const title = `Photo test book ${randomUUID()}`;
-  await page.getByLabel("Nama Barang").fill(title);
-  await page.getByLabel("Harga (Rp)").fill("12000");
-  await page.getByLabel("Deskripsi / Catatan Kondisi").fill("Clean test copy");
+  await page.getByLabel("Listing title").fill(title);
+  await page.getByLabel("Price (Rp)").fill("12000");
+  await page.getByLabel("Description").fill("Clean test copy");
+  await page.getByLabel("Condition disclosure").fill("No known defects.");
   await save.click();
-  await expect(page.getByRole("img", { name: `Foto ${title}` })).toHaveAttribute("src", third);
+  await expect(page.getByRole("img", { name: `Photo of ${title}` })).toHaveAttribute("src", third);
   await page.reload();
-  await expect(page.getByRole("img", { name: `Foto ${title}` })).toHaveAttribute("src", third);
-  await expect(page.getByRole("img", { name: `Foto ${title}` })).toHaveJSProperty("naturalWidth", 1600);
+  await expect(page.getByRole("img", { name: `Photo of ${title}` })).toHaveAttribute("src", third);
+  await expect(page.getByRole("img", { name: `Photo of ${title}` })).toHaveJSProperty("naturalWidth", 1600);
   expect((await page.request.delete(third)).status()).toBe(409);
   expect(await (await page.request.get("/api/photos")).json()).toEqual([]);
-  await page.getByRole("button", { name: "Mode Buyer" }).click();
+  await page.getByRole("button", { name: "Buyer mode" }).click();
   await page.getByRole("button").filter({ hasText: title }).click();
   await expect(page.getByRole("img", { name: `Foto 1 · ${title}` })).toHaveAttribute("src", third);
   await expect(page.getByRole("img", { name: `Foto 2 · ${title}` })).toHaveAttribute("src", original);

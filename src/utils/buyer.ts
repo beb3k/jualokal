@@ -1,3 +1,4 @@
+import { CHECKOUT_HOLD_MS } from "@/checkout";
 import { createServerFn } from "@tanstack/react-start";
 import { deleteCookie, getCookie } from "@tanstack/react-start/server";
 import { FieldValue } from "firebase-admin/firestore";
@@ -64,6 +65,7 @@ type NearbyListingsInput = {
 type CreateBuyerOrderInput = {
   listingId: string;
   paymentMethod: PaymentMethod;
+  holdUntil: number;
 };
 
 function parseNearbyListingsInput(input: unknown): NearbyListingsInput {
@@ -99,7 +101,8 @@ function parseCreateBuyerOrderInput(input: unknown): CreateBuyerOrderInput {
   if (!isValidPaymentMethod(data.paymentMethod)) {
     throw new Error("Pilih metode pembayaran yang tersedia.");
   }
-  return { listingId, paymentMethod: data.paymentMethod };
+  if (typeof data.holdUntil !== "number" || !Number.isSafeInteger(data.holdUntil)) throw new Error("Invalid checkout hold.");
+  return { listingId, paymentMethod: data.paymentMethod, holdUntil: data.holdUntil };
 }
 
 async function fetchProfilesByIds(ids: Iterable<string>): Promise<Map<string, MemberProfile>> {
@@ -185,12 +188,15 @@ export const getNearbyActiveListings = createServerFn({ method: "GET" })
         id,
         sellerId: raw.seller_id,
         sellerPublicIdentity: formatPublicIdentity(sellerProfile),
-        sellerTier: normalizeSellerTier(sellerProfile?.seller_tier),
+        sellerTier: normalizeSellerTier(sellerProfile?.member_tier),
         isOwnListing: raw.seller_id === user.id,
         title: raw.title,
         category: raw.category as SellerListingCategory,
         condition: raw.condition as SellerListingCondition,
         description: raw.description,
+        disclosure: raw.condition_disclosure ?? "",
+        specifications: raw.specifications ?? "",
+        revision: raw.revision ?? 0,
         priceIdr: raw.price_idr,
         photos,
         photoDataUrl: photos[0] ?? null,
@@ -202,6 +208,65 @@ export const getNearbyActiveListings = createServerFn({ method: "GET" })
 
     results.sort((a, b) => a.distanceKm - b.distanceKm || b.createdAtMs - a.createdAtMs);
     return results;
+  });
+
+function parseHoldInput(input: unknown) {
+  const data = input as { listingId?: unknown; revision?: unknown } | null;
+  if (!data || typeof data.listingId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(data.listingId) ||
+      typeof data.revision !== "number" || !Number.isSafeInteger(data.revision)) throw new Error("Invalid listing.");
+  return { listingId: data.listingId, revision: data.revision };
+}
+
+export const startListingHold = createServerFn({ method: "POST" })
+  .validator(parseHoldInput)
+  .handler(async ({ data }) => {
+    const user = await getSessionUser();
+    if (!user) throw new Error("Sign in to start checkout.");
+    const ref = sellerListingsCollection().doc(data.listingId);
+    const buyerRef = memberProfileRef(user.id);
+    return getAdminFirestore().runTransaction(async tx => {
+      const [item, member] = await tx.getAll(ref, buyerRef);
+      const listing = item.data() as SellerListingDocument | undefined;
+      const buyer = member.data() as MemberProfile | undefined;
+      if (!buyer || buyer.is_restricted || buyer.identity_verification_status !== "simulated_verified") throw new Error("Checkout unavailable.");
+      if (!listing || listing.status !== "active" || listing.seller_id === user.id) throw new Error("This listing is unavailable.");
+      const seller = (await tx.get(memberProfileRef(listing.seller_id))).data();
+      if (!seller || seller.is_restricted) throw new Error("This listing is unavailable.");
+      if ((listing.revision ?? 0) !== data.revision) throw new Error("This listing changed. Refresh before checkout.");
+      const now = Date.now();
+      if ((buyer.checkout_expires_ms ?? 0) > now && buyer.checkout_listing_id !== ref.id) throw new Error("Finish or cancel your current checkout.");
+      if ((listing.hold_until_ms ?? 0) > now) {
+        if (listing.hold_buyer_id !== user.id) throw new Error("Another buyer is checking out.");
+        return listing.hold_until_ms!;
+      }
+      const until = now + CHECKOUT_HOLD_MS;
+      tx.update(ref, { hold_buyer_id: user.id, hold_until_ms: until });
+      tx.update(buyerRef, { checkout_listing_id: ref.id, checkout_expires_ms: until });
+      return until;
+    });
+  });
+
+export const cancelListingHold = createServerFn({ method: "POST" })
+  .validator((input: unknown) => {
+    const data = input as { listingId: string; until: number };
+    if (!data || typeof data.listingId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(data.listingId) ||
+        !Number.isSafeInteger(data.until)) throw new Error("Invalid checkout hold.");
+    return data;
+  })
+  .handler(async ({ data }) => {
+    const user = await getSessionUser();
+    if (!user) return;
+    const ref = sellerListingsCollection().doc(data.listingId);
+    const buyerRef = memberProfileRef(user.id);
+    await getAdminFirestore().runTransaction(async tx => {
+      const [listing, buyer] = await tx.getAll(ref, buyerRef);
+      if (listing.get("hold_buyer_id") === user.id && listing.get("hold_until_ms") === data.until) {
+        tx.update(ref, { hold_buyer_id: FieldValue.delete(), hold_until_ms: FieldValue.delete() });
+      }
+      if (buyer.get("checkout_listing_id") === ref.id && buyer.get("checkout_expires_ms") === data.until) {
+        tx.update(buyerRef, { checkout_listing_id: FieldValue.delete(), checkout_expires_ms: FieldValue.delete() });
+      }
+    });
   });
 
 export const createBuyerOrder = createServerFn({ method: "POST" })
@@ -261,6 +326,9 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
             );
           }
 
+          if (listing.hold_buyer_id !== user.id || listing.hold_until_ms !== data.holdUntil || data.holdUntil <= Date.now()) {
+            throw new Error("Your checkout hold has expired. Open the listing again.");
+          }
           const sellerSnap = await transaction.get(memberProfileRef(listing.seller_id));
           const sellerProfile = sellerSnap.data() as MemberProfile | undefined;
           if (sellerProfile?.is_restricted) {
@@ -273,16 +341,19 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
 
           transaction.update(listingRef, {
             status: "reserved",
+            hold_buyer_id: FieldValue.delete(),
+            hold_until_ms: FieldValue.delete(),
             updated_at: FieldValue.serverTimestamp(),
           });
 
+          transaction.update(buyerRef, { checkout_listing_id: FieldValue.delete(), checkout_expires_ms: FieldValue.delete() });
           transaction.create(orderRef, {
             listing_id: listingRef.id,
             buyer_id: user.id,
             seller_id: listing.seller_id,
             listing_snapshot: {
               title: listing.title,
-              ...(listing.photo_ids?.length ? { photo_ids: [listing.photo_ids[0]] } : { photo_data_url: photoDataUrl }),
+              ...(listing.photo_ids?.length && listing.photo_ids[0] !== "legacy" ? { photo_ids: [listing.photo_ids[0]] } : { photo_data_url: photoDataUrl }),
               price_idr: listing.price_idr,
               category: listing.category as SellerListingCategory,
               condition: listing.condition as SellerListingCondition,

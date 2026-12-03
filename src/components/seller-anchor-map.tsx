@@ -156,7 +156,7 @@ export function SellerAnchorMap({
       } catch {
         if (searchAbortRef.current !== controller) return;
         setSearchResults([]);
-        setSearchError("Pencarian alamat gagal. Klik langsung di peta sebagai gantinya.");
+        setSearchError("Address search failed. Select a point on the map.");
         setResultsOpen(true);
       } finally {
         window.clearTimeout(timeout);
@@ -268,7 +268,7 @@ export function SellerAnchorMap({
       } catch {
         if (!cancelled) {
           setMapError(
-            "Peta interaktif tidak dapat dimuat di browser ini. Anda tetap dapat memasukkan koordinat atau alamat manual di panel bawah.",
+            "The map could not load. Use the address search to select your Home Anchor.",
           );
         }
       }
@@ -327,7 +327,7 @@ export function SellerAnchorMap({
 
   function useCurrentDeviceLocation() {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
-      setMapError("Browser tidak mendukung geolokasi perangkat. Silakan klik langsung di peta.");
+      setMapError("Device location is unavailable. Select a point on the map.");
       return;
     }
     setLocating(true);
@@ -343,7 +343,7 @@ export function SellerAnchorMap({
         setLocating(false);
       },
       () => {
-        setMapError("Izin lokasi perangkat tidak tersedia. Silakan klik langsung pada peta.");
+        setMapError("Location permission is unavailable. Select a point on the map.");
         setLocating(false);
       },
       { enableHighAccuracy: false, timeout: 8000 },
@@ -351,7 +351,7 @@ export function SellerAnchorMap({
   }
 
   return (
-    <section aria-label="Peta Home Anchor Seller" className="seller-map-section">
+    <section aria-label="Seller Home Anchor map" className="seller-map-section">
       <div className="seller-map-stage">
         <div className="seller-map-canvas" ref={containerRef} />
         <div className="seller-map-overlay-top">
@@ -361,7 +361,7 @@ export function SellerAnchorMap({
               aria-autocomplete="list"
               aria-controls="seller-map-search-results"
               aria-expanded={resultsOpen && (searchResults.length > 0 || searchError !== null)}
-              aria-label="Cari alamat atau tempat"
+              aria-label="Search for an address or place"
               autoComplete="off"
               className="seller-map-search-input"
               onChange={(event) => setSearchQuery(event.target.value)}
@@ -373,12 +373,12 @@ export function SellerAnchorMap({
                   selectSearchResult(searchResults[0]);
                 }
               }}
-              placeholder="Cari jalan, tempat, atau kelurahan…"
+              placeholder="Search for a street or place…"
               role="combobox"
               type="search"
               value={searchQuery}
             />
-            {searching ? <span className="seller-map-search-status">Mencari…</span> : null}
+            {searching ? <span className="seller-map-search-status">Searching…</span> : null}
             {resultsOpen && (searchResults.length > 0 || searchError) ? (
               <ul className="seller-map-search-results" id="seller-map-search-results" role="listbox">
                 {searchResults.map((result) => (
@@ -400,17 +400,17 @@ export function SellerAnchorMap({
             type="button"
           >
             <LocateFixed aria-hidden="true" className="seller-map-search-icon" />
-            {locating ? "Mencari…" : "Lokasi saya"}
+            {locating ? "Searching…" : "My location"}
           </button>
         </div>
         <span className="seller-map-hint">
           {homeAnchor
-            ? "Klik peta atau geser pin untuk memindahkan Home Anchor"
-            : "Cari alamat atau klik peta untuk menaruh pin Home Anchor (privat)"}
+            ? "Select a point or drag the pin to move your Home Anchor"
+            : "Search for an address or select your private Home Anchor on the map"}
         </span>
         {!mapReady && !mapError ? (
           <div className="seller-map-loading" role="status">
-            Memuat peta OpenStreetMap…
+            Loading map…
           </div>
         ) : null}
         {mapError ? (

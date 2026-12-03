@@ -31,7 +31,7 @@ import { DISCOVERY_CATEGORIES, type DiscoveryCategory } from "@/discovery";
 import { formatRupiah } from "@/format";
 import type { MapPoint } from "@/map-points";
 import { getSellerTierLabel } from "@/seller-domain";
-import { createBuyerOrder, getNearbyActiveListings } from "@/utils/buyer";
+import { startListingHold, cancelListingHold, createBuyerOrder, getNearbyActiveListings } from "@/utils/buyer";
 
 const DEFAULT_SEARCH_CENTER: MapPoint = { lat: -6.9175, lng: 107.6191 };
 
@@ -80,6 +80,7 @@ export function BuyerWorkspace({
   const [selectedListingId, setSelectedListingId] = useState<string | null>(null);
   const [detailReturnView, setDetailReturnView] = useState<"browse" | "seller">("browse");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("qris");
+  const [holdUntil, setHoldUntil] = useState(0);
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [latestOrder, setLatestOrder] = useState<MarketplaceOrderItem | null>(null);
@@ -139,6 +140,34 @@ export function BuyerWorkspace({
     setPanelView("detail");
   }
 
+  async function startCheckout() {
+    if (!selectedListing) return;
+    setSubmittingOrder(true);
+    setCheckoutError(null);
+    try {
+      const until = await startListingHold({ data: { listingId: selectedListing.id, revision: selectedListing.revision } });
+      setHoldUntil(until);
+      setPanelView("checkout");
+    } catch (error) {
+      setCheckoutError(error instanceof Error ? error.message : "Checkout unavailable.");
+    } finally {
+      setSubmittingOrder(false);
+    }
+  }
+
+  useEffect(() => {
+    if (panelView !== "checkout" || !selectedListingId || !holdUntil) return;
+    const data = { listingId: selectedListingId, until: holdUntil };
+    const timer = window.setTimeout(() => {
+      setPanelView("detail");
+      setCheckoutError("Your checkout hold expired.");
+    }, Math.max(0, holdUntil - Date.now()));
+    return () => {
+      window.clearTimeout(timer);
+      void cancelListingHold({ data }).catch(() => {});
+    };
+  }, [panelView, selectedListingId, holdUntil]);
+
   async function handlePayAndLockOrder() {
     if (!selectedListing) return;
     setCheckoutError(null);
@@ -148,6 +177,7 @@ export function BuyerWorkspace({
         data: {
           listingId: selectedListing.id,
           paymentMethod,
+          holdUntil,
         },
       });
       if (!result.ok) {
@@ -212,14 +242,14 @@ export function BuyerWorkspace({
             ) : null}
           </button>
 
-          {sellerActivated && onOpenSellerMode ? (
+          {onOpenSellerMode ? (
             <button
               className="button button-compact button-outline"
               onClick={onOpenSellerMode}
               type="button"
             >
               <Store aria-hidden="true" className="size-4" />
-              Mode Seller
+              {sellerActivated ? "My Listings" : "Publish a listing"}
             </button>
           ) : null}
 
@@ -488,8 +518,10 @@ export function BuyerWorkspace({
               </div>
 
               <div className="buyer-detail-section">
-                <p className="eyebrow">Deskripsi & Catatan Kondisi</p>
+                <p className="eyebrow">Description</p>
                 <p className="buyer-detail-desc">{selectedListing.description}</p>
+                {selectedListing.disclosure && <><h2>Condition disclosure</h2><p>{selectedListing.disclosure}</p></>}
+                {selectedListing.specifications && <><h2>Measurements and specifications</h2><p>{selectedListing.specifications}</p></>}
               </div>
 
               <div className="seller-privacy-banner">
@@ -501,6 +533,7 @@ export function BuyerWorkspace({
                 </p>
               </div>
 
+              {checkoutError && <p className="seller-feedback-error" role="alert">{checkoutError}</p>}
               {selectedListing.isOwnListing ? (
                 <p className="seller-warning-text" role="status">
                   Ini adalah barang milik akun Anda sendiri. Gunakan akun pembeli lain untuk menguji
@@ -510,15 +543,12 @@ export function BuyerWorkspace({
 
               <Button
                 className="w-full"
-                disabled={selectedListing.isOwnListing}
-                onClick={() => {
-                  setCheckoutError(null);
-                  setPanelView("checkout");
-                }}
+                disabled={selectedListing.isOwnListing || submittingOrder}
+                onClick={() => void startCheckout()}
                 size="lg"
                 type="button"
               >
-                Beli Sekarang
+                Buy now
               </Button>
             </section>
           ) : null}
@@ -621,7 +651,7 @@ export function BuyerWorkspace({
                   type="button"
                   variant="outline"
                 >
-                  Batal
+                  Cancel checkout
                 </Button>
               </div>
             </section>

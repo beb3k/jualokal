@@ -15,7 +15,6 @@ import {
 } from "./firebase.server";
 import {
   COD_HANDOVER_MAX_RADIUS_KM,
-  computeSellerTierFromSatisfiedCount,
   haversineDistanceKm,
   isOrderChatReadOnly,
   isValidDisputeReason,
@@ -30,6 +29,8 @@ import {
 } from "@/buyer-domain";
 import type { MapPoint } from "@/map-points";
 import {
+  getSellerListingQuota,
+  normalizeSellerTier,
   listingPhotos,
   isValidListingPhotoDataUrl,
   isValidMapPoint,
@@ -361,7 +362,7 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
               ? seller.satisfied_transactions_count
               : 0;
           const nextSatisfied = prevSatisfied + 1;
-          const nextTier = computeSellerTierFromSatisfiedCount(nextSatisfied);
+          const nextTier = normalizeSellerTier(seller?.member_tier);
           const nowMs = Date.now();
 
           transaction.update(orderRef, {
@@ -382,7 +383,6 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
           if (sellerSnap.exists) {
             transaction.update(sellerRef, {
               satisfied_transactions_count: nextSatisfied,
-              seller_tier: nextTier,
               successful_handover_count: FieldValue.increment(1),
               updated_at: FieldValue.serverTimestamp(),
             });
@@ -643,6 +643,16 @@ export const approveOrderRefund = createServerFn({ method: "POST" })
             transaction.get(listingRef),
           ]);
 
+          let relistStatus = "paused";
+          if (listingSnap.exists) {
+            const sellerRef = memberProfileRef(order.seller_id!);
+            const seller = await transaction.get(sellerRef);
+            const active = await transaction.get(sellerListingsCollection().where("seller_id", "==", order.seller_id).where("status", "in", ["active", "hold"]));
+            if (seller.exists && active.size < getSellerListingQuota(normalizeSellerTier(seller.get("member_tier")))) {
+              relistStatus = "active";
+              transaction.update(sellerRef, { listing_capacity_updated_at: FieldValue.serverTimestamp() });
+            }
+          }
           const buyer = buyerSnap.data() as MemberProfile | undefined;
           const nowMs = Date.now();
 
@@ -655,7 +665,7 @@ export const approveOrderRefund = createServerFn({ method: "POST" })
 
           if (listingSnap.exists) {
             transaction.update(listingRef, {
-              status: "active",
+              status: relistStatus,
               updated_at: FieldValue.serverTimestamp(),
             });
           }

@@ -31,7 +31,10 @@ export type MemberProfile = {
   buyer_tier: BuyerTier;
   is_restricted: boolean;
   seller_activated?: boolean;
+  member_tier?: SellerTier;
   seller_tier?: SellerTier;
+  checkout_listing_id?: string;
+  checkout_expires_ms?: number;
   satisfied_transactions_count?: number;
   home_anchor?: MapPoint | null;
   public_location?: MapPoint | null;
@@ -51,7 +54,12 @@ export type SellerListingDocument = {
   photo_ids?: string[];
   photo_data_url?: string | null;
   public_location: MapPoint;
-  status: "active" | "reserved" | "sold";
+  status: import("@/seller-domain").ListingStatus;
+  condition_disclosure?: string;
+  specifications?: string;
+  revision?: number;
+  hold_buyer_id?: string;
+  hold_until_ms?: number;
   created_at: Timestamp;
   updated_at: Timestamp;
 };

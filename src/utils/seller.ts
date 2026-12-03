@@ -1,7 +1,7 @@
-import { parsePhotoIds, photoUrl } from "@/photo-domain";
+import { parsePhotoIds } from "@/photo-domain";
 import { createServerFn } from "@tanstack/react-start";
 import { deleteCookie, getCookie } from "@tanstack/react-start/server";
-import { FieldValue } from "firebase-admin/firestore";
+import { FieldValue, Timestamp } from "firebase-admin/firestore";
 
 import {
   getAdminAuth,
@@ -45,7 +45,7 @@ async function getSessionUser() {
 function toSellerProfileState(profile: MemberProfile): SellerProfileState {
   return {
     sellerActivated: Boolean(profile.seller_activated),
-    sellerTier: normalizeSellerTier(profile.seller_tier),
+    sellerTier: normalizeSellerTier(profile.member_tier),
     satisfiedTransactionsCount:
       typeof profile.satisfied_transactions_count === "number" &&
       Number.isFinite(profile.satisfied_transactions_count)
@@ -73,23 +73,25 @@ type CreateSellerListingInput = {
   description: string;
   priceIdr: number;
   photoIds: string[];
+  disclosure: string;
+  specifications: string;
 };
 
 function parseSaveHomeAnchorInput(input: unknown): SaveHomeAnchorInput {
   if (typeof input !== "object" || input === null) {
-    throw new Error("Lokasi Home Anchor tidak valid.");
+    throw new Error("Invalid Home Anchor.");
   }
   const data = input as Record<string, unknown>;
   if (!isValidMapPoint(data.homeAnchor)) {
-    throw new Error("Koordinat peta tidak valid.");
+    throw new Error("Invalid map coordinates.");
   }
   const address = typeof data.address === "string" ? data.address.trim() : "";
   if (address.length === 0 || address.length > 400) {
-    throw new Error("Alamat lokasi wajib diisi.");
+    throw new Error("Enter an address of up to 400 characters.");
   }
   const landmarkRaw = typeof data.landmark === "string" ? data.landmark.trim() : "";
   if (landmarkRaw.length > 200) {
-    throw new Error("Catatan patokan maksimal 200 karakter.");
+    throw new Error("Use up to 200 characters for the landmark.");
   }
 
   return {
@@ -102,14 +104,14 @@ function parseSaveHomeAnchorInput(input: unknown): SaveHomeAnchorInput {
   };
 }
 
-function parseCreateSellerListingInput(input: unknown): CreateSellerListingInput {
+function parseCreateSellerListingInput(input: unknown, allowLegacy = false): CreateSellerListingInput {
   if (typeof input !== "object" || input === null) {
-    throw new Error("Data barang tidak valid.");
+    throw new Error("Invalid listing.");
   }
   const data = input as Record<string, unknown>;
   const title = typeof data.title === "string" ? data.title.trim() : "";
   if (title.length < 3 || title.length > 100) {
-    throw new Error("Nama barang minimal 3 karakter (maksimal 100 karakter).");
+    throw new Error("Enter a title of 3 to 100 characters.");
   }
 
   const category = data.category;
@@ -117,7 +119,7 @@ function parseCreateSellerListingInput(input: unknown): CreateSellerListingInput
     typeof category !== "string" ||
     !(SELLER_LISTING_CATEGORIES as readonly string[]).includes(category)
   ) {
-    throw new Error("Pilih kategori barang yang tersedia.");
+    throw new Error("Choose an approved category.");
   }
 
   const condition = data.condition;
@@ -125,18 +127,21 @@ function parseCreateSellerListingInput(input: unknown): CreateSellerListingInput
     typeof condition !== "string" ||
     !(SELLER_LISTING_CONDITIONS as readonly string[]).includes(condition)
   ) {
-    throw new Error("Pilih kondisi barang yang sesuai.");
+    throw new Error("Choose a condition grade.");
   }
 
   const description = typeof data.description === "string" ? data.description.trim() : "";
   if (description.length < 5 || description.length > 1000) {
-    throw new Error("Deskripsi atau catatan kondisi minimal 5 karakter.");
+    throw new Error("Enter a description of 5 to 1,000 characters.");
   }
 
-  const priceIdr =
-    typeof data.priceIdr === "number" ? Math.round(data.priceIdr) : Number.NaN;
-  if (!Number.isFinite(priceIdr) || priceIdr < 1000 || priceIdr > 500_000_000) {
-    throw new Error("Masukkan harga yang valid (minimal Rp 1.000).");
+  const disclosure = typeof data.disclosure === "string" ? data.disclosure.trim() : "";
+  if (!disclosure || disclosure.length > 1000) throw new Error("Describe known defects, or state that there are none (up to 1,000 characters).");
+  const specifications = data.specifications ?? "";
+  if (typeof specifications !== "string" || specifications.length > 1000) throw new Error("Specifications must be text of up to 1,000 characters.");
+  const priceIdr = data.priceIdr;
+  if (typeof priceIdr !== "number" || !Number.isSafeInteger(priceIdr) || priceIdr < 1000 || priceIdr > 500_000_000) {
+    throw new Error("Enter a whole Rupiah price from Rp 1,000 to Rp 500,000,000.");
   }
 
   return {
@@ -145,7 +150,9 @@ function parseCreateSellerListingInput(input: unknown): CreateSellerListingInput
     condition: condition as SellerListingCondition,
     description,
     priceIdr,
-    photoIds: parsePhotoIds(data.photoIds),
+    photoIds: parsePhotoIds(data.photoIds, allowLegacy),
+    disclosure,
+    specifications: specifications.trim(),
   };
 }
 
@@ -155,7 +162,7 @@ export const completeSellerActivation = createServerFn({ method: "POST" }).handl
   > => {
     const user = await getSessionUser();
     if (user === null) {
-      return { ok: false, message: "Sesi login berakhir. Silakan masuk kembali." };
+      return { ok: false, message: "Your session expired. Sign in again." };
     }
 
     const ref = memberProfileRef(user.id);
@@ -164,10 +171,10 @@ export const completeSellerActivation = createServerFn({ method: "POST" }).handl
         const snapshot = await transaction.get(ref);
         const profile = snapshot.data() as MemberProfile | undefined;
         if (!profile || profile.identity_verification_status !== "simulated_verified") {
-          throw new Error("Verifikasi identitas diperlukan sebelum mengaktifkan Seller.");
+          throw new Error("Complete identity verification before Seller Activation.");
         }
         if (profile.is_restricted) {
-          throw new Error("Akun sedang dibatasi.");
+          throw new Error("This account is restricted.");
         }
 
         transaction.update(ref, {
@@ -184,7 +191,7 @@ export const completeSellerActivation = createServerFn({ method: "POST" }).handl
       const updatedSnapshot = await ref.get();
       const updated = updatedSnapshot.data() as MemberProfile | undefined;
       if (!updated) {
-        return { ok: false, message: "Profil Seller tidak ditemukan." };
+        return { ok: false, message: "Seller profile unavailable." };
       }
       return { ok: true, seller: toSellerProfileState(updated) };
     } catch (error) {
@@ -193,7 +200,7 @@ export const completeSellerActivation = createServerFn({ method: "POST" }).handl
         message:
           error instanceof Error
             ? error.message
-            : "Aktivasi Seller gagal disimpan. Coba lagi.",
+            : "Could not activate selling. Try again.",
       };
     }
   },
@@ -209,7 +216,7 @@ export const saveSellerHomeAnchor = createServerFn({ method: "POST" })
     > => {
       const user = await getSessionUser();
       if (user === null) {
-        return { ok: false, message: "Sesi login berakhir. Silakan masuk kembali." };
+        return { ok: false, message: "Your session expired. Sign in again." };
       }
 
       const ref = memberProfileRef(user.id);
@@ -220,13 +227,13 @@ export const saveSellerHomeAnchor = createServerFn({ method: "POST" })
           const snapshot = await transaction.get(ref);
           const profile = snapshot.data() as MemberProfile | undefined;
           if (!profile || profile.identity_verification_status !== "simulated_verified") {
-            throw new Error("Akun belum terverifikasi.");
+            throw new Error("Complete identity verification first.");
           }
           if (!profile.seller_activated) {
-            throw new Error("Aktifkan akun Seller terlebih dahulu.");
+            throw new Error("Complete Seller Activation first.");
           }
           if (profile.is_restricted) {
-            throw new Error("Akun sedang dibatasi.");
+            throw new Error("This account is restricted.");
           }
 
           const existingAnchor = isValidMapPoint(profile.home_anchor)
@@ -272,7 +279,7 @@ export const saveSellerHomeAnchor = createServerFn({ method: "POST" })
         const updatedSnapshot = await ref.get();
         const updated = updatedSnapshot.data() as MemberProfile | undefined;
         if (!updated) {
-          return { ok: false, message: "Profil Seller tidak ditemukan." };
+          return { ok: false, message: "Seller profile unavailable." };
         }
         return { ok: true, seller: toSellerProfileState(updated) };
       } catch (error) {
@@ -281,7 +288,7 @@ export const saveSellerHomeAnchor = createServerFn({ method: "POST" })
           message:
             error instanceof Error
               ? error.message
-              : "Lokasi Home Anchor gagal disimpan. Coba lagi.",
+              : "Could not save the Home Anchor. Try again.",
         };
       }
     },
@@ -292,137 +299,135 @@ export const getSellerListings = createServerFn({ method: "GET" }).handler(
     const user = await getSessionUser();
     if (user === null) return [];
 
-    const snapshot = await sellerListingsCollection()
-      .where("seller_id", "==", user.id)
-      .where("status", "==", "active")
-      .get();
-
+    const snapshot = await sellerListingsCollection().where("seller_id", "==", user.id).get();
     const listings: SellerListingItem[] = [];
     for (const doc of snapshot.docs) {
-      const raw = doc.data() as Partial<SellerListingDocument>;
-      if (
-        typeof raw.title !== "string" ||
-        typeof raw.category !== "string" ||
-        typeof raw.condition !== "string" ||
-        typeof raw.description !== "string" ||
-        typeof raw.price_idr !== "number" ||
-        !isValidMapPoint(raw.public_location)
-      ) {
-        continue;
+      const raw = doc.data() as SellerListingDocument;
+      if (raw.status !== "removed" && typeof raw.title === "string" && isValidMapPoint(raw.public_location)) {
+        listings.push(toListingItem(doc.id, raw));
       }
-      listings.push({
-        id: doc.id,
-        sellerId: user.id,
-        title: raw.title,
-        category: raw.category as SellerListingCategory,
-        condition: raw.condition as SellerListingCondition,
-        description: raw.description,
-        priceIdr: raw.price_idr,
-        photoDataUrl: listingPhotos(raw)[0] ?? null,
-        publicLocation: raw.public_location,
-        status: "active",
-        createdAtMs: raw.created_at?.toMillis?.() ?? Date.now(),
-      });
     }
-
     listings.sort((a, b) => b.createdAtMs - a.createdAtMs);
     return listings;
   },
 );
 
-export const createSellerListing = createServerFn({ method: "POST" })
-  .validator(parseCreateSellerListingInput)
-  .handler(
-    async ({
-      data,
-    }): Promise<
-      { ok: true; listing: SellerListingItem } | { ok: false; message: string }
-    > => {
-      const user = await getSessionUser();
-      if (user === null) {
-        return { ok: false, message: "Sesi login berakhir. Silakan masuk kembali." };
+type ListingResult = { ok: true; listing: SellerListingItem } | { ok: false; message: string };
+
+function toListingItem(id: string, raw: SellerListingDocument): SellerListingItem {
+  const photos = listingPhotos(raw);
+  return {
+    id, sellerId: raw.seller_id, title: raw.title, category: raw.category, condition: raw.condition,
+    priceIdr: raw.price_idr, description: raw.description, disclosure: raw.condition_disclosure ?? "",
+    specifications: raw.specifications ?? "", publicLocation: raw.public_location, status: raw.status,
+    photoDataUrl: photos[0] ?? null, photoIds: raw.photo_ids ?? (photos.length ? ["legacy"] : []),
+    legacyPhoto: raw.photo_data_url ?? null, revision: raw.revision ?? 0,
+    holdUntil: raw.hold_until_ms ?? 0, createdAtMs: raw.created_at.toMillis(),
+  };
+}
+
+function parseListingTarget(input: unknown) {
+  const data = input as { listingId?: unknown; revision?: unknown } | null;
+  if (!data || typeof data.listingId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(data.listingId) ||
+      typeof data.revision !== "number" || !Number.isSafeInteger(data.revision) || data.revision < 0) {
+    throw new Error("Invalid listing reference.");
+  }
+  return { listingId: data.listingId, revision: data.revision };
+}
+
+type ListingChange =
+  | { action: "create"; fields: CreateSellerListingInput }
+  | ({ action: "edit"; fields: CreateSellerListingInput } & ReturnType<typeof parseListingTarget>)
+  | ({ action: "pause" | "reactivate" | "delete" } & ReturnType<typeof parseListingTarget>);
+
+async function changeListing(change: ListingChange): Promise<ListingResult> {
+  const user = await getSessionUser();
+  if (!user) return { ok: false, message: "Sign in to manage your listings." };
+  const db = getAdminFirestore();
+  const profileRef = memberProfileRef(user.id);
+  const listings = sellerListingsCollection();
+  const ref = change.action === "create" ? listings.doc() : listings.doc(change.listingId);
+  try {
+    const listing = await db.runTransaction(async tx => {
+      const profile = (await tx.get(profileRef)).data() as MemberProfile | undefined;
+      if (!profile?.seller_activated || profile.identity_verification_status !== "simulated_verified") {
+        throw new Error("Complete Seller Activation before publishing a listing.");
       }
-
-      const profileRef = memberProfileRef(user.id);
-      const listingsCol = sellerListingsCollection();
-
-      try {
-        const created = await getAdminFirestore().runTransaction(async (transaction) => {
-          const profileSnap = await transaction.get(profileRef);
-          const profile = profileSnap.data() as MemberProfile | undefined;
-          if (!profile || profile.identity_verification_status !== "simulated_verified") {
-            throw new Error("Akun belum terverifikasi.");
+      if (profile.is_restricted) throw new Error("This account is restricted.");
+      const previous = change.action === "create" ? undefined : (await tx.get(ref)).data() as SellerListingDocument | undefined;
+      if (change.action !== "create") {
+        if (!previous || previous.seller_id !== user.id || previous.status === "removed") throw new Error("Listing unavailable.");
+        if (!["active", "paused"].includes(previous.status) || (previous.hold_until_ms ?? 0) > Date.now()) {
+          throw new Error("Checkout has locked this listing.");
+        }
+        if ((previous.revision ?? 0) !== change.revision) throw new Error("This listing changed. Reload and try again.");
+      }
+      const status = change.action === "delete" ? "removed" : change.action === "pause" ? "paused" :
+        change.action === "reactivate" ? "active" : previous?.status ?? "active";
+      if ((change.action === "pause" || change.action === "reactivate") && previous?.status === status) {
+        throw new Error("This listing already has that status.");
+      }
+      const location = profile.public_location ?? previous?.public_location;
+      if (!isValidMapPoint(location)) throw new Error("Save your Home Anchor before publishing.");
+      const takesSlot = change.action === "create" || change.action === "reactivate";
+      if (takesSlot) {
+        const tier = normalizeSellerTier(profile.member_tier);
+        const active = await tx.get(listings.where("seller_id", "==", user.id).where("status", "in", ["active", "hold"]));
+        if (active.size >= getSellerListingQuota(tier)) throw new Error(formatQuotaFullMessage(tier));
+      }
+      const now = Timestamp.now();
+      const updates = { status, revision: (previous?.revision ?? 0) + 1, updated_at: now, public_location: location };
+      let record: SellerListingDocument;
+      if ("fields" in change) {
+        const fields = change.fields;
+        const photoRefs = fields.photoIds.filter(id => id !== "legacy").map(id => db.collection("photos").doc(id));
+        const photos = photoRefs.length ? await tx.getAll(...photoRefs) : [];
+        if (fields.photoIds.includes("legacy") && !previous?.photo_data_url) throw new Error("Invalid original photo.");
+        for (const photo of photos) {
+          const savedHere = previous && photo.get("state") === "listing" && photo.get("listingId") === ref.id &&
+            previous.photo_ids?.includes(photo.id);
+          if (photo.get("owner") !== user.id || photo.get("purpose") !== "listing" || photo.get("removing") ||
+              (!savedHere && (photo.get("state") !== "draft" || (photo.get("draftListingId") ?? null) !== (previous ? ref.id : null)))) {
+            throw new Error("Choose photos from this listing or its draft.");
           }
-          if (!profile.seller_activated) {
-            throw new Error("Aktifkan Seller terlebih dahulu.");
-          }
-          if (profile.is_restricted) {
-            throw new Error("Akun sedang dibatasi.");
-          }
-          if (!isValidMapPoint(profile.public_location)) {
-            throw new Error(
-              "Taruh pin Home Anchor dan klik Simpan Lokasi terlebih dahulu sebelum menambahkan barang.",
-            );
-          }
-
-          const tier = normalizeSellerTier(profile.seller_tier);
-          const maxQuota = getSellerListingQuota(tier);
-
-          const activeQuery = listingsCol
-            .where("seller_id", "==", user.id)
-            .where("status", "==", "active");
-          const activeSnap = await transaction.get(activeQuery);
-          if (activeSnap.size >= maxQuota) {
-            throw new Error(formatQuotaFullMessage(tier));
-          }
-
-          const photos = data.photoIds.map(id => getAdminFirestore().collection("photos").doc(id));
-          const snapshots = await transaction.getAll(...photos);
-          if (snapshots.some(photo => photo.get("owner") !== user.id || photo.get("state") !== "draft" || photo.get("purpose") !== "listing" || photo.get("removing"))) {
-            throw new Error("Choose photos from your own draft.");
-          }
-          const listingRef = listingsCol.doc();
-          for (const photo of photos) transaction.update(photo, { state: "listing", listingId: listingRef.id });
-          const nowMs = Date.now();
-          transaction.create(listingRef, {
-            seller_id: user.id,
-            title: data.title,
-            category: data.category,
-            condition: data.condition,
-            description: data.description,
-            price_idr: data.priceIdr,
-            photo_ids: data.photoIds,
-            public_location: profile.public_location,
-            status: "active",
-            created_at: FieldValue.serverTimestamp(),
-            updated_at: FieldValue.serverTimestamp(),
-          });
-
-          const item: SellerListingItem = {
-            id: listingRef.id,
-            sellerId: user.id,
-            title: data.title,
-            category: data.category,
-            condition: data.condition,
-            description: data.description,
-            priceIdr: data.priceIdr,
-            photoDataUrl: photoUrl(data.photoIds[0]),
-            publicLocation: profile.public_location,
-            status: "active",
-            createdAtMs: nowMs,
-          };
-          return item;
-        });
-
-        return { ok: true, listing: created };
-      } catch (error) {
-        return {
-          ok: false,
-          message:
-            error instanceof Error
-              ? error.message
-              : "Gagal menyimpan barang baru. Coba lagi.",
+        }
+        for (const photo of photos) tx.update(photo.ref, { state: "listing", listingId: ref.id, draftListingId: FieldValue.delete() });
+        record = { ...previous, ...updates, seller_id: user.id, created_at: previous?.created_at ?? now,
+          title: fields.title, category: fields.category, condition: fields.condition, price_idr: fields.priceIdr,
+          description: fields.description, condition_disclosure: fields.disclosure, specifications: fields.specifications,
+          photo_ids: fields.photoIds, photo_data_url: fields.photoIds.includes("legacy") ? previous!.photo_data_url : null,
         };
+      } else {
+        record = { ...previous!, ...updates };
       }
-    },
-  );
+      for (const id of previous?.photo_ids ?? []) {
+        if (id !== "legacy" && (status === "removed" || !record.photo_ids?.includes(id))) {
+          tx.update(db.collection("photos").doc(id), { state: "detached" });
+        }
+      }
+      if (takesSlot) tx.update(profileRef, { listing_capacity_updated_at: now });
+      tx.set(ref, record);
+      return toListingItem(ref.id, record);
+    });
+    return { ok: true, listing };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : "Could not save the listing." };
+  }
+}
+
+export const createSellerListing = createServerFn({ method: "POST" })
+  .validator((input: unknown) => parseCreateSellerListingInput(input))
+  .handler(({ data }) => changeListing({ action: "create", fields: data }));
+
+export const editSellerListing = createServerFn({ method: "POST" })
+  .validator((input: unknown) => ({ ...parseListingTarget(input), fields: parseCreateSellerListingInput(input, true) }))
+  .handler(({ data }) => changeListing({ action: "edit", ...data }));
+
+export const changeSellerListingStatus = createServerFn({ method: "POST" })
+  .validator((input: unknown) => {
+    const target = parseListingTarget(input);
+    const action = (input as { action?: unknown }).action;
+    if (action !== "pause" && action !== "reactivate" && action !== "delete") throw new Error("Invalid listing action.");
+    return { ...target, action } as typeof target & { action: "pause" | "reactivate" | "delete" };
+  })
+  .handler(({ data }) => changeListing(data));

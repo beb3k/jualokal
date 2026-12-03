@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { v2 as cloudinary } from "cloudinary";
 import sharp from "sharp";
 import { getSessionUser } from "./session.server";
-import { getAdminFirestore } from "./firebase.server";
+import { getAdminFirestore, marketplaceOrdersCollection } from "./firebase.server";
 import { useFirebaseEmulators } from "./firebase-config";
 import {
   isPhotoId,
@@ -93,12 +93,23 @@ export async function handlePhotoRequest(request: Request): Promise<Response> {
   const purpose = url.searchParams.get("purpose") ?? "listing";
   if (purpose !== "listing" && purpose !== "complaint")
     return new Response("Invalid photo purpose.", { status: 400, headers });
+  const draftListingId = url.searchParams.get("listing");
+  if (draftListingId !== null && (purpose !== "listing" || !/^[a-zA-Z0-9_-]{1,128}$/.test(draftListingId))) {
+    return new Response("Invalid listing.", { status: 400, headers });
+  }
+  const belongsToDraft = (doc: FirebaseFirestore.QueryDocumentSnapshot) =>
+    (doc.get("draftListingId") ?? null) === draftListingId;
   const drafts = photos
     .where("owner", "==", user.id)
     .where("purpose", "==", purpose)
     .where("state", "==", "draft");
   try {
     if (request.method === "POST") {
+      if (draftListingId) {
+        const listing = (await db.collection("listings").doc(draftListingId).get()).data();
+        if (listing?.seller_id !== user.id || !["active", "paused"].includes(listing.status) ||
+            listing.hold_until_ms > Date.now()) throw new PhotoError(409, "This listing cannot be edited.");
+      }
       const bytes = await sanitize(request);
       const storage: Storage = process.env.CLOUDINARY_URL ? "cloudinary" : "local";
       if (storage === "local" && !useFirebaseEmulators)
@@ -107,11 +118,12 @@ export async function handlePhotoRequest(request: Request): Promise<Response> {
       await savePhoto(storage, id, bytes);
       try {
         await db.runTransaction(async (tx) => {
-          if ((await tx.get(drafts.limit(MAX_PHOTOS))).size >= MAX_PHOTOS)
+          if ((await tx.get(drafts)).docs.filter(belongsToDraft).length >= MAX_PHOTOS)
             throw new PhotoError(409, PHOTO_COUNT_ERROR);
           tx.create(photos.doc(id), {
             owner: user.id,
             purpose,
+            draftListingId,
             state: "draft",
             storage,
             created: Date.now(),
@@ -127,7 +139,7 @@ export async function handlePhotoRequest(request: Request): Promise<Response> {
     if (request.method === "GET" && id === null) {
       const result = await drafts.get();
       return Response.json(
-        result.docs
+        result.docs.filter(belongsToDraft)
           .sort(
             (a, b) =>
               (b.get("coverSelectedAt") ?? 0) - (a.get("coverSelectedAt") ?? 0) ||
@@ -161,7 +173,15 @@ export async function handlePhotoRequest(request: Request): Promise<Response> {
       return new Response(null, { status: 204, headers });
     }
     const photo = (await ref.get()).data();
-    if (!photo || (photo.state !== "listing" && (photo.state !== "draft" || photo.owner !== user.id))) {
+    if (!photo) throw new PhotoError(404, "Photo not found.");
+    if (photo.state === "detached") {
+      // A refunded order still owns its original cover after the listing is edited.
+      const orders = await marketplaceOrdersCollection().where("listing_id", "==", photo.listingId).get();
+      const inOwnOrder = orders.docs.some(order =>
+        (order.get("seller_id") === user.id || order.get("buyer_id") === user.id) &&
+        order.get("listing_snapshot.photo_ids")?.includes(id));
+      if (!inOwnOrder) throw new PhotoError(404, "Photo not found.");
+    } else if (photo.state !== "listing" && (photo.state !== "draft" || photo.owner !== user.id)) {
       throw new PhotoError(404, "Photo not found.");
     }
     if (photo.storage === "cloudinary") {

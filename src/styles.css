@@ -7862,6 +7862,11 @@ textarea:focus-visible,
   text-align: right;
 }
 
+.seller-inventory-main {
+  width: min(100%, 68rem);
+  margin-inline: auto;
+}
+
 .seller-workspace-main {
   flex: 1;
   width: 100%;

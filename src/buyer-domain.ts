@@ -88,6 +88,9 @@ export type NearbyListingItem = {
   condition: SellerListingCondition;
   description: string;
   priceIdr: number;
+  disclosure: string;
+  specifications: string;
+  revision: number;
   photos: string[];
   photoDataUrl: string | null;
   publicLocation: MapPoint;

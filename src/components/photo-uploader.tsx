@@ -13,6 +13,7 @@ import {
 
 type Props = {
   purpose: PhotoPurpose;
+  listing?: { id: string; photoIds: string[]; legacyPhoto: string | null } | null;
   ids: string[];
   onChange: (ids: string[]) => void;
   onBusy: (busy: boolean) => void;
@@ -25,8 +26,8 @@ async function photoRequest(url: string, options?: RequestInit) {
   return response;
 }
 
-export function PhotoUploader({ purpose, ids, onChange, onBusy, disabled }: Props) {
-  const endpoint = `/api/photos?purpose=${purpose}`;
+export function PhotoUploader({ purpose, listing, ids, onChange, onBusy, disabled }: Props) {
+  const endpoint = `/api/photos?purpose=${purpose}` + (listing ? `&listing=${encodeURIComponent(listing.id)}` : "");
   const inputId = useId();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -39,7 +40,7 @@ export function PhotoUploader({ purpose, ids, onChange, onBusy, disabled }: Prop
       .then((response) => response.json())
       .then((saved: string[]) => {
         if (active) {
-          onChange(saved);
+          onChange([...(listing?.photoIds ?? []), ...saved]);
           setLoading(false);
           setError("");
         }
@@ -53,7 +54,7 @@ export function PhotoUploader({ purpose, ids, onChange, onBusy, disabled }: Prop
     return () => {
       active = false;
     };
-  }, [attempt, onChange, onBusy, endpoint]);
+  }, [attempt, onChange, onBusy, endpoint, listing]);
 
   async function changePhotos(action: () => Promise<void>) {
     setError("");
@@ -101,6 +102,8 @@ export function PhotoUploader({ purpose, ids, onChange, onBusy, disabled }: Prop
         }}
       />
       <p className="seller-helper-text">Choose 1–5 JPEG, PNG, or WebP photos, up to 5 MB each.</p>
+      {purpose === "listing" && <p className="seller-helper-text">We recommend at least 3 photos, including one of the whole item.</p>}
+      {ids.length > MAX_PHOTOS && <p role="alert">This edit includes previously uploaded photos. Remove photos until five or fewer remain.</p>}
       {busy && <p role="status">Updating photos…</p>}
       {error && (
         <p className="seller-feedback-error" role="alert">
@@ -115,7 +118,7 @@ export function PhotoUploader({ purpose, ids, onChange, onBusy, disabled }: Prop
       {ids.map((id, i) => (
         <div className="seller-photo-field" key={id}>
           <div className="seller-photo-preview">
-            <img src={photoUrl(id)} alt={`Photo ${i + 1}`} />
+            <img src={id === "legacy" ? listing?.legacyPhoto ?? undefined : photoUrl(id)} alt={`Photo ${i + 1}`} />
           </div>
           <div className="seller-photo-actions">
             {i === 0 ? (
@@ -126,7 +129,7 @@ export function PhotoUploader({ purpose, ids, onChange, onBusy, disabled }: Prop
                 variant="outline"
                 onClick={() =>
                   void changePhotos(async () => {
-                    await photoRequest(photoUrl(id), { method: "PATCH" });
+                    if (!listing) await photoRequest(photoUrl(id), { method: "PATCH" });
                     onChange([id, ...ids.filter((other) => other !== id)]);
                   })
                 }
@@ -139,7 +142,7 @@ export function PhotoUploader({ purpose, ids, onChange, onBusy, disabled }: Prop
               variant="outline"
               onClick={() =>
                 void changePhotos(async () => {
-                  await photoRequest(photoUrl(id), { method: "DELETE" });
+                  if (!listing?.photoIds.includes(id)) await photoRequest(photoUrl(id), { method: "DELETE" });
                   onChange(ids.filter((other) => other !== id));
                 })
               }

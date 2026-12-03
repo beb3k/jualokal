@@ -6,6 +6,7 @@ export type SellerTier = "basic" | "verified" | "trusted";
 
 export const SELLER_LISTING_CONDITIONS = [
   "Like New",
+  "Very Good",
   "Good",
   "Fair",
   "Needs Repair",
@@ -17,29 +18,13 @@ export type SellerListingCategory = ApprovedDiscoveryCategory;
 
 export const SELLER_LISTING_CATEGORIES = APPROVED_DISCOVERY_CATEGORIES;
 
-export const SELLER_TIER_CONFIG: Record<
-  SellerTier,
-  { label: string; maxActiveListings: number; nextTierLabel: string | null; requiredSatisfiedTransactions: number | null }
-> = {
-  basic: {
-    label: "Basic Tier",
-    maxActiveListings: 5,
-    nextTierLabel: "Verified Tier",
-    requiredSatisfiedTransactions: 2,
-  },
-  verified: {
-    label: "Verified Tier",
-    maxActiveListings: 10,
-    nextTierLabel: "Trusted Tier",
-    requiredSatisfiedTransactions: 5,
-  },
-  trusted: {
-    label: "Trusted Tier",
-    maxActiveListings: 20,
-    nextTierLabel: null,
-    requiredSatisfiedTransactions: null,
-  },
-};
+export const SELLER_TIER_CONFIG = {
+  basic: { label: "Basic Member", maxActiveListings: 2 },
+  verified: { label: "Verified Member", maxActiveListings: 5 },
+  trusted: { label: "Trusted Member", maxActiveListings: 10 },
+} as const;
+
+export type ListingStatus = "active" | "paused" | "reserved" | "hold" | "sold" | "removed";
 
 export type SellerProfileState = {
   sellerActivated: boolean;
@@ -61,7 +46,13 @@ export type SellerListingItem = {
   priceIdr: number;
   photoDataUrl: string | null;
   publicLocation: MapPoint;
-  status: "active";
+  status: ListingStatus;
+  disclosure: string;
+  specifications: string;
+  photoIds: string[];
+  legacyPhoto: string | null;
+  revision: number;
+  holdUntil: number;
   createdAtMs: number;
 };
 
@@ -78,9 +69,9 @@ export function isValidListingPhotoDataUrl(value: unknown): value is string {
 
 // Older listing and order documents contain a single inline cover.
 export function listingPhotos(record: { photo_ids?: string[]; photo_data_url?: string | null }): string[] {
-  const urls = Array.isArray(record.photo_ids) ? record.photo_ids.filter(isPhotoId).map(photoUrl) : [];
-  if (urls.length) return urls;
-  return isValidListingPhotoDataUrl(record.photo_data_url) ? [record.photo_data_url] : [];
+  const legacy = isValidListingPhotoDataUrl(record.photo_data_url) ? record.photo_data_url : null;
+  if (!record.photo_ids?.length) return legacy ? [legacy] : [];
+  return record.photo_ids.flatMap(id => id === "legacy" && legacy ? [legacy] : isPhotoId(id) ? [photoUrl(id)] : []);
 }
 
 export function normalizeSellerTier(value: unknown): SellerTier {
@@ -97,13 +88,7 @@ export function getSellerTierLabel(tier: SellerTier): string {
 }
 
 export function formatQuotaFullMessage(tier: SellerTier): string {
-  if (tier === "basic") {
-    return "Kuota Basic Tier (maks 5 barang aktif) sudah penuh. Selesaikan minimal 2 transaksi dengan pembeli puas untuk naik ke Verified Tier (maks 10 barang).";
-  }
-  if (tier === "verified") {
-    return "Kuota Verified Tier (maks 10 barang aktif) sudah penuh. Selesaikan lebih banyak transaksi dengan pembeli puas untuk naik ke Trusted Tier (maks 20 barang).";
-  }
-  return "Kuota Trusted Tier (maks 20 barang aktif) sudah penuh.";
+  return `${getSellerTierLabel(tier)} accounts can have ${getSellerListingQuota(tier)} active listings. Pause a listing to make room.`;
 }
 
 /**

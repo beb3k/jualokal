@@ -185,7 +185,7 @@ function VerifiedMemberExperience({
       setActivationOpen(false);
       setActiveView("seller");
     } catch {
-      setActivationError("Aktivasi Seller gagal diproses. Coba lagi.");
+      setActivationError("Could not activate selling. Try again.");
     } finally {
       setActivatingSeller(false);
     }
@@ -259,7 +259,7 @@ function VerifiedMemberExperience({
           onOpenOrders={() => void openOrdersView()}
           onOpenProfile={() => setActiveView("member")}
           onOpenSellerMode={
-            sellerActivated ? () => void openSellerView() : undefined
+            sellerActivated ? () => void openSellerView() : () => setActivationOpen(true)
           }
           onOrdersChange={setOrders}
           onSignOut={handleSignOut}
@@ -329,7 +329,7 @@ function VerifiedMemberExperience({
                 onClick={() => void openSellerView()}
                 type="button"
               >
-                Buka Seller Map Workspace
+                My Listings
               </button>
             ) : null}
           </div>

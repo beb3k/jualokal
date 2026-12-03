@@ -189,7 +189,7 @@ export const getCurrentMember = createServerFn({ method: "GET" }).handler(
       restricted: profile.is_restricted,
       seller: {
         sellerActivated: Boolean(profile.seller_activated),
-        sellerTier: normalizeSellerTier(profile.seller_tier),
+        sellerTier: normalizeSellerTier(profile.member_tier),
         satisfiedTransactionsCount:
           typeof profile.satisfied_transactions_count === "number" &&
           Number.isFinite(profile.satisfied_transactions_count)

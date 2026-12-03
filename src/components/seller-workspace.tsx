@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatRupiah } from "@/format";
+import { MAX_PHOTOS } from "@/photo-domain";
 import type { MapPoint } from "@/map-points";
 import {
   formatQuotaFullMessage,
@@ -16,18 +17,18 @@ import {
   getSellerTierLabel,
   SELLER_LISTING_CATEGORIES,
   SELLER_LISTING_CONDITIONS,
-  SELLER_TIER_CONFIG,
+
   type SellerListingCategory,
   type SellerListingCondition,
   type SellerListingItem,
   type SellerProfileState,
 } from "@/seller-domain";
-import { createSellerListing, saveSellerHomeAnchor } from "@/utils/seller";
+import { createSellerListing, editSellerListing, changeSellerListingStatus, getSellerListings, saveSellerHomeAnchor } from "@/utils/seller";
 
 const NOMINATIM_TIMEOUT_MS = 6_000;
 
 function formatCoordsFallback(point: MapPoint) {
-  return `Koordinat ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`;
+  return `Coordinates ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`;
 }
 
 async function reverseGeocodeNominatim(
@@ -79,6 +80,7 @@ export function SellerWorkspace({
   signingOut,
   signOutError,
 }: SellerWorkspaceProps) {
+  const [showLocation, setShowLocation] = useState(false);
   const [draftAnchor, setDraftAnchor] = useState<MapPoint | null>(seller.homeAnchor);
   const [address, setAddress] = useState(seller.homeAnchorAddress ?? "");
   const [landmark, setLandmark] = useState(seller.homeAnchorLandmark ?? "");
@@ -96,6 +98,9 @@ export function SellerWorkspace({
     setListings(initialListings);
   }, [initialListings]);
   const [createFormOpen, setCreateFormOpen] = useState(false);
+  const [editing, setEditing] = useState<SellerListingItem | null>(null);
+  const [disclosure, setDisclosure] = useState("");
+  const [specifications, setSpecifications] = useState("");
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState<SellerListingCategory>(SELLER_LISTING_CATEGORIES[0]);
   const [condition, setCondition] = useState<SellerListingCondition>(SELLER_LISTING_CONDITIONS[0]);
@@ -117,10 +122,24 @@ export function SellerWorkspace({
     };
   }, []);
 
-  const tierConfig = SELLER_TIER_CONFIG[seller.sellerTier];
+
   const maxQuota = getSellerListingQuota(seller.sellerTier);
   const tierLabel = getSellerTierLabel(seller.sellerTier);
-  const activeCount = listings.length;
+  useEffect(() => {
+    let current = true;
+    async function refresh() {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const result = await getSellerListings();
+        if (current) setListings(result);
+      } catch { /* Keep the last successful list. Writes recheck the current state. */ }
+    }
+    const timer = window.setInterval(refresh, 15_000);
+    window.addEventListener("focus", refresh);
+    return () => { current = false; window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+  }, []);
+
+  const activeCount = listings.filter(item => item.status === "active" || item.status === "hold").length;
   const quotaReached = activeCount >= maxQuota;
   const quotaPercent = Math.min(100, Math.round((activeCount / maxQuota) * 100));
 
@@ -155,14 +174,14 @@ export function SellerWorkspace({
       } else {
         setAddress(formatCoordsFallback(point));
         setGeocodeFallbackNotice(
-          "Alamat otomatis tidak ditemukan dari OpenStreetMap. Koordinat tetap terekam — Anda dapat mengedit alamat secara manual lalu klik Simpan Lokasi.",
+          "No address found. Enter the address and save the location.",
         );
       }
     } catch {
       if (controller.signal.aborted && geocodeAbortRef.current !== controller) return;
       setAddress(formatCoordsFallback(point));
       setGeocodeFallbackNotice(
-        "Reverse geocoding OpenStreetMap gagal atau timeout. Koordinat tetap terekam — Anda dapat melengkapi alamat secara manual dan langsung Simpan Lokasi.",
+        "Address lookup failed. Enter the address and save the location.",
       );
     } finally {
       window.clearTimeout(timeoutId);
@@ -192,7 +211,7 @@ export function SellerWorkspace({
     if (!draftAnchor) {
       setLocationMessage({
         kind: "error",
-        text: "Klik peta di atas untuk menaruh pin Home Anchor terlebih dahulu.",
+        text: "Select your Home Anchor on the map first.",
       });
       return;
     }
@@ -215,78 +234,70 @@ export function SellerWorkspace({
       onSellerChange(result.seller);
       setLocationMessage({
         kind: "success",
-        text: "Home Anchor tersimpan. Lokasi asli Anda dirahasiakan — pembeli hanya melihat titik acak dalam radius 1 km dari lokasi ini.",
+        text: "Home Anchor saved. Buyers see only the approximate area.",
       });
     } catch {
       setLocationMessage({
         kind: "error",
-        text: "Gagal menyimpan lokasi. Periksa koneksi lalu coba lagi.",
+        text: "Could not save the location. Check your connection and try again.",
       });
     } finally {
       setSavingLocation(false);
     }
   }
 
+  function openForm(item: SellerListingItem | null) {
+    setEditing(item);
+    setTitle(item?.title ?? "");
+    setCategory(item?.category ?? SELLER_LISTING_CATEGORIES[0]);
+    setCondition(item?.condition ?? SELLER_LISTING_CONDITIONS[0]);
+    setDescription(item?.description ?? "");
+    setDisclosure(item?.disclosure ?? "");
+    setSpecifications(item?.specifications ?? "");
+    setPriceInput(item ? String(item.priceIdr) : "");
+    setPhotoIds(item?.photoIds ?? []);
+    setListingMessage(null);
+    setCreateFormOpen(true);
+  }
+
+  function updateList(item: SellerListingItem) {
+    setListings(current => {
+      const remaining = current.filter(other => other.id !== item.id);
+      return item.status === "removed" ? remaining : [...remaining, item].sort((a, b) => b.createdAtMs - a.createdAtMs);
+    });
+  }
+
   async function handleCreateListing(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setListingMessage(null);
+    setSubmittingListing(true);
+    const fields = { title, category, condition, description, disclosure, specifications, priceIdr: Number(priceInput), photoIds };
+    try {
+      const result = editing
+        ? await editSellerListing({ data: { ...fields, listingId: editing.id, revision: editing.revision } })
+        : await createSellerListing({ data: fields });
+      if (!result.ok) throw new Error(result.message);
+      updateList(result.listing);
+      setCreateFormOpen(false);
+      setEditing(null);
+      setListingMessage({ kind: "success", text: editing ? "Listing updated." : "Listing published." });
+    } catch (error) {
+      setListingMessage({ kind: "error", text: error instanceof Error ? error.message : "Could not save the listing." });
+    } finally { setSubmittingListing(false); }
+  }
 
-    if (quotaReached) {
-      setListingMessage({ kind: "error", text: formatQuotaFullMessage(seller.sellerTier) });
-      return;
-    }
-
-    if (!seller.publicLocation) {
-      setListingMessage({
-        kind: "error",
-        text: "Taruh pin Home Anchor dan klik Simpan Lokasi di atas sebelum menambahkan barang.",
-      });
-      return;
-    }
-
-    const numericPrice = Number(priceInput.replace(/[^\d]/g, ""));
-    if (!Number.isFinite(numericPrice) || numericPrice < 1000) {
-      setListingMessage({
-        kind: "error",
-        text: "Masukkan harga barang minimal Rp 1.000.",
-      });
-      return;
-    }
-
+  async function changeStatus(item: SellerListingItem, action: "pause" | "reactivate" | "delete") {
+    if (action === "delete" && !window.confirm(`Delete “${item.title}”?`)) return;
     setSubmittingListing(true);
     try {
-      const result = await createSellerListing({
-        data: {
-          title,
-          category,
-          condition,
-          description,
-          priceIdr: numericPrice,
-          photoIds,
-        },
-      });
-      if (!result.ok) {
-        setListingMessage({ kind: "error", text: result.message });
-        return;
-      }
-      setListings((current) => [result.listing, ...current]);
-      setTitle("");
-      setDescription("");
-      setPriceInput("");
-      setPhotoIds([]);
-      setCreateFormOpen(false);
-      setListingMessage({
-        kind: "success",
-        text: `"${result.listing.title}" berhasil ditambahkan ke daftar barang aktif dengan lokasi publik tersamarkan.`,
-      });
-    } catch {
-      setListingMessage({
-        kind: "error",
-        text: "Gagal menyimpan barang baru. Coba lagi.",
-      });
-    } finally {
-      setSubmittingListing(false);
-    }
+      const result = await changeSellerListingStatus({ data: { listingId: item.id, revision: item.revision, action } });
+      if (!result.ok) throw new Error(result.message);
+      updateList(result.listing);
+      if (editing?.id === item.id) setCreateFormOpen(false);
+      setListingMessage({ kind: "success", text: action === "delete" ? "Listing deleted." : "Listing status updated." });
+    } catch (error) {
+      setListingMessage({ kind: "error", text: error instanceof Error ? error.message : "Could not update the listing." });
+    } finally { setSubmittingListing(false); }
   }
 
   return (
@@ -302,6 +313,10 @@ export function SellerWorkspace({
           <span className="seller-ws-badge">Seller Workspace</span>
         </div>
         <div className="seller-ws-header-end">
+          <button type="button" className="button button-compact button-outline"
+            disabled={photoProcessing || submittingListing || savingLocation} onClick={() => setShowLocation(!showLocation)}>
+            {showLocation ? "My Listings" : "Home Anchor"}
+          </button>
           {onOpenOrders ? (
             <button
               className="button button-compact button-outline buyer-header-orders"
@@ -322,7 +337,7 @@ export function SellerWorkspace({
               type="button"
             >
               <ShoppingBag aria-hidden="true" className="size-4" />
-              Mode Buyer
+              Buyer mode
             </button>
           ) : null}
           {onOpenBuyerView ? (
@@ -331,7 +346,7 @@ export function SellerWorkspace({
               onClick={onOpenBuyerView}
               type="button"
             >
-              Profil Member
+              Member profile
             </button>
           ) : null}
           <span className="seller-ws-identity">{publicIdentity}</span>
@@ -351,29 +366,29 @@ export function SellerWorkspace({
         ) : null}
       </header>
 
-      <main aria-label="Seller Map Workspace" className="seller-workspace-main">
+      <main aria-label={showLocation ? "Home Anchor" : "My Listings"} className={showLocation ? "seller-workspace-main" : "seller-inventory-main"}>
         {/* Map: top on mobile, sticky left column on desktop */}
-        <SellerAnchorMap
+        {showLocation && <SellerAnchorMap
           homeAnchor={draftAnchor}
           onPickLocation={handlePickLocation}
           onSearchSelect={handleSearchSelect}
-        />
+        />}
 
         {/* Panels: below the map on mobile, scrollable right column on desktop */}
         <div className="seller-workspace-panel">
           {/* 1. Specific Location Panel */}
-          <section aria-label="Specific Location" className="seller-panel-card">
+          {showLocation ? <section aria-label="Specific Location" className="seller-panel-card">
             <div className="seller-panel-heading">
               <div>
                 <p className="eyebrow">Specific Location · Home Anchor</p>
-                <h1>Atur lokasi basis Seller</h1>
+                <h1>Set your Home Anchor</h1>
               </div>
               <span
                 className={
                   seller.publicLocation ? "status-pill status-success" : "status-pill"
                 }
               >
-                {seller.publicLocation ? "Lokasi tersimpan" : "Belum disetel"}
+                {seller.publicLocation ? "Location saved" : "Location required"}
               </span>
             </div>
 
@@ -381,7 +396,7 @@ export function SellerWorkspace({
               <div className="seller-field-group">
                 <div className="seller-field-header">
                   <Label htmlFor="seller-address">
-                    <MapPin aria-hidden="true" className="seller-inline-icon" /> Alamat Lokasi
+                    <MapPin aria-hidden="true" className="seller-inline-icon" /> Location address
                   </Label>
                   <button
                     className="seller-copy-btn"
@@ -391,7 +406,7 @@ export function SellerWorkspace({
                   >
                     {copiedAddress ? (
                       <>
-                        <Check aria-hidden="true" className="seller-inline-icon" /> Tersalin
+                        <Check aria-hidden="true" className="seller-inline-icon" /> Copied
                       </>
                     ) : (
                       <>
@@ -406,15 +421,15 @@ export function SellerWorkspace({
                   onChange={(event) => setAddress(event.target.value)}
                   placeholder={
                     geocoding
-                      ? "Mengambil alamat dari OpenStreetMap…"
-                      : "Klik peta di atas untuk mengisi alamat otomatis, atau ketik alamat manual di sini"
+                      ? "Looking up address…"
+                      : "Select a point on the map or enter its address here"
                   }
                   rows={2}
                   value={address}
                 />
                 {geocoding ? (
                   <p className="seller-helper-text" role="status">
-                    Mencari alamat dari OpenStreetMap…
+                    Looking up address…
                   </p>
                 ) : null}
                 {geocodeFallbackNotice ? (
@@ -424,19 +439,19 @@ export function SellerWorkspace({
                 ) : null}
                 {draftAnchor ? (
                   <p className="seller-coords-meta">
-                    Pin Home Anchor (privat): {draftAnchor.lat.toFixed(5)},{" "}
+                    Private Home Anchor: {draftAnchor.lat.toFixed(5)},{" "}
                     {draftAnchor.lng.toFixed(5)}
                   </p>
                 ) : null}
               </div>
 
               <div className="seller-field-group">
-                <Label htmlFor="seller-landmark">Catatan Patokan (opsional)</Label>
+                <Label htmlFor="seller-landmark">Landmark (optional)</Label>
                 <Input
                   id="seller-landmark"
                   maxLength={200}
                   onChange={(event) => setLandmark(event.target.value)}
-                  placeholder="Misal: Dekat minimarket/gerbang"
+                  placeholder="e.g. near the gate"
                   value={landmark}
                 />
               </div>
@@ -444,8 +459,7 @@ export function SellerWorkspace({
               <div className="seller-privacy-banner">
                 <ShieldCheck aria-hidden="true" className="seller-inline-icon" />
                 <p>
-                  Lokasi asli Anda dirahasiakan. Pembeli hanya akan melihat titik acak dalam radius
-                  1 km dari lokasi ini.
+                  Buyers see only an approximate area. Your Home Anchor stays private.
                 </p>
               </div>
 
@@ -467,18 +481,18 @@ export function SellerWorkspace({
                 disabled={!draftAnchor || savingLocation}
                 type="submit"
               >
-                {savingLocation ? "Menyimpan lokasi…" : "Simpan Lokasi"}
+                {savingLocation ? "Saving location…" : "Save location"}
               </Button>
             </form>
           </section>
 
-          {/* 2. Seller Tier & Listing Quota Panel */}
-          <section aria-label="Seller Tier dan Kuota" className="seller-panel-card">
+          : <>
+          <section aria-label="Listing capacity" className="seller-panel-card">
             <div className="seller-quota-header">
               <div>
-                <p className="eyebrow">Seller Tier & Kuota Barang Aktif</p>
+                <p className="eyebrow">Active listing capacity</p>
                 <h2 className="seller-quota-title">
-                  {tierLabel} · {activeCount}/{maxQuota} barang
+                  {tierLabel} · {activeCount}/{maxQuota} active listings
                 </h2>
               </div>
               <Badge
@@ -486,12 +500,12 @@ export function SellerWorkspace({
                   quotaReached ? "bg-destructive/15 text-destructive" : undefined
                 }
               >
-                {quotaReached ? "Kuota penuh" : `${maxQuota - activeCount} slot tersisa`}
+                {quotaReached ? "At capacity" : `${maxQuota - activeCount} slots available`}
               </Badge>
             </div>
 
             <div
-              aria-label={`Kuota terpakai ${activeCount} dari ${maxQuota} barang`}
+              aria-label={`${activeCount} of ${maxQuota} active listings`}
               aria-valuemax={maxQuota}
               aria-valuemin={0}
               aria-valuenow={activeCount}
@@ -506,14 +520,6 @@ export function SellerWorkspace({
               />
             </div>
 
-            <p className="seller-helper-text">
-              Transaksi dengan pembeli puas:{" "}
-              <strong>{seller.satisfiedTransactionsCount}</strong>
-              {tierConfig.nextTierLabel && tierConfig.requiredSatisfiedTransactions !== null
-                ? ` · Minimal ${tierConfig.requiredSatisfiedTransactions} transaksi puas untuk naik ke ${tierConfig.nextTierLabel}.`
-                : " · Anda berada di tier tertinggi (maks 20 barang aktif)."}
-            </p>
-
             {quotaReached ? (
               <div className="seller-quota-alert" role="status">
                 {formatQuotaFullMessage(seller.sellerTier)}
@@ -522,21 +528,17 @@ export function SellerWorkspace({
           </section>
 
           {/* 3. Create Listing Form & Active Listings */}
-          <section aria-label="Barang Aktif Seller" className="seller-panel-card">
+          <section aria-label="My Listings" className="seller-panel-card">
             <div className="seller-listings-header">
               <div>
-                <p className="eyebrow">Inventaris Seller</p>
-                <h2>Daftar Barang Aktif ({activeCount})</h2>
+                <h1>My Listings</h1>
               </div>
               <Button
-                disabled={quotaReached || photoProcessing || submittingListing}
-                onClick={() => {
-                  setListingMessage(null);
-                  setCreateFormOpen((open) => !open);
-                }}
+                disabled={(!createFormOpen && quotaReached) || photoProcessing || submittingListing}
+                onClick={() => createFormOpen ? setCreateFormOpen(false) : openForm(null)}
                 type="button"
               >
-                {createFormOpen ? "Tutup Form" : "+ Tambah Barang"}
+                {createFormOpen ? "Close form" : "Create listing"}
               </Button>
             </div>
 
@@ -553,23 +555,23 @@ export function SellerWorkspace({
               </p>
             ) : null}
 
-            {createFormOpen && !quotaReached ? (
+            {createFormOpen ? (
               <form className="seller-create-form" onSubmit={handleCreateListing}>
+                <h3>{editing ? "Edit listing" : "Create listing"}</h3>
                 {!seller.publicLocation ? (
                   <p className="seller-warning-text" role="status">
-                    Simpan pin Home Anchor di panel lokasi di atas terlebih dahulu agar barang
-                    memiliki lokasi publik tersamarkan.
+                    Save your Home Anchor before publishing. Select Home Anchor in the header.
                   </p>
                 ) : null}
 
                 <div className="seller-field-group">
-                  <Label htmlFor="listing-title">Nama Barang</Label>
+                  <Label htmlFor="listing-title">Listing title</Label>
                   <Input
                     id="listing-title"
                     maxLength={100}
                     minLength={3}
                     onChange={(event) => setTitle(event.target.value)}
-                    placeholder="Misal: Kamera Analog Olympus Trip 35"
+                    placeholder="e.g. Olympus Trip 35 camera"
                     required
                     value={title}
                   />
@@ -577,7 +579,7 @@ export function SellerWorkspace({
 
                 <div className="seller-form-grid-2">
                   <div className="seller-field-group">
-                    <Label htmlFor="listing-category">Kategori</Label>
+                    <Label htmlFor="listing-category">Category</Label>
                     <select
                       className="seller-select"
                       id="listing-category"
@@ -595,7 +597,7 @@ export function SellerWorkspace({
                   </div>
 
                   <div className="seller-field-group">
-                    <Label htmlFor="listing-condition">Kondisi</Label>
+                    <Label htmlFor="listing-condition">Condition grade</Label>
                     <select
                       className="seller-select"
                       id="listing-condition"
@@ -614,40 +616,51 @@ export function SellerWorkspace({
                 </div>
 
                 <div className="seller-field-group">
-                  <Label htmlFor="listing-price">Harga (Rp)</Label>
+                  <Label htmlFor="listing-price">Price (Rp)</Label>
                   <Input
                     id="listing-price"
                     inputMode="numeric"
                     min={1000}
                     onChange={(event) => setPriceInput(event.target.value)}
-                    placeholder="Contoh: 150000"
+                    placeholder="e.g. 150000"
                     required
-                    step={500}
+                    step={1}
                     type="number"
                     value={priceInput}
                   />
                 </div>
 
                 <div className="seller-field-group">
-                  <Label htmlFor="listing-description">Deskripsi / Catatan Kondisi</Label>
+                  <Label htmlFor="listing-description">Description</Label>
                   <textarea
                     className="seller-textarea"
                     id="listing-description"
                     maxLength={1000}
                     minLength={5}
                     onChange={(event) => setDescription(event.target.value)}
-                    placeholder="Jelaskan kondisi barang, kelengkapan, dan cacat yang diketahui secara jujur."
+                    placeholder="Describe the item and what is included."
                     required
                     rows={3}
                     value={description}
                   />
                 </div>
 
-                <PhotoUploader purpose="listing" ids={photoIds} onChange={setPhotoIds} onBusy={setPhotoProcessing} disabled={submittingListing} />
+                <div className="seller-field-group">
+                  <Label htmlFor="listing-disclosure">Condition disclosure</Label>
+                  <textarea className="seller-textarea" id="listing-disclosure" required maxLength={1000} rows={3}
+                    placeholder="Describe every known defect, or state that there are none."
+                    value={disclosure} onChange={event => setDisclosure(event.target.value)} />
+                </div>
+                <div className="seller-field-group">
+                  <Label htmlFor="listing-specs">Measurements and specifications (optional)</Label>
+                  <textarea className="seller-textarea" id="listing-specs" maxLength={1000} rows={2}
+                    value={specifications} onChange={event => setSpecifications(event.target.value)} />
+                </div>
+                <PhotoUploader key={editing?.id ?? "new"} listing={editing} purpose="listing" ids={photoIds} onChange={setPhotoIds} onBusy={setPhotoProcessing} disabled={submittingListing} />
 
                 <div className="seller-form-actions">
-                  <Button disabled={submittingListing || photoProcessing || !photoIds.length} type="submit">
-                    {submittingListing ? "Menyimpan barang…" : "Simpan Barang"}
+                  <Button disabled={submittingListing || photoProcessing || !photoIds.length || photoIds.length > MAX_PHOTOS || (!editing && quotaReached)} type="submit">
+                    {submittingListing ? "Saving…" : editing ? "Save changes" : "Publish listing"}
                   </Button>
                   <Button
                     disabled={photoProcessing || submittingListing}
@@ -655,7 +668,7 @@ export function SellerWorkspace({
                     type="button"
                     variant="outline"
                   >
-                    Batal
+                    Cancel
                   </Button>
                 </div>
               </form>
@@ -664,8 +677,7 @@ export function SellerWorkspace({
             {listings.length === 0 ? (
               <div className="seller-empty-listings">
                 <p>
-                  Belum ada barang aktif. Klik <strong>+ Tambah Barang</strong> untuk mulai
-                  menjual barang bekas di sekitar Anda.
+                  Your listings will appear here after you publish.
                 </p>
               </div>
             ) : (
@@ -674,10 +686,10 @@ export function SellerWorkspace({
                   <li className="seller-listing-card" key={item.id}>
                     <div className="seller-listing-thumb">
                       {item.photoDataUrl ? (
-                        <img alt={`Foto ${item.title}`} src={item.photoDataUrl} />
+                        <img alt={`Photo of ${item.title}`} src={item.photoDataUrl} />
                       ) : (
                         <span aria-hidden="true">
-                          <ImageIcon className="seller-inline-icon" /> Tanpa foto
+                          <ImageIcon className="seller-inline-icon" /> No photo
                         </span>
                       )}
                     </div>
@@ -689,15 +701,25 @@ export function SellerWorkspace({
                       <h3>{item.title}</h3>
                       <p className="seller-listing-price">{formatRupiah(item.priceIdr)}</p>
                       <p className="seller-listing-desc">{item.description}</p>
-                      <p className="seller-listing-location">
-                        Zona privasi aktif · Titik publik acak dalam radius 1 km
-                      </p>
+                      <p>{item.status === "reserved" ? "Paid order" : item.status === "hold" || item.holdUntil > Date.now() ? "Checkout hold" : item.status === "active" ? "Active" : item.status === "paused" ? "Paused" : "Sold"}</p>
+                      <p>First published <time dateTime={new Date(item.createdAtMs).toISOString()}>{new Date(item.createdAtMs).toLocaleDateString("en-GB")}</time></p>
+                      {(item.status === "active" || item.status === "paused") && item.holdUntil <= Date.now() ? (
+                        <div className="seller-form-actions">
+                          <Button type="button" variant="outline" disabled={submittingListing || photoProcessing} onClick={() => openForm(item)}>Edit</Button>
+                          <Button type="button" variant="outline" disabled={submittingListing || photoProcessing || (item.status === "paused" && quotaReached)}
+                            onClick={() => void changeStatus(item, item.status === "active" ? "pause" : "reactivate")}>
+                            {item.status === "active" ? "Pause" : "Reactivate"}
+                          </Button>
+                          <Button type="button" variant="outline" disabled={submittingListing || photoProcessing} onClick={() => void changeStatus(item, "delete")}>Delete</Button>
+                        </div>
+                      ) : <p className="seller-helper-text">Listing changes are locked.</p>}
                     </div>
                   </li>
                 ))}
               </ul>
             )}
           </section>
+          </>}
         </div>
       </main>
     </div>

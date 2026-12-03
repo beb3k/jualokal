@@ -15,12 +15,12 @@ export function photoUrl(id: string) {
   return `/api/photos?id=${id}`;
 }
 
-export function parsePhotoIds(value: unknown): string[] {
+export function parsePhotoIds(value: unknown, allowLegacy = false): string[] {
   if (
     !Array.isArray(value) ||
     !value.length ||
     value.length > MAX_PHOTOS ||
-    !value.every(isPhotoId) ||
+    !value.every(id => isPhotoId(id) || (allowLegacy && id === "legacy")) ||
     new Set(value).size !== value.length
   ) {
     throw new Error(PHOTO_COUNT_ERROR);
