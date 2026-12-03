@@ -5,8 +5,10 @@ import { FieldValue } from "firebase-admin/firestore";
 import {
   getAdminAuth,
   getAdminFirestore,
+  isMemberSuspended,
   marketplaceOrdersCollection,
   memberProfileRef,
+  resolveMemberTier,
   sellerListingsCollection,
   type MarketplaceOrderDocument,
   type MemberProfile,
@@ -15,6 +17,7 @@ import {
 import {
   BUYER_DISCOVERY_RADIUS_KM,
   haversineDistanceKm,
+  isActiveOrderStatus,
   isValidPaymentMethod,
   normalizeOrderStatus,
   type EscrowStatus,
@@ -27,10 +30,10 @@ import type { MapPoint } from "@/map-points";
 import {
   isValidListingPhotoDataUrl,
   isValidMapPoint,
-  normalizeSellerTier,
   type SellerListingCategory,
   type SellerListingCondition,
 } from "@/seller-domain";
+import { MEMBER_TIER_LIMITS, formatMemberTierLabel } from "@/trust";
 
 const SESSION_COOKIE = "__session";
 
@@ -48,7 +51,7 @@ async function getSessionUser() {
 }
 
 function formatPublicIdentity(profile: MemberProfile | undefined): string {
-  if (!profile || !profile.public_first_name) return "Verified Member";
+  if (!profile || !profile.public_first_name) return "Member";
   return [profile.public_first_name, profile.public_last_initial]
     .filter((part): part is string => typeof part === "string" && part.length > 0)
     .join(" ");
@@ -126,8 +129,9 @@ export const getNearbyActiveListings = createServerFn({ method: "GET" })
     const requester = requesterSnap.data() as MemberProfile | undefined;
     if (
       !requester ||
-      requester.identity_verification_status !== "simulated_verified" ||
-      requester.is_restricted
+      !requester.public_first_name ||
+      requester.is_restricted ||
+      isMemberSuspended(requester)
     ) {
       return [];
     }
@@ -163,7 +167,7 @@ export const getNearbyActiveListings = createServerFn({ method: "GET" })
 
     for (const { id, raw } of activeDocs) {
       const sellerProfile = sellerProfiles.get(raw.seller_id);
-      if (sellerProfile?.is_restricted) continue;
+      if (sellerProfile?.is_restricted || isMemberSuspended(sellerProfile)) continue;
 
       // Always filter and measure distance strictly against the locked public_location
       // (never home_anchor) so every returned pin sits cleanly inside Buyer's 10 km circle.
@@ -177,13 +181,13 @@ export const getNearbyActiveListings = createServerFn({ method: "GET" })
       const distanceKm = haversineDistanceKm(origin, effectivePublicLocation);
       if (distanceKm > BUYER_DISCOVERY_RADIUS_KM) continue;
 
-      // Privacy boundary: expose ONLY public_location, public identity, and sellerTier.
+      // Privacy boundary: expose ONLY public_location, public identity, and unified memberTier.
       // Never return home_anchor, home_anchor_address, or home_anchor_landmark.
       results.push({
         id,
         sellerId: raw.seller_id,
         sellerPublicIdentity: formatPublicIdentity(sellerProfile),
-        sellerTier: normalizeSellerTier(sellerProfile?.seller_tier),
+        sellerMemberTier: resolveMemberTier(sellerProfile),
         isOwnListing: raw.seller_id === user.id,
         title: raw.title,
         category: raw.category as SellerListingCategory,
@@ -228,10 +232,26 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
           const buyer = buyerSnap.data() as MemberProfile | undefined;
           if (
             !buyer ||
-            buyer.identity_verification_status !== "simulated_verified" ||
-            buyer.is_restricted
+            !buyer.public_first_name ||
+            buyer.is_restricted ||
+            isMemberSuspended(buyer)
           ) {
             throw new Error("Akun Anda belum memenuhi syarat untuk membuat pesanan.");
+          }
+
+          const buyerTier = resolveMemberTier(buyer);
+          const maxActivePurchases = MEMBER_TIER_LIMITS[buyerTier].activePurchases;
+          const buyerOrdersSnap = await transaction.get(
+            ordersCol.where("buyer_id", "==", user.id),
+          );
+          const activeBuyerOrders = buyerOrdersSnap.docs.filter((doc) => {
+            const rawOrder = doc.data() as Partial<MarketplaceOrderDocument>;
+            return isActiveOrderStatus(normalizeOrderStatus(rawOrder.status));
+          }).length;
+          if (activeBuyerOrders >= maxActivePurchases) {
+            throw new Error(
+              `${formatMemberTierLabel(buyerTier)} active Purchase Commitment limit (${maxActivePurchases}) reached.`,
+            );
           }
 
           if (!listingSnap.exists) {
@@ -260,7 +280,7 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
 
           const sellerSnap = await transaction.get(memberProfileRef(listing.seller_id));
           const sellerProfile = sellerSnap.data() as MemberProfile | undefined;
-          if (sellerProfile?.is_restricted) {
+          if (sellerProfile?.is_restricted || isMemberSuspended(sellerProfile)) {
             throw new Error("Barang ini sedang tidak tersedia.");
           }
 

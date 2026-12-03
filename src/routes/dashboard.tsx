@@ -32,12 +32,6 @@ export const Route = createFileRoute("/dashboard")({
   component: DashboardPage,
 });
 
-const buyerTierLabels = {
-  verified_buyer: "Verified Buyer",
-  reliable_buyer: "Reliable Buyer",
-  trusted_buyer: "Trusted Buyer",
-} as const;
-
 async function endAuthenticatedSession() {
   try {
     const result = await signOut();
@@ -62,13 +56,13 @@ function DashboardPage() {
 
   return (
     <VerifiedMemberExperience
-      buyerTier={buyerTierLabels[member.buyerTier]}
       differentPartnerCount={member.transactionPartnerCount}
       initialListings={initialListings}
       initialMode={mode}
       initialOrders={initialOrders}
       initialSeller={member.seller}
       initialSellerActivationOpen={mode === "sell" && !member.seller.sellerActivated}
+      memberTier={member.memberTier}
       onExit={endAuthenticatedSession}
       profilePictureAdded={member.profilePicturePath !== null}
       publicIdentity={publicIdentity}

@@ -3,8 +3,8 @@ import type { MapPoint } from "./map-points";
 import type {
   SellerListingCategory,
   SellerListingCondition,
-  SellerTier,
 } from "./seller-domain";
+import type { MemberTier } from "./trust";
 
 export const BUYER_DISCOVERY_RADIUS_KM = 10;
 export const COD_HANDOVER_MAX_RADIUS_KM = 2;
@@ -81,7 +81,7 @@ export type NearbyListingItem = {
   id: string;
   sellerId: string;
   sellerPublicIdentity: string;
-  sellerTier: SellerTier;
+  sellerMemberTier: MemberTier;
   isOwnListing: boolean;
   title: string;
   category: SellerListingCategory;
@@ -97,7 +97,7 @@ export type NearbyListingItem = {
 export type SellerMapGroup = {
   sellerId: string;
   sellerPublicIdentity: string;
-  sellerTier: SellerTier;
+  sellerMemberTier: MemberTier;
   isOwnSeller: boolean;
   publicLocation: MapPoint;
   distanceKm: number;
@@ -177,7 +177,7 @@ export function groupListingsBySeller(listings: NearbyListingItem[]): SellerMapG
       bySeller.set(item.sellerId, {
         sellerId: item.sellerId,
         sellerPublicIdentity: item.sellerPublicIdentity,
-        sellerTier: item.sellerTier,
+        sellerMemberTier: item.sellerMemberTier,
         isOwnSeller: item.isOwnListing,
         publicLocation: item.publicLocation,
         distanceKm: item.distanceKm,
@@ -192,12 +192,6 @@ export function groupListingsBySeller(listings: NearbyListingItem[]): SellerMapG
   }
 
   return Array.from(bySeller.values()).sort((a, b) => a.distanceKm - b.distanceKm);
-}
-
-export function computeSellerTierFromSatisfiedCount(satisfiedCount: number): SellerTier {
-  if (satisfiedCount >= 5) return "trusted";
-  if (satisfiedCount >= 2) return "verified";
-  return "basic";
 }
 
 export function isValidHandoverTimeWib(value: unknown): value is string {

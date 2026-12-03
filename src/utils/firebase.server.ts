@@ -9,15 +9,25 @@ import type { MapPoint } from "@/map-points";
 import type {
   SellerListingCategory,
   SellerListingCondition,
-  SellerTier,
 } from "@/seller-domain";
+import { deriveMemberTier, type MemberTier } from "@/trust";
 
-export type IdentityVerificationStatus = "unverified" | "simulated_verified";
-export type BuyerTier = "verified_buyer" | "reliable_buyer" | "trusted_buyer";
-export type { SellerTier };
+export type IdentityVerificationStatus =
+  | "unverified"
+  | "pending"
+  | "verified"
+  | "rejected"
+  | "simulated_verified";
+export type { MemberTier };
 
-// Firestore document `member_profiles/{memberId}`. Field names mirror the former
-// Postgres table so the privacy boundaries stay easy to compare.
+export function isIdentityVerifiedStatus(status: unknown): boolean {
+  return status === "verified" || status === "simulated_verified";
+}
+
+// Firestore document `member_profiles/{memberId}`.
+// Protected account fields (`member_tier`, `identity_verification_status`,
+// `is_admin`, handover counters, strikes, suspension, and restriction) are
+// server-only and blocked from client writes in `firestore.rules`.
 export type MemberProfile = {
   member_id: string;
   public_first_name: string | null;
@@ -28,11 +38,15 @@ export type MemberProfile = {
   verification_provider_reference: string | null;
   successful_handover_count: number;
   transaction_partner_count: number;
-  buyer_tier: BuyerTier;
+  successful_partner_ids?: string[];
+  qualifying_partner_ids?: string[];
+  member_tier?: MemberTier;
+  is_admin?: boolean;
+  active_strike_count?: number;
+  suspended_until_ms?: number | null;
+  has_tier_blocker?: boolean;
   is_restricted: boolean;
   seller_activated?: boolean;
-  seller_tier?: SellerTier;
-  satisfied_transactions_count?: number;
   home_anchor?: MapPoint | null;
   public_location?: MapPoint | null;
   home_anchor_address?: string | null;
@@ -40,6 +54,49 @@ export type MemberProfile = {
   created_at: Timestamp;
   updated_at: Timestamp;
 };
+
+export function isMemberSuspended(
+  profile: Partial<MemberProfile> | undefined,
+  nowMs = Date.now(),
+): boolean {
+  return (
+    typeof profile?.suspended_until_ms === "number" &&
+    Number.isFinite(profile.suspended_until_ms) &&
+    profile.suspended_until_ms > nowMs
+  );
+}
+
+export function hasProfileTierBlocker(
+  profile: Partial<MemberProfile> | undefined,
+): boolean {
+  return Boolean(
+    profile?.has_tier_blocker ||
+      (typeof profile?.active_strike_count === "number" &&
+        profile.active_strike_count > 0),
+  );
+}
+
+export function resolveMemberTier(
+  profile: Partial<MemberProfile> | undefined,
+): MemberTier {
+  if (!profile) return "basic";
+  const identityVerified = isIdentityVerifiedStatus(
+    profile.identity_verification_status,
+  );
+  if (!identityVerified) return "basic";
+
+  if (hasProfileTierBlocker(profile)) return "verified";
+
+  if (Array.isArray(profile.qualifying_partner_ids)) {
+    return deriveMemberTier({
+      identityVerified: true,
+      qualifyingPartnerCount: profile.qualifying_partner_ids.length,
+      hasBlocker: false,
+    });
+  }
+
+  return profile.member_tier === "trusted" ? "trusted" : "verified";
+}
 
 export type SellerListingDocument = {
   seller_id: string;
@@ -134,7 +191,7 @@ export function orderMessagesCollection(orderId: string) {
 }
 
 // Replaces the former `create_member_profile` signup trigger: every
-// authenticated member gets an unverified profile on first use.
+// authenticated member gets a Basic Member profile on first use.
 export async function loadOrCreateMemberProfile(memberId: string): Promise<MemberProfile> {
   const ref = memberProfileRef(memberId);
   await getAdminFirestore().runTransaction(async (transaction) => {
@@ -150,11 +207,15 @@ export async function loadOrCreateMemberProfile(memberId: string): Promise<Membe
       verification_provider_reference: null,
       successful_handover_count: 0,
       transaction_partner_count: 0,
-      buyer_tier: "verified_buyer",
+      successful_partner_ids: [],
+      qualifying_partner_ids: [],
+      member_tier: "basic",
+      is_admin: false,
+      active_strike_count: 0,
+      suspended_until_ms: null,
+      has_tier_blocker: false,
       is_restricted: false,
       seller_activated: false,
-      seller_tier: "basic",
-      satisfied_transactions_count: 0,
       home_anchor: null,
       public_location: null,
       home_anchor_address: null,

@@ -5,15 +5,25 @@ import { FieldValue } from "firebase-admin/firestore";
 import {
   getAdminAuth,
   getAdminFirestore,
+  hasProfileTierBlocker,
+  isIdentityVerifiedStatus,
+  isMemberSuspended,
   loadOrCreateMemberProfile,
   memberProfileRef,
+  resolveMemberTier,
 } from "./firebase.server";
-import type { BuyerTier, MemberProfile } from "./firebase.server";
+import type { MemberProfile } from "./firebase.server";
 import {
   isValidMapPoint,
-  normalizeSellerTier,
   type SellerProfileState,
 } from "@/seller-domain";
+import {
+  MEMBER_TIER_LIMITS,
+  deriveMemberTier,
+  projectPublicMemberProfile,
+  type MemberTier,
+  type PublicMemberProfile,
+} from "@/trust";
 
 const SESSION_COOKIE = "__session";
 const SESSION_LIFETIME_MS = 5 * 24 * 60 * 60 * 1000;
@@ -35,26 +45,18 @@ type VerificationResult =
   | { status: "authentication-required" }
   | { status: "error" };
 
-type PublicMemberProfile = {
-  memberId: string;
-  publicFirstName: string;
-  publicLastInitial: string | null;
-  profilePicturePath: string | null;
-  identityVerified: boolean;
-  successfulHandoverCount: number;
-  transactionPartnerCount: number;
-  buyerTier: BuyerTier;
-  available: boolean;
-};
-
 type CurrentMemberBase = {
   id: string;
   email: string;
   profilePicturePath: string | null;
   successfulHandoverCount: number;
   transactionPartnerCount: number;
-  buyerTier: BuyerTier;
+  memberTier: MemberTier;
+  activePurchaseLimit: 1 | 3 | 5;
+  activeListingLimit: 2 | 5 | 10;
+  isAdmin: boolean;
   restricted: boolean;
+  suspendedUntilMs: number | null;
   seller: SellerProfileState;
 };
 
@@ -192,23 +194,24 @@ export const getCurrentMember = createServerFn({ method: "GET" }).handler(
     if (user === null) return null;
 
     const profile = await loadOrCreateMemberProfile(user.id);
+    const memberTier = resolveMemberTier(profile);
+    const limits = MEMBER_TIER_LIMITS[memberTier];
+    const identityVerified = isIdentityVerifiedStatus(profile.identity_verification_status);
 
-    const currentMember = {
+    const currentMember: CurrentMemberBase = {
       id: user.id,
       email: user.email,
       profilePicturePath: profile.profile_picture_path,
       successfulHandoverCount: profile.successful_handover_count,
       transactionPartnerCount: profile.transaction_partner_count,
-      buyerTier: profile.buyer_tier,
+      memberTier,
+      activePurchaseLimit: limits.activePurchases,
+      activeListingLimit: limits.activeListings,
+      isAdmin: Boolean(profile.is_admin),
       restricted: profile.is_restricted,
+      suspendedUntilMs: isMemberSuspended(profile) ? (profile.suspended_until_ms ?? null) : null,
       seller: {
         sellerActivated: Boolean(profile.seller_activated),
-        sellerTier: normalizeSellerTier(profile.seller_tier),
-        satisfiedTransactionsCount:
-          typeof profile.satisfied_transactions_count === "number" &&
-          Number.isFinite(profile.satisfied_transactions_count)
-            ? profile.satisfied_transactions_count
-            : 0,
         homeAnchor: isValidMapPoint(profile.home_anchor) ? profile.home_anchor : null,
         publicLocation: isValidMapPoint(profile.public_location) ? profile.public_location : null,
         homeAnchorAddress:
@@ -218,7 +221,7 @@ export const getCurrentMember = createServerFn({ method: "GET" }).handler(
       },
     };
 
-    if (profile.identity_verification_status === "unverified") {
+    if (!identityVerified) {
       return {
         ...currentMember,
         identityVerified: false,
@@ -265,9 +268,18 @@ export const completeSimulatedIdentityVerification = createServerFn({ method: "P
       await getAdminFirestore().runTransaction(async (transaction) => {
         const snapshot = await transaction.get(ref);
         const profile = snapshot.data() as MemberProfile | undefined;
-        if (profile?.identity_verification_status !== "unverified") {
+        if (!profile || isIdentityVerifiedStatus(profile.identity_verification_status)) {
           throw new Error("Unverified member profile not found.");
         }
+
+        const qualifyingPartnerCount = Array.isArray(profile.qualifying_partner_ids)
+          ? profile.qualifying_partner_ids.length
+          : 0;
+        const nextTier = deriveMemberTier({
+          identityVerified: true,
+          qualifyingPartnerCount,
+          hasBlocker: hasProfileTierBlocker(profile),
+        });
 
         transaction.update(ref, {
           public_first_name: data.publicFirstName,
@@ -276,6 +288,7 @@ export const completeSimulatedIdentityVerification = createServerFn({ method: "P
           identity_verification_status: "simulated_verified",
           identity_verified_at: FieldValue.serverTimestamp(),
           verification_provider_reference: `simulation/${user.id}`,
+          member_tier: nextTier,
           updated_at: FieldValue.serverTimestamp(),
         });
       });
@@ -299,28 +312,25 @@ export const getPublicMemberProfile = createServerFn({ method: "GET" })
     const profile = targetSnapshot.data() as MemberProfile | undefined;
 
     if (
-      requester?.identity_verification_status !== "simulated_verified" ||
+      !requester ||
+      !requester.public_first_name ||
       requester.is_restricted ||
-      profile?.identity_verification_status !== "simulated_verified"
+      !profile
     ) {
       return null;
     }
 
-    if (profile.public_first_name === null) {
-      throw new Error("Public Identity is incomplete.");
-    }
-
-    return {
+    return projectPublicMemberProfile({
       memberId: profile.member_id,
       publicFirstName: profile.public_first_name,
       publicLastInitial: profile.public_last_initial,
       profilePicturePath: profile.profile_picture_path,
-      identityVerified: true,
+      identityVerified: isIdentityVerifiedStatus(profile.identity_verification_status),
       successfulHandoverCount: profile.successful_handover_count,
-      transactionPartnerCount: profile.transaction_partner_count,
-      buyerTier: profile.buyer_tier,
-      available: !profile.is_restricted,
-    };
+      differentPartnerCount: profile.transaction_partner_count,
+      memberTier: resolveMemberTier(profile),
+      restricted: profile.is_restricted || isMemberSuspended(profile),
+    });
   });
 
 export const updateCurrentProfilePicture = createServerFn({ method: "POST" })

@@ -12,16 +12,19 @@ import type { MapPoint } from "@/map-points";
 import {
   formatQuotaFullMessage,
   getSellerListingQuota,
-  getSellerTierLabel,
   isValidListingPhotoDataUrl,
   SELLER_LISTING_CATEGORIES,
   SELLER_LISTING_CONDITIONS,
-  SELLER_TIER_CONFIG,
   type SellerListingCategory,
   type SellerListingCondition,
   type SellerListingItem,
   type SellerProfileState,
 } from "@/seller-domain";
+import {
+  TRUSTED_MEMBER_PARTNER_TARGET,
+  formatMemberTierLabel,
+  type MemberTier,
+} from "@/trust";
 import { createSellerListing, saveSellerHomeAnchor } from "@/utils/seller";
 
 const NOMINATIM_TIMEOUT_MS = 6_000;
@@ -103,6 +106,8 @@ async function reverseGeocodeNominatim(
 
 type SellerWorkspaceProps = {
   publicIdentity: string;
+  memberTier: MemberTier;
+  differentPartnerCount: number;
   seller: SellerProfileState;
   initialListings: SellerListingItem[];
   activeOrderCount?: number;
@@ -117,6 +122,8 @@ type SellerWorkspaceProps = {
 
 export function SellerWorkspace({
   publicIdentity,
+  memberTier,
+  differentPartnerCount,
   seller,
   initialListings,
   activeOrderCount = 0,
@@ -168,9 +175,8 @@ export function SellerWorkspace({
     };
   }, []);
 
-  const tierConfig = SELLER_TIER_CONFIG[seller.sellerTier];
-  const maxQuota = getSellerListingQuota(seller.sellerTier);
-  const tierLabel = getSellerTierLabel(seller.sellerTier);
+  const maxQuota = getSellerListingQuota(memberTier);
+  const tierLabel = formatMemberTierLabel(memberTier);
   const activeCount = listings.length;
   const quotaReached = activeCount >= maxQuota;
   const quotaPercent = Math.min(100, Math.round((activeCount / maxQuota) * 100));
@@ -298,7 +304,7 @@ export function SellerWorkspace({
     setListingMessage(null);
 
     if (quotaReached) {
-      setListingMessage({ kind: "error", text: formatQuotaFullMessage(seller.sellerTier) });
+      setListingMessage({ kind: "error", text: formatQuotaFullMessage(memberTier) });
       return;
     }
 
@@ -574,16 +580,18 @@ export function SellerWorkspace({
             </div>
 
             <p className="seller-helper-text">
-              Transaksi dengan pembeli puas:{" "}
-              <strong>{seller.satisfiedTransactionsCount}</strong>
-              {tierConfig.nextTierLabel && tierConfig.requiredSatisfiedTransactions !== null
-                ? ` · Minimal ${tierConfig.requiredSatisfiedTransactions} transaksi puas untuk naik ke ${tierConfig.nextTierLabel}.`
-                : " · Anda berada di tier tertinggi (maks 20 barang aktif)."}
+              Completed transaction partners:{" "}
+              <strong>{differentPartnerCount}</strong>
+              {memberTier === "basic"
+                ? " · Complete Identity Verification to become a Verified Member (up to 5 active listings)."
+                : memberTier === "verified"
+                  ? ` · Complete ${TRUSTED_MEMBER_PARTNER_TARGET} clean handovers with ${TRUSTED_MEMBER_PARTNER_TARGET} different partners to become a Trusted Member (up to 10 active listings).`
+                  : " · You are at Trusted Member (up to 10 active listings)."}
             </p>
 
             {quotaReached ? (
               <div className="seller-quota-alert" role="status">
-                {formatQuotaFullMessage(seller.sellerTier)}
+                {formatQuotaFullMessage(memberTier)}
               </div>
             ) : null}
           </section>

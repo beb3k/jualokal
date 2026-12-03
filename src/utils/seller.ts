@@ -5,7 +5,9 @@ import { FieldValue } from "firebase-admin/firestore";
 import {
   getAdminAuth,
   getAdminFirestore,
+  isMemberSuspended,
   memberProfileRef,
+  resolveMemberTier,
   sellerListingsCollection,
   type MemberProfile,
   type SellerListingDocument,
@@ -17,7 +19,6 @@ import {
   getSellerListingQuota,
   isValidListingPhotoDataUrl,
   isValidMapPoint,
-  normalizeSellerTier,
   SELLER_LISTING_CATEGORIES,
   SELLER_LISTING_CONDITIONS,
   type SellerListingCategory,
@@ -44,12 +45,6 @@ async function getSessionUser() {
 function toSellerProfileState(profile: MemberProfile): SellerProfileState {
   return {
     sellerActivated: Boolean(profile.seller_activated),
-    sellerTier: normalizeSellerTier(profile.seller_tier),
-    satisfiedTransactionsCount:
-      typeof profile.satisfied_transactions_count === "number" &&
-      Number.isFinite(profile.satisfied_transactions_count)
-        ? profile.satisfied_transactions_count
-        : 0,
     homeAnchor: isValidMapPoint(profile.home_anchor) ? profile.home_anchor : null,
     publicLocation: isValidMapPoint(profile.public_location) ? profile.public_location : null,
     homeAnchorAddress:
@@ -170,20 +165,15 @@ export const completeSellerActivation = createServerFn({ method: "POST" }).handl
       await getAdminFirestore().runTransaction(async (transaction) => {
         const snapshot = await transaction.get(ref);
         const profile = snapshot.data() as MemberProfile | undefined;
-        if (!profile || profile.identity_verification_status !== "simulated_verified") {
-          throw new Error("Verifikasi identitas diperlukan sebelum mengaktifkan Seller.");
+        if (!profile || !profile.public_first_name) {
+          throw new Error("Lengkapi Public Identity terlebih dahulu sebelum mengaktifkan Seller.");
         }
-        if (profile.is_restricted) {
+        if (profile.is_restricted || isMemberSuspended(profile)) {
           throw new Error("Akun sedang dibatasi.");
         }
 
         transaction.update(ref, {
           seller_activated: true,
-          seller_tier: normalizeSellerTier(profile.seller_tier),
-          satisfied_transactions_count:
-            typeof profile.satisfied_transactions_count === "number"
-              ? profile.satisfied_transactions_count
-              : 0,
           updated_at: FieldValue.serverTimestamp(),
         });
       });
@@ -226,13 +216,13 @@ export const saveSellerHomeAnchor = createServerFn({ method: "POST" })
         await getAdminFirestore().runTransaction(async (transaction) => {
           const snapshot = await transaction.get(ref);
           const profile = snapshot.data() as MemberProfile | undefined;
-          if (!profile || profile.identity_verification_status !== "simulated_verified") {
-            throw new Error("Akun belum terverifikasi.");
+          if (!profile || !profile.public_first_name) {
+            throw new Error("Public Identity belum lengkap.");
           }
           if (!profile.seller_activated) {
             throw new Error("Aktifkan akun Seller terlebih dahulu.");
           }
-          if (profile.is_restricted) {
+          if (profile.is_restricted || isMemberSuspended(profile)) {
             throw new Error("Akun sedang dibatasi.");
           }
 
@@ -357,13 +347,13 @@ export const createSellerListing = createServerFn({ method: "POST" })
         const created = await getAdminFirestore().runTransaction(async (transaction) => {
           const profileSnap = await transaction.get(profileRef);
           const profile = profileSnap.data() as MemberProfile | undefined;
-          if (!profile || profile.identity_verification_status !== "simulated_verified") {
-            throw new Error("Akun belum terverifikasi.");
+          if (!profile || !profile.public_first_name) {
+            throw new Error("Public Identity belum lengkap.");
           }
           if (!profile.seller_activated) {
             throw new Error("Aktifkan Seller terlebih dahulu.");
           }
-          if (profile.is_restricted) {
+          if (profile.is_restricted || isMemberSuspended(profile)) {
             throw new Error("Akun sedang dibatasi.");
           }
           if (!isValidMapPoint(profile.public_location)) {
@@ -372,7 +362,7 @@ export const createSellerListing = createServerFn({ method: "POST" })
             );
           }
 
-          const tier = normalizeSellerTier(profile.seller_tier);
+          const tier = resolveMemberTier(profile);
           const maxQuota = getSellerListingQuota(tier);
 
           const activeQuery = listingsCol

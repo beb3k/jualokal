@@ -30,7 +30,7 @@ import { Button } from "@/components/ui/button";
 import { DISCOVERY_CATEGORIES, type DiscoveryCategory } from "@/discovery";
 import { formatRupiah } from "@/format";
 import type { MapPoint } from "@/map-points";
-import { getSellerTierLabel } from "@/seller-domain";
+import { formatMemberTierLabel } from "@/trust";
 import { createBuyerOrder, getNearbyActiveListings } from "@/utils/buyer";
 
 const DEFAULT_SEARCH_CENTER: MapPoint = { lat: -6.9175, lng: 107.6191 };
@@ -344,7 +344,7 @@ export function BuyerWorkspace({
                             <span aria-hidden="true">·</span>
                             <span>{item.sellerPublicIdentity}</span>
                             <span className="buyer-tier-pill">
-                              {getSellerTierLabel(item.sellerTier)}
+                              {formatMemberTierLabel(item.sellerMemberTier)}
                             </span>
                             {item.isOwnListing ? (
                               <span className="buyer-own-pill">Barang Anda</span>
@@ -385,7 +385,7 @@ export function BuyerWorkspace({
                 </div>
                 <div className="buyer-detail-badges">
                   <span className="buyer-tier-pill">
-                    {getSellerTierLabel(selectedSellerGroup.sellerTier)}
+                    {formatMemberTierLabel(selectedSellerGroup.sellerMemberTier)}
                   </span>
                   <span className="buyer-distance-pill">
                     <MapPin aria-hidden="true" className="seller-inline-icon" />{" "}
@@ -481,7 +481,7 @@ export function BuyerWorkspace({
                 </div>
                 <div className="buyer-detail-badges">
                   <span className="buyer-tier-pill">
-                    {getSellerTierLabel(selectedListing.sellerTier)}
+                    {formatMemberTierLabel(selectedListing.sellerMemberTier)}
                   </span>
                   <span className="buyer-distance-pill">
                     <MapPin aria-hidden="true" className="seller-inline-icon" />{" "}

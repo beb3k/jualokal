@@ -1,3 +1,5 @@
+import type { MemberTierLabel } from "./trust";
+
 export const SELLER_PROPOSAL_DEADLINE_MS = 2 * 60 * 60 * 1000;
 export const SCHEDULE_AGREEMENT_DEADLINE_MS = 6 * 60 * 60 * 1000;
 export const HANDOVER_START_DEADLINE_MS = 48 * 60 * 60 * 1000;
@@ -7,8 +9,6 @@ const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
 const HANDOVER_START_MINUTE = 7 * 60;
 const EVENING_START_MINUTE = 18 * 60;
 const HANDOVER_END_MINUTE = 22 * 60;
-
-export type BuyerTier = "Verified Buyer" | "Reliable Buyer" | "Trusted Buyer";
 
 export type HandoverPoint = Readonly<{
   id: string;
@@ -127,7 +127,7 @@ export type HandoverState = Readonly<{
   sellerId: string;
   listingId: string;
   committedAtMs: number;
-  buyerTier: BuyerTier;
+  buyerTier: MemberTierLabel;
   proposal: HandoverProposal | null;
   schedule: HandoverSchedule | null;
   pendingAdjustment: HandoverWindow | null;
@@ -234,7 +234,7 @@ function windowRejection(
 
   if (
     point.kind === "front-gate" &&
-    (state.buyerTier !== "Trusted Buyer" ||
+    (state.buyerTier !== "Trusted Member" ||
       !point.sellerFrontGateConsent ||
       reachesEvening)
   ) {

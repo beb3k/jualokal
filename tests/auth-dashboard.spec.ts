@@ -209,16 +209,21 @@ test("registering through mode=sell automatically opens Seller Activation on the
   await expect(page.getByRole("dialog", { name: "Seller Activation" })).toBeVisible();
 });
 
-test("Firestore rules keep member profiles private to their owner", async ({
+test("Firestore rules keep member profiles private and block all client writes to protected fields", async ({
   request,
 }, testInfo) => {
   const owner = await createEmulatorUser(request, uniqueEmail("owner", testInfo.project.name));
   const other = await createEmulatorUser(request, uniqueEmail("other", testInfo.project.name));
   const profileUrl = `${FIRESTORE_DOCUMENTS}/member_profiles/${owner.memberId}`;
+  const otherProfileUrl = `${FIRESTORE_DOCUMENTS}/member_profiles/${other.memberId}`;
   const profile = {
     fields: {
       member_id: { stringValue: owner.memberId },
       identity_verification_status: { stringValue: "unverified" },
+      member_tier: { stringValue: "basic" },
+      is_admin: { booleanValue: false },
+      successful_handover_count: { integerValue: "0" },
+      active_strike_count: { integerValue: "0" },
       is_restricted: { booleanValue: false },
     },
   };
@@ -243,9 +248,53 @@ test("Firestore rules keep member profiles private to their owner", async ({
   });
   expect(ownRead.status()).toBe(200);
 
-  const ownWrite = await request.patch(`${profileUrl}?updateMask.fieldPaths=is_restricted`, {
-    data: { fields: { is_restricted: { booleanValue: true } } },
+  // Clients must never create a spoofed profile with Admin or Trusted fields.
+  const clientCreateSpoof = await request.patch(otherProfileUrl, {
+    data: {
+      fields: {
+        member_id: { stringValue: other.memberId },
+        is_admin: { booleanValue: true },
+        member_tier: { stringValue: "trusted" },
+        identity_verification_status: { stringValue: "verified" },
+      },
+    },
+    headers: { Authorization: `Bearer ${other.idToken}` },
+  });
+  expect(clientCreateSpoof.status()).toBe(403);
+
+  // Clients must never modify protected account fields on their own profile.
+  const protectedMutations: Array<{ field: string; value: Record<string, unknown> }> = [
+    { field: "is_admin", value: { booleanValue: true } },
+    { field: "member_tier", value: { stringValue: "trusted" } },
+    { field: "identity_verification_status", value: { stringValue: "verified" } },
+    { field: "successful_handover_count", value: { integerValue: "99" } },
+    { field: "active_strike_count", value: { integerValue: "0" } },
+    { field: "is_restricted", value: { booleanValue: true } },
+  ];
+
+  for (const mutation of protectedMutations) {
+    const attempt = await request.patch(
+      `${profileUrl}?updateMask.fieldPaths=${mutation.field}`,
+      {
+        data: { fields: { [mutation.field]: mutation.value } },
+        headers: { Authorization: `Bearer ${owner.idToken}` },
+      },
+    );
+    expect(attempt.status()).toBe(403);
+  }
+
+  // Clients must never delete profiles or write directly to other collections.
+  const deleteAttempt = await request.delete(profileUrl, {
     headers: { Authorization: `Bearer ${owner.idToken}` },
   });
-  expect(ownWrite.status()).toBe(403);
+  expect(deleteAttempt.status()).toBe(403);
+
+  const directListingWrite = await request.patch(
+    `${FIRESTORE_DOCUMENTS}/listings/client-spoofed-listing`,
+    {
+      data: { fields: { seller_id: { stringValue: owner.memberId } } },
+      headers: { Authorization: `Bearer ${owner.idToken}` },
+    },
+  );
+  expect(directListingWrite.status()).toBe(403);
 });

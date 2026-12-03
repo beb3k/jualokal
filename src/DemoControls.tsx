@@ -186,7 +186,7 @@ export default function DemoControls({
               <span className="fictional-label">Fictional Demo Buyer</span>
               <strong>{selectedBuyer.publicName}</strong>
               <span>Identity status: {selectedBuyer.identityStatus}</span>
-              {buyerTierLabel ? <span>Buyer Tier: {buyerTierLabel}</span> : null}
+              {buyerTierLabel ? <span>Member Tier: {buyerTierLabel}</span> : null}
               {activePurchaseLimit !== null ? (
                 <span>Active Purchase Commitment limit: {activePurchaseLimit}</span>
               ) : null}

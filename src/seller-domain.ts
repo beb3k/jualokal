@@ -1,7 +1,6 @@
 import { APPROVED_DISCOVERY_CATEGORIES, type ApprovedDiscoveryCategory } from "./discovery";
 import { offsetPoint, type MapPoint } from "./map-points";
-
-export type SellerTier = "basic" | "verified" | "trusted";
+import { MEMBER_TIER_LIMITS, type MemberTier } from "./trust";
 
 export const SELLER_LISTING_CONDITIONS = [
   "Like New",
@@ -16,34 +15,8 @@ export type SellerListingCategory = ApprovedDiscoveryCategory;
 
 export const SELLER_LISTING_CATEGORIES = APPROVED_DISCOVERY_CATEGORIES;
 
-export const SELLER_TIER_CONFIG: Record<
-  SellerTier,
-  { label: string; maxActiveListings: number; nextTierLabel: string | null; requiredSatisfiedTransactions: number | null }
-> = {
-  basic: {
-    label: "Basic Tier",
-    maxActiveListings: 5,
-    nextTierLabel: "Verified Tier",
-    requiredSatisfiedTransactions: 2,
-  },
-  verified: {
-    label: "Verified Tier",
-    maxActiveListings: 10,
-    nextTierLabel: "Trusted Tier",
-    requiredSatisfiedTransactions: 5,
-  },
-  trusted: {
-    label: "Trusted Tier",
-    maxActiveListings: 20,
-    nextTierLabel: null,
-    requiredSatisfiedTransactions: null,
-  },
-};
-
 export type SellerProfileState = {
   sellerActivated: boolean;
-  sellerTier: SellerTier;
-  satisfiedTransactionsCount: number;
   homeAnchor: MapPoint | null;
   publicLocation: MapPoint | null;
   homeAnchorAddress: string | null;
@@ -75,27 +48,18 @@ export function isValidListingPhotoDataUrl(value: unknown): value is string {
   );
 }
 
-export function normalizeSellerTier(value: unknown): SellerTier {
-  if (value === "verified" || value === "trusted") return value;
-  return "basic";
+export function getSellerListingQuota(tier: MemberTier): number {
+  return MEMBER_TIER_LIMITS[tier].activeListings;
 }
 
-export function getSellerListingQuota(tier: SellerTier): number {
-  return SELLER_TIER_CONFIG[tier].maxActiveListings;
-}
-
-export function getSellerTierLabel(tier: SellerTier): string {
-  return SELLER_TIER_CONFIG[tier].label;
-}
-
-export function formatQuotaFullMessage(tier: SellerTier): string {
+export function formatQuotaFullMessage(tier: MemberTier): string {
   if (tier === "basic") {
-    return "Kuota Basic Tier (maks 5 barang aktif) sudah penuh. Selesaikan minimal 2 transaksi dengan pembeli puas untuk naik ke Verified Tier (maks 10 barang).";
+    return "Basic Member active listing limit (2 active listings) reached. Complete Identity Verification to become a Verified Member (up to 5 active listings).";
   }
   if (tier === "verified") {
-    return "Kuota Verified Tier (maks 10 barang aktif) sudah penuh. Selesaikan lebih banyak transaksi dengan pembeli puas untuk naik ke Trusted Tier (maks 20 barang).";
+    return "Verified Member active listing limit (5 active listings) reached. Complete 5 clean handovers with 5 different partners to become a Trusted Member (up to 10 active listings).";
   }
-  return "Kuota Trusted Tier (maks 20 barang aktif) sudah penuh.";
+  return "Trusted Member active listing limit (10 active listings) reached.";
 }
 
 /**

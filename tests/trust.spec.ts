@@ -1,9 +1,8 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 async function openTrustDemo(page: Page) {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Explore Demo Mode" }).click();
-  await page.getByRole("button", { name: "Demo controls" }).click();
+  await page.goto("/?demo=1");
+  await page.getByRole("button", { name: "Demo controls" }).click({ timeout: 20_000 });
   await page.getByRole("button", { name: "Trust overview" }).click();
 
   return page.getByRole("region", { name: "Tier Progress" });
@@ -17,45 +16,50 @@ async function recordSuccess(page: Page, sellerIndex: number) {
 
 async function expectTier(
   progress: Locator,
-  tier: "Verified" | "Reliable" | "Trusted",
-  capacity: 1 | 3 | 5,
+  tier: "Basic" | "Verified" | "Trusted",
+  purchaseCap: 1 | 3 | 5,
+  listingCap: 2 | 5 | 10,
 ) {
-  await expect(progress).toContainText(new RegExp(`${tier}(?: Buyer)?`, "i"));
+  await expect(progress).toContainText(new RegExp(`${tier} Member`, "i"));
   await expect(progress).toContainText(
-    new RegExp(`${capacity} active Purchase Commitment`, "i"),
+    new RegExp(`${purchaseCap} active Purchase Commitment`, "i"),
+  );
+  await expect(progress).toContainText(
+    new RegExp(`${listingCap} active listings`, "i"),
   );
 }
 
-test("different sellers earn Reliable and Trusted capacity while a repeat seller does not", async ({
+test("Basic Member handovers credit toward Trusted Member only after verification, and repeat sellers do not advance progress", async ({
   page,
 }) => {
   const progress = await openTrustDemo(page);
+
+  await expectTier(progress, "Basic", 1, 2);
 
   await recordSuccess(page, 0);
   await recordSuccess(page, 0);
 
   await expect(progress).toContainText(/2 successful handovers/i);
   await expect(progress).toContainText(/1 (?:qualifying )?different (?:Demo )?seller/i);
-  await expectTier(progress, "Verified", 1);
+  await expectTier(progress, "Basic", 1, 2);
 
-  await recordSuccess(page, 1);
-  await recordSuccess(page, 2);
+  for (const sellerIndex of [1, 2, 3, 4]) {
+    await recordSuccess(page, sellerIndex);
+  }
 
-  await expect(progress).toContainText(/3 (?:qualifying )?different (?:Demo )?sellers/i);
-  await expectTier(progress, "Reliable", 3);
-
-  await recordSuccess(page, 3);
-  await recordSuccess(page, 4);
-
+  // Unverified Basic Members never skip straight to Trusted Member.
   await expect(progress).toContainText(/5 (?:qualifying )?different (?:Demo )?sellers/i);
-  await expectTier(progress, "Trusted", 5);
+  await expectTier(progress, "Basic", 1, 2);
+
+  // Once verified, clean handovers completed while Basic immediately count toward Trusted Member.
+  await page.getByRole("button", { name: "Approve Identity Verification" }).click();
+  await expectTier(progress, "Trusted", 5, 10);
 });
 
 test("custom Seller selector is keyboard-operable and trust cards use the viewport", async ({
   page,
 }, testInfo) => {
-  const progress = await openTrustDemo(page);
-  const summary = page.getByRole("region", { name: "Trust Summary preview" });
+  await openTrustDemo(page);
   const sellerSelect = page.getByRole("combobox", { name: "Qualifying Demo Seller" });
 
   await sellerSelect.press("ArrowDown");
@@ -91,26 +95,27 @@ test("custom Seller selector is keyboard-operable and trust cards use the viewpo
   }
 });
 
-test("a first strike resets and warns while a second overlapping strike suspends both roles", async ({
+test("a first strike drops Trusted to Verified (never Basic) and warns, while a second overlapping strike suspends both roles", async ({
   page,
 }) => {
   const progress = await openTrustDemo(page);
-  for (const sellerIndex of [0, 1, 2]) {
+  await page.getByRole("button", { name: "Approve Identity Verification" }).click();
+  for (const sellerIndex of [0, 1, 2, 3, 4]) {
     await recordSuccess(page, sellerIndex);
   }
-  await expectTier(progress, "Reliable", 3);
+  await expectTier(progress, "Trusted", 5, 10);
 
   await page.getByRole("button", { name: "Add Reliability Strike" }).click();
 
-  await expectTier(progress, "Verified", 1);
+  await expectTier(progress, "Verified", 3, 5);
   await expect(progress).toContainText(/1 active Reliability Strike/i);
   await expect(progress).toContainText(/warning/i);
 
   const publicSummary = page.getByRole("region", { name: "Trust Summary preview" });
   await expect(publicSummary.getByText(/simulated as verified/i)).toBeVisible();
-  await expect(publicSummary.getByText("3 successful handovers", { exact: true })).toBeVisible();
-  await expect(publicSummary.getByText("3 different partners", { exact: true })).toBeVisible();
-  await expect(publicSummary.getByRole("heading", { name: /Verified(?: Buyer)?/i })).toBeVisible();
+  await expect(publicSummary.getByText("5 successful handovers", { exact: true })).toBeVisible();
+  await expect(publicSummary.getByText("5 different partners", { exact: true })).toBeVisible();
+  await expect(publicSummary.getByRole("heading", { name: /Verified Member/i })).toBeVisible();
 
   const privateText = await progress.innerText();
   expect(privateText).toMatch(/strike/i);
@@ -133,7 +138,8 @@ test("a first strike resets and warns while a second overlapping strike suspends
 
 test("a Reliability Strike remains active until its exact 30-day expiry", async ({ page }) => {
   const progress = await openTrustDemo(page);
-  for (const sellerIndex of [0, 1, 2]) {
+  await page.getByRole("button", { name: "Approve Identity Verification" }).click();
+  for (const sellerIndex of [0, 1, 2, 3, 4]) {
     await recordSuccess(page, sellerIndex);
   }
   await page.getByRole("button", { name: "Add Reliability Strike" }).click();
@@ -143,32 +149,33 @@ test("a Reliability Strike remains active until its exact 30-day expiry", async 
     .click();
   await expect(progress).toContainText(/1 active Reliability Strike/i);
   await expect(progress).toContainText(/warning/i);
-  await expectTier(progress, "Verified", 1);
+  await expectTier(progress, "Verified", 3, 5);
 
   await page.getByRole("button", { name: "Advance to exact strike expiry" }).click();
   await expect(progress).toContainText(/no active Reliability Strikes/i);
-  await expect(progress).toContainText(/0 (?:of|\/) 3/i);
+  await expect(progress).toContainText(/0 (?:of|\/) 5/i);
   await expect(progress).not.toContainText(/warning/i);
-  await expectTier(progress, "Verified", 1);
+  await expectTier(progress, "Verified", 3, 5);
 });
 
-test("clearing an ordinary issue restarts progress and permits re-earning", async ({ page }) => {
+test("clearing an ordinary issue restarts progress and permits re-earning Trusted Member", async ({ page }) => {
   const progress = await openTrustDemo(page);
-  for (const sellerIndex of [0, 1, 2]) {
+  await page.getByRole("button", { name: "Approve Identity Verification" }).click();
+  for (const sellerIndex of [0, 1, 2, 3, 4]) {
     await recordSuccess(page, sellerIndex);
   }
-  await expectTier(progress, "Reliable", 3);
+  await expectTier(progress, "Trusted", 5, 10);
 
   await page.getByRole("button", { name: "Add Reliability Strike" }).click();
   await page.getByRole("button", { name: "Clear ordinary issue" }).click();
 
   await expect(progress).toContainText(/no active (?:issues|Reliability Strikes)/i);
-  await expect(progress).toContainText(/0 (?:of|\/) 3/i);
-  await expectTier(progress, "Verified", 1);
+  await expect(progress).toContainText(/0 (?:of|\/) 5/i);
+  await expectTier(progress, "Verified", 3, 5);
 
-  for (const sellerIndex of [0, 1, 2]) {
+  for (const sellerIndex of [0, 1, 2, 3, 4]) {
     await recordSuccess(page, sellerIndex);
   }
-  await expect(progress).toContainText(/3 (?:qualifying )?different (?:Demo )?sellers/i);
-  await expectTier(progress, "Reliable", 3);
+  await expect(progress).toContainText(/5 (?:qualifying )?different (?:Demo )?sellers/i);
+  await expectTier(progress, "Trusted", 5, 10);
 });

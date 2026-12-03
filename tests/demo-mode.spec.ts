@@ -158,19 +158,22 @@ test("judges can switch fictional accounts with identity, role, and tier history
     {
       id: "buyer-ayu",
       name: "Ayu R.",
-      tier: "Verified Buyer",
+      tier: "Basic Member",
+      identityStatus: "Not verified",
       history: "0 successful handovers with 0 different Demo Sellers",
     },
     {
       id: "buyer-naufal",
       name: "Naufal S.",
-      tier: "Reliable Buyer",
+      tier: "Verified Member",
+      identityStatus: "Simulated as verified",
       history: "3 successful handovers with 3 different Demo Sellers",
     },
     {
       id: "buyer-lestari",
       name: "Lestari W.",
-      tier: "Trusted Buyer",
+      tier: "Trusted Member",
+      identityStatus: "Simulated as verified",
       history: "5 successful handovers with 5 different Demo Sellers",
     },
   ]) {
@@ -181,7 +184,7 @@ test("judges can switch fictional accounts with identity, role, and tier history
     await expect(identity).toContainText(buyer.name);
     await expect(identity).toContainText("Fictional Demo Buyer");
     await expect(drawer).toContainText("Current role: Buyer discovery");
-    await expect(identity).toContainText("Simulated as verified");
+    await expect(identity).toContainText(buyer.identityStatus);
     await expect(identity).toContainText(buyer.tier);
     await expect(identity).toContainText(buyer.history);
     await drawer.getByRole("button", { name: "Close Demo controls" }).click();
@@ -282,7 +285,7 @@ test("confirming Reset Demo restores the original fictional session", async ({ p
   ).toHaveValue("buyer-ayu");
   const identity = drawer.locator(".demo-controls-identity");
   await expect(identity).toContainText("Ayu R.");
-  await expect(identity).toContainText("Verified Buyer");
+  await expect(identity).toContainText("Basic Member");
   await expect(identity).toContainText(
     "0 successful handovers with 0 different Demo Sellers",
   );
@@ -512,7 +515,7 @@ test("accounts, listings, histories, locations, and activity stay simulated and 
   );
   const identity = drawer.locator(".demo-controls-identity");
   await expect(identity).toContainText("Fictional Demo Buyer");
-  await expect(identity).toContainText("Simulated as verified");
+  await expect(identity).toContainText("Not verified");
   await expect(identity).toContainText("0 successful handovers with 0 different Demo Sellers");
   await expect(drawer.getByLabel("Simulated Browsing Location")).toBeVisible();
 

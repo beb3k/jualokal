@@ -1,7 +1,61 @@
 export const STRIKE_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
 export const SUSPENSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
+export const TRUSTED_MEMBER_PARTNER_TARGET = 5 as const;
 
-export type BuyerTier = "Verified" | "Reliable" | "Trusted";
+export type MemberTier = "basic" | "verified" | "trusted";
+export type MemberTierLabel =
+  | "Basic Member"
+  | "Verified Member"
+  | "Trusted Member";
+
+export const MEMBER_TIER_LIMITS = {
+  basic: {
+    activePurchases: 1,
+    activeListings: 2,
+    label: "Basic Member",
+  },
+  verified: {
+    activePurchases: 3,
+    activeListings: 5,
+    label: "Verified Member",
+  },
+  trusted: {
+    activePurchases: 5,
+    activeListings: 10,
+    label: "Trusted Member",
+  },
+} as const satisfies Record<
+  MemberTier,
+  {
+    activePurchases: 1 | 3 | 5;
+    activeListings: 2 | 5 | 10;
+    label: MemberTierLabel;
+  }
+>;
+
+export function normalizeMemberTier(value: unknown): MemberTier {
+  if (value === "verified" || value === "trusted") return value;
+  return "basic";
+}
+
+export function formatMemberTierLabel(tier: MemberTier): MemberTierLabel {
+  return MEMBER_TIER_LIMITS[tier].label;
+}
+
+export function deriveMemberTier(
+  input: Readonly<{
+    identityVerified: boolean;
+    qualifyingPartnerCount: number;
+    hasBlocker?: boolean;
+  }>,
+): MemberTier {
+  if (!input.identityVerified) return "basic";
+  if (input.hasBlocker) return "verified";
+  if (input.qualifyingPartnerCount >= TRUSTED_MEMBER_PARTNER_TARGET) {
+    return "trusted";
+  }
+  return "verified";
+}
 
 export type TrustBlockerKind =
   | "active-dispute"
@@ -35,9 +89,10 @@ export type PermanentTierBlock = Readonly<{
 
 export type TrustState = Readonly<{
   identityVerified: boolean;
+  restricted: boolean;
   successfulHandoverCount: number;
-  successfulSellerIds: readonly string[];
-  qualifyingSellerIds: readonly string[];
+  successfulPartnerIds: readonly string[];
+  qualifyingPartnerIds: readonly string[];
   blockers: readonly TrustBlocker[];
   strikes: readonly ReliabilityStrike[];
   suspendedUntilMs: number | null;
@@ -48,8 +103,49 @@ export type PublicTrustSummary = Readonly<{
   identityVerified: boolean;
   successfulHandoverCount: number;
   differentPartnerCount: number;
-  tier: BuyerTier;
+  tier: MemberTier;
 }>;
+
+export type PublicMemberProjectionInput = Readonly<{
+  memberId: string;
+  publicFirstName: string | null;
+  publicLastInitial: string | null;
+  profilePicturePath: string | null;
+  identityVerified: boolean;
+  successfulHandoverCount: number;
+  differentPartnerCount: number;
+  memberTier: MemberTier;
+  restricted: boolean;
+}>;
+
+export type PublicMemberProfile = Readonly<{
+  memberId: string;
+  publicFirstName: string;
+  publicLastInitial: string | null;
+  profilePicturePath: string | null;
+  identityVerified: boolean;
+  successfulHandoverCount: number;
+  differentPartnerCount: number;
+  memberTier: MemberTier;
+  available: boolean;
+}>;
+
+export function projectPublicMemberProfile(
+  input: PublicMemberProjectionInput,
+): PublicMemberProfile | null {
+  if (!input.publicFirstName) return null;
+  return Object.freeze({
+    memberId: input.memberId,
+    publicFirstName: input.publicFirstName,
+    publicLastInitial: input.publicLastInitial,
+    profilePicturePath: input.profilePicturePath,
+    identityVerified: Boolean(input.identityVerified),
+    successfulHandoverCount: input.successfulHandoverCount,
+    differentPartnerCount: input.differentPartnerCount,
+    memberTier: input.identityVerified ? normalizeMemberTier(input.memberTier) : "basic",
+    available: !input.restricted,
+  });
+}
 
 export type PrivateTierBlocker = Readonly<{
   kind: TrustBlockerKind | PermanentTierBlockKind | "active-strike";
@@ -58,12 +154,13 @@ export type PrivateTierBlocker = Readonly<{
 }>;
 
 export type PrivateTierProgress = Readonly<{
-  tier: BuyerTier;
+  tier: MemberTier;
   activePurchaseLimit: 1 | 3 | 5;
+  activeListingLimit: 2 | 5 | 10;
   checkoutHoldLimit: 1;
   qualifyingProgress: Readonly<{
     completed: number;
-    required: 3 | 5;
+    required: typeof TRUSTED_MEMBER_PARTNER_TARGET;
   }>;
   blockers: readonly PrivateTierBlocker[];
   strikeExpiresAtMs: number | null;
@@ -75,6 +172,7 @@ export type TradingAvailability = Readonly<{
   canSell: boolean;
   reliabilityWarning: boolean;
   suspendedUntilMs: number | null;
+  restricted: boolean;
 }>;
 
 export type CheckoutAllowance = Readonly<{
@@ -82,16 +180,27 @@ export type CheckoutAllowance = Readonly<{
   activePurchaseLimit: 1 | 3 | 5;
   checkoutHoldLimit: 1;
   reason?:
+    | "account-restricted"
     | "account-suspended"
     | "purchase-capacity-reached"
     | "checkout-hold-active";
 }>;
 
+export type ListingAllowance = Readonly<{
+  allowed: boolean;
+  activeListingLimit: 2 | 5 | 10;
+  reason?:
+    | "account-restricted"
+    | "account-suspended"
+    | "seller-not-activated"
+    | "listing-capacity-reached";
+}>;
+
 function freezeState(state: TrustState): TrustState {
   return Object.freeze({
     ...state,
-    successfulSellerIds: Object.freeze([...state.successfulSellerIds]),
-    qualifyingSellerIds: Object.freeze([...state.qualifyingSellerIds]),
+    successfulPartnerIds: Object.freeze([...state.successfulPartnerIds]),
+    qualifyingPartnerIds: Object.freeze([...state.qualifyingPartnerIds]),
     blockers: Object.freeze([...state.blockers]),
     strikes: Object.freeze([...state.strikes]),
   });
@@ -100,21 +209,39 @@ function freezeState(state: TrustState): TrustState {
 export function createInitialTrustState(
   input: Readonly<{
     identityVerified?: boolean;
-    successfulSellerIds?: readonly string[];
+    restricted?: boolean;
+    successfulPartnerIds?: readonly string[];
   }> = {},
 ): TrustState {
-  const successfulSellerIds = input.successfulSellerIds ?? [];
-  const differentSellerIds = [...new Set(successfulSellerIds)];
+  const successfulPartnerIds = input.successfulPartnerIds ?? [];
+  const differentPartnerIds = [...new Set(successfulPartnerIds)];
   return freezeState({
-    identityVerified: input.identityVerified ?? true,
-    successfulHandoverCount: successfulSellerIds.length,
-    successfulSellerIds: differentSellerIds,
-    qualifyingSellerIds: differentSellerIds,
+    identityVerified: input.identityVerified ?? false,
+    restricted: input.restricted ?? false,
+    successfulHandoverCount: successfulPartnerIds.length,
+    successfulPartnerIds: differentPartnerIds,
+    qualifyingPartnerIds: differentPartnerIds,
     blockers: [],
     strikes: [],
     suspendedUntilMs: null,
     permanentTierBlock: null,
   });
+}
+
+export function setIdentityVerified(
+  state: TrustState,
+  identityVerified: boolean,
+): TrustState {
+  if (state.identityVerified === identityVerified) return state;
+  return freezeState({ ...state, identityVerified });
+}
+
+export function setAccountRestricted(
+  state: TrustState,
+  restricted: boolean,
+): TrustState {
+  if (state.restricted === restricted) return state;
+  return freezeState({ ...state, restricted });
 }
 
 function activeStrikes(
@@ -132,37 +259,32 @@ function hasTierBlocker(state: TrustState, nowMs: number): boolean {
   );
 }
 
-function tierAt(state: TrustState, nowMs: number): BuyerTier {
-  if (hasTierBlocker(state, nowMs)) return "Verified";
-  if (state.qualifyingSellerIds.length >= 5) return "Trusted";
-  if (state.qualifyingSellerIds.length >= 3) return "Reliable";
-  return "Verified";
-}
-
-function activePurchaseLimit(tier: BuyerTier): 1 | 3 | 5 {
-  if (tier === "Trusted") return 5;
-  if (tier === "Reliable") return 3;
-  return 1;
+function tierAt(state: TrustState, nowMs: number): MemberTier {
+  return deriveMemberTier({
+    identityVerified: state.identityVerified,
+    qualifyingPartnerCount: state.qualifyingPartnerIds.length,
+    hasBlocker: hasTierBlocker(state, nowMs),
+  });
 }
 
 export function recordSuccessfulHandover(
   state: TrustState,
-  input: Readonly<{ sellerId: string; nowMs: number }>,
+  input: Readonly<{ partnerId: string; nowMs: number }>,
 ): TrustState {
-  const isDifferentPartner = !state.successfulSellerIds.includes(input.sellerId);
+  const isDifferentPartner = !state.successfulPartnerIds.includes(input.partnerId);
   const qualifies =
     !hasTierBlocker(state, input.nowMs) &&
-    !state.qualifyingSellerIds.includes(input.sellerId);
+    !state.qualifyingPartnerIds.includes(input.partnerId);
 
   return freezeState({
     ...state,
     successfulHandoverCount: state.successfulHandoverCount + 1,
-    successfulSellerIds: isDifferentPartner
-      ? [...state.successfulSellerIds, input.sellerId]
-      : state.successfulSellerIds,
-    qualifyingSellerIds: qualifies
-      ? [...state.qualifyingSellerIds, input.sellerId]
-      : state.qualifyingSellerIds,
+    successfulPartnerIds: isDifferentPartner
+      ? [...state.successfulPartnerIds, input.partnerId]
+      : state.successfulPartnerIds,
+    qualifyingPartnerIds: qualifies
+      ? [...state.qualifyingPartnerIds, input.partnerId]
+      : state.qualifyingPartnerIds,
   });
 }
 
@@ -181,7 +303,7 @@ export function activateTrustBlocker(
   });
   return freezeState({
     ...state,
-    qualifyingSellerIds: [],
+    qualifyingPartnerIds: [],
     blockers: [
       ...state.blockers.filter((candidate) => candidate.kind !== input.kind),
       blocker,
@@ -215,7 +337,7 @@ export function addReliabilityStrike(
 
   return freezeState({
     ...state,
-    qualifyingSellerIds: [],
+    qualifyingPartnerIds: [],
     strikes: [
       ...state.strikes,
       Object.freeze({
@@ -227,7 +349,6 @@ export function addReliabilityStrike(
     suspendedUntilMs,
   });
 }
-
 
 export function clearReliabilityStrike(
   state: TrustState,
@@ -262,11 +383,10 @@ export function permanentlyBlockHigherTiers(
 ): TrustState {
   return freezeState({
     ...state,
-    qualifyingSellerIds: [],
+    qualifyingPartnerIds: [],
     permanentTierBlock: Object.freeze({ ...input }),
   });
 }
-
 
 export function clearOverturnedPermanentTierBlock(
   state: TrustState,
@@ -282,7 +402,7 @@ export function getPublicTrustSummary(
   return Object.freeze({
     identityVerified: state.identityVerified,
     successfulHandoverCount: state.successfulHandoverCount,
-    differentPartnerCount: state.successfulSellerIds.length,
+    differentPartnerCount: state.successfulPartnerIds.length,
     tier: tierAt(state, nowMs),
   });
 }
@@ -293,8 +413,11 @@ export function getPrivateTierProgress(
 ): PrivateTierProgress {
   const strikes = activeStrikes(state, nowMs);
   const tier = tierAt(state, nowMs);
-  const completed = Math.min(state.qualifyingSellerIds.length, 5);
-  const required: 3 | 5 = tier === "Verified" ? 3 : 5;
+  const limits = MEMBER_TIER_LIMITS[tier];
+  const completed = Math.min(
+    state.qualifyingPartnerIds.length,
+    TRUSTED_MEMBER_PARTNER_TARGET,
+  );
   const blockers: PrivateTierBlocker[] = [
     ...state.blockers.map((blocker) =>
       Object.freeze({ kind: blocker.kind, reason: blocker.reason }),
@@ -326,9 +449,13 @@ export function getPrivateTierProgress(
 
   return Object.freeze({
     tier,
-    activePurchaseLimit: activePurchaseLimit(tier),
+    activePurchaseLimit: limits.activePurchases,
+    activeListingLimit: limits.activeListings,
     checkoutHoldLimit: 1 as const,
-    qualifyingProgress: Object.freeze({ completed, required }),
+    qualifyingProgress: Object.freeze({
+      completed,
+      required: TRUSTED_MEMBER_PARTNER_TARGET,
+    }),
     blockers: Object.freeze(blockers),
     strikeExpiresAtMs,
     appealPath,
@@ -341,11 +468,13 @@ export function getTradingAvailability(
 ): TradingAvailability {
   const suspended =
     state.suspendedUntilMs !== null && state.suspendedUntilMs > nowMs;
+  const blocked = suspended || state.restricted;
   return Object.freeze({
-    canBuy: !suspended,
-    canSell: !suspended,
+    canBuy: !blocked,
+    canSell: !blocked,
     reliabilityWarning: activeStrikes(state, nowMs).length > 0,
     suspendedUntilMs: suspended ? state.suspendedUntilMs : null,
+    restricted: state.restricted,
   });
 }
 
@@ -358,13 +487,21 @@ export function getCheckoutAllowance(
   }>,
 ): CheckoutAllowance {
   const tier = tierAt(state, input.nowMs);
-  const limit = activePurchaseLimit(tier);
+  const limit = MEMBER_TIER_LIMITS[tier].activePurchases;
   const base = {
     activePurchaseLimit: limit,
     checkoutHoldLimit: 1 as const,
   };
+  const availability = getTradingAvailability(state, input.nowMs);
 
-  if (!getTradingAvailability(state, input.nowMs).canBuy) {
+  if (availability.restricted) {
+    return Object.freeze({
+      allowed: false,
+      ...base,
+      reason: "account-restricted" as const,
+    });
+  }
+  if (!availability.canBuy) {
     return Object.freeze({
       allowed: false,
       ...base,
@@ -386,4 +523,47 @@ export function getCheckoutAllowance(
     });
   }
   return Object.freeze({ allowed: true, ...base });
+}
+
+export function getListingAllowance(
+  state: TrustState,
+  input: Readonly<{
+    nowMs: number;
+    activeListingCount: number;
+    sellerActivated: boolean;
+  }>,
+): ListingAllowance {
+  const tier = tierAt(state, input.nowMs);
+  const limit = MEMBER_TIER_LIMITS[tier].activeListings;
+  const availability = getTradingAvailability(state, input.nowMs);
+
+  if (availability.restricted) {
+    return Object.freeze({
+      allowed: false,
+      activeListingLimit: limit,
+      reason: "account-restricted" as const,
+    });
+  }
+  if (!availability.canSell) {
+    return Object.freeze({
+      allowed: false,
+      activeListingLimit: limit,
+      reason: "account-suspended" as const,
+    });
+  }
+  if (!input.sellerActivated) {
+    return Object.freeze({
+      allowed: false,
+      activeListingLimit: limit,
+      reason: "seller-not-activated" as const,
+    });
+  }
+  if (input.activeListingCount >= limit) {
+    return Object.freeze({
+      allowed: false,
+      activeListingLimit: limit,
+      reason: "listing-capacity-reached" as const,
+    });
+  }
+  return Object.freeze({ allowed: true, activeListingLimit: limit });
 }

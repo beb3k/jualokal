@@ -5,12 +5,13 @@ import { BuyerWorkspace } from "@/components/buyer-workspace";
 import { OrdersWorkspace } from "@/components/orders-workspace";
 import { SellerWorkspace } from "@/components/seller-workspace";
 import type { SellerListingItem, SellerProfileState } from "@/seller-domain";
+import { formatMemberTierLabel, type MemberTier } from "@/trust";
 import { getCurrentMember } from "@/utils/auth";
 import { getMyOrders } from "@/utils/buyer";
 import { completeSellerActivation, getSellerListings } from "@/utils/seller";
 
 type VerifiedMemberExperienceProps = {
-  buyerTier: "Verified Buyer" | "Reliable Buyer" | "Trusted Buyer";
+  memberTier: MemberTier;
   differentPartnerCount: number;
   initialListings: SellerListingItem[];
   initialMode?: "buy" | "sell";
@@ -123,7 +124,7 @@ function SellerActivationPanel({
 }
 
 function VerifiedMemberExperience({
-  buyerTier,
+  memberTier,
   differentPartnerCount,
   initialListings,
   initialMode,
@@ -135,6 +136,9 @@ function VerifiedMemberExperience({
   publicIdentity,
   successfulHandoverCount,
 }: VerifiedMemberExperienceProps) {
+  const [currentMemberTier, setCurrentMemberTier] = useState<MemberTier>(memberTier);
+  const [currentHandoverCount, setCurrentHandoverCount] = useState(successfulHandoverCount);
+  const [currentPartnerCount, setCurrentPartnerCount] = useState(differentPartnerCount);
   const [sellerState, setSellerState] = useState<SellerProfileState>(initialSeller);
   const [sellerListings, setSellerListings] = useState<SellerListingItem[]>(initialListings);
   const [orders, setOrders] = useState<MarketplaceOrderItem[]>(initialOrders);
@@ -204,7 +208,12 @@ function VerifiedMemberExperience({
       getSellerListings().catch(() => null),
       getMyOrders().catch(() => null),
     ]);
-    if (freshMember) setSellerState(freshMember.seller);
+    if (freshMember) {
+      setSellerState(freshMember.seller);
+      setCurrentMemberTier(freshMember.memberTier);
+      setCurrentHandoverCount(freshMember.successfulHandoverCount);
+      setCurrentPartnerCount(freshMember.transactionPartnerCount);
+    }
     if (freshListings) setSellerListings(freshListings);
     if (freshOrders) setOrders(freshOrders);
   }
@@ -213,7 +222,9 @@ function VerifiedMemberExperience({
     return (
       <SellerWorkspace
         activeOrderCount={activeOrderCount}
+        differentPartnerCount={currentPartnerCount}
         initialListings={sellerListings}
+        memberTier={currentMemberTier}
         onOpenBuyerMode={() => setActiveView("buyer")}
         onOpenBuyerView={() => setActiveView("member")}
         onOpenOrders={() => void openOrdersView()}
@@ -234,13 +245,6 @@ function VerifiedMemberExperience({
         onOpenProfile={() => setActiveView("member")}
         onOpenSellerMode={sellerActivated ? () => void openSellerView() : undefined}
         onOrdersChange={setOrders}
-        onSellerTierProgressUpdate={(nextTier, satisfiedCount) =>
-          setSellerState((current) => ({
-            ...current,
-            sellerTier: nextTier,
-            satisfiedTransactionsCount: satisfiedCount,
-          }))
-        }
         onSignOut={handleSignOut}
         orders={orders}
         publicIdentity={publicIdentity}
@@ -419,15 +423,15 @@ function VerifiedMemberExperience({
             </article>
             <article>
               <small>Handovers</small>
-              <strong>{successfulHandoverCount} successful handovers</strong>
+              <strong>{currentHandoverCount} successful handovers</strong>
             </article>
             <article>
               <small>Transaction partners</small>
-              <strong>{differentPartnerCount} different partners</strong>
+              <strong>{currentPartnerCount} different partners</strong>
             </article>
             <article>
-              <small>Buyer Tier</small>
-              <strong>{buyerTier}</strong>
+              <small>Member Tier</small>
+              <strong>{formatMemberTierLabel(currentMemberTier)}</strong>
             </article>
           </section>
 
