@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useBrowsingLocation } from "@/use-browsing-location";
 
 import { isActiveOrderStatus, type MarketplaceOrderItem } from "@/buyer-domain";
 import { BuyerWorkspace } from "@/components/buyer-workspace";
@@ -11,6 +12,7 @@ import { completeSellerActivation, getSellerListings } from "@/utils/seller";
 
 type VerifiedMemberExperienceProps = {
   buyerTier: "Verified Buyer" | "Reliable Buyer" | "Trusted Buyer";
+  needsOnboarding: boolean;
   differentPartnerCount: number;
   initialListings: SellerListingItem[];
   initialMode?: "buy" | "sell";
@@ -124,6 +126,7 @@ function SellerActivationPanel({
 
 function VerifiedMemberExperience({
   buyerTier,
+  needsOnboarding,
   differentPartnerCount,
   initialListings,
   initialMode,
@@ -143,6 +146,7 @@ function VerifiedMemberExperience({
     if (initialSeller.sellerActivated) return "seller";
     return "buyer";
   });
+  const browsingLocation = useBrowsingLocation(activeView === "buyer");
   const [activationOpen, setActivationOpen] = useState(
     initialSellerActivationOpen && !initialSeller.sellerActivated,
   );
@@ -255,10 +259,12 @@ function VerifiedMemberExperience({
     return (
       <>
         <BuyerWorkspace
-          initialSearchCenter={sellerState.homeAnchor ?? sellerState.publicLocation}
-          onOpenOrders={() => void openOrdersView()}
-          onOpenProfile={() => setActiveView("member")}
+          browsingLocation={browsingLocation}
+          needsOnboarding={needsOnboarding}
+          onOpenOrders={needsOnboarding ? () => window.location.assign("/dashboard") : () => void openOrdersView()}
+          onOpenProfile={needsOnboarding ? () => window.location.assign("/dashboard") : () => setActiveView("member")}
           onOpenSellerMode={
+            needsOnboarding ? () => window.location.assign("/dashboard?mode=sell") :
             sellerActivated ? () => void openSellerView() : () => setActivationOpen(true)
           }
           onOrdersChange={setOrders}

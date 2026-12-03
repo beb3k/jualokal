@@ -40,7 +40,7 @@ export async function signIn(
       successful_handover_count: 0,
       transaction_partner_count: 0,
       profile_picture_path: null,
-      public_location: point,
+      public_location: { lat: point.lat, lng: point.lng + 0.004 },
       home_anchor: point,
       ...profile,
     });

@@ -7,6 +7,24 @@ import type {
 } from "./seller-domain";
 
 export const BUYER_DISCOVERY_RADIUS_KM = 10;
+const NEARBY_DISTANCE_BANDS = ["Under 1 km", "1-3 km", "3-5 km", "5-10 km"] as const;
+type NearbyDistanceBand = (typeof NEARBY_DISTANCE_BANDS)[number];
+
+export function nearbyDistanceBand(distanceKm: number): NearbyDistanceBand | null {
+  if (!Number.isFinite(distanceKm) || distanceKm < 0 || distanceKm > BUYER_DISCOVERY_RADIUS_KM) return null;
+  if (distanceKm < 1) return "Under 1 km";
+  if (distanceKm < 3) return "1-3 km";
+  if (distanceKm < 5) return "3-5 km";
+  return "5-10 km";
+}
+
+type NearbyListOrder = Pick<NearbyListingItem, "distanceBand" | "createdAtMs">;
+
+export function compareNearbyListings(a: NearbyListOrder, b: NearbyListOrder) {
+  return NEARBY_DISTANCE_BANDS.indexOf(a.distanceBand) - NEARBY_DISTANCE_BANDS.indexOf(b.distanceBand)
+    || b.createdAtMs - a.createdAtMs;
+}
+
 export const COD_HANDOVER_MAX_RADIUS_KM = 2;
 
 export const HANDOVER_TIME_SLOTS = [
@@ -82,7 +100,6 @@ export type NearbyListingItem = {
   sellerId: string;
   sellerPublicIdentity: string;
   sellerTier: SellerTier;
-  isOwnListing: boolean;
   title: string;
   category: SellerListingCategory;
   condition: SellerListingCondition;
@@ -94,7 +111,7 @@ export type NearbyListingItem = {
   photos: string[];
   photoDataUrl: string | null;
   publicLocation: MapPoint;
-  distanceKm: number;
+  distanceBand: NearbyDistanceBand;
   createdAtMs: number;
 };
 
@@ -102,9 +119,8 @@ export type SellerMapGroup = {
   sellerId: string;
   sellerPublicIdentity: string;
   sellerTier: SellerTier;
-  isOwnSeller: boolean;
   publicLocation: MapPoint;
-  distanceKm: number;
+  distanceBand: NearbyDistanceBand;
   listings: NearbyListingItem[];
 };
 
@@ -182,20 +198,16 @@ export function groupListingsBySeller(listings: NearbyListingItem[]): SellerMapG
         sellerId: item.sellerId,
         sellerPublicIdentity: item.sellerPublicIdentity,
         sellerTier: item.sellerTier,
-        isOwnSeller: item.isOwnListing,
         publicLocation: item.publicLocation,
-        distanceKm: item.distanceKm,
+        distanceBand: item.distanceBand,
         listings: [item],
       });
     } else {
       existing.listings.push(item);
-      if (item.distanceKm < existing.distanceKm) {
-        existing.distanceKm = item.distanceKm;
-      }
     }
   }
 
-  return Array.from(bySeller.values()).sort((a, b) => a.distanceKm - b.distanceKm);
+  return Array.from(bySeller.values());
 }
 
 export function computeSellerTierFromSatisfiedCount(satisfiedCount: number): SellerTier {

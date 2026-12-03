@@ -54,7 +54,7 @@ function DashboardPage() {
   const { mode } = Route.useSearch();
 
   if (member.restricted) return <RestrictedMemberStage />;
-  if (!member.identityVerified) return <OnboardingStage mode={mode} />;
+  if (!member.identityVerified && mode !== "buy") return <OnboardingStage mode={mode} />;
 
   const publicIdentity = [member.publicFirstName, member.publicLastInitial]
     .filter((namePart) => namePart !== null)
@@ -66,12 +66,13 @@ function DashboardPage() {
       differentPartnerCount={member.transactionPartnerCount}
       initialListings={initialListings}
       initialMode={mode}
+      needsOnboarding={!member.identityVerified}
       initialOrders={initialOrders}
       initialSeller={member.seller}
       initialSellerActivationOpen={mode === "sell" && !member.seller.sellerActivated}
       onExit={endAuthenticatedSession}
       profilePictureAdded={member.profilePicturePath !== null}
-      publicIdentity={publicIdentity}
+      publicIdentity={publicIdentity || "Basic Member"}
       successfulHandoverCount={member.successfulHandoverCount}
     />
   );
@@ -220,6 +221,7 @@ function OnboardingStage({ mode }: { mode?: "buy" | "sell" }) {
           </div>
         </CardHeader>
         <CardContent className="grid gap-6">
+          <a className="underline" href="/dashboard?mode=buy">Browse nearby listings</a>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-2">
               <label className="text-sm font-medium" htmlFor="public-first-name">

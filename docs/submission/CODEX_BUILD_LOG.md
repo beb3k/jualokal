@@ -742,6 +742,14 @@ All 16 listing and photo checks passed across phone and desktop. Tests covered c
 
 The production bundle built. Of 40 listing, photo, and account checks, 36 passed. Two landing-page tests expected text that was already absent at the starting commit. Both failed on phone and desktop. The existing TypeScript error in `DemoExperience.tsx` remains. Manual acceptance is pending.
 
+## 2026-12-04 - Private distance bands in real discovery
+
+Work began from `ee2a0cf`. Signed-in members can now browse within 10 km of a one-time device location. The server measures distance from the seller's private Home Anchor. The buyer receives a public marker and a distance band. The list excludes the member's own listings and uses the original publication time to sort each band. [Issue #72](https://github.com/beb3k/jualokal/issues/72)
+
+Phone and desktop tests checked all four bands, the 10 km boundary, Basic Member access, grouped seller previews, category filtering, location denial and retry, the local test location, and the fields in the browser response. The photo regression test now checks a published gallery from a second member's account. All 40 selected checks passed across the verification run and the two corrected photo test reruns.
+
+The production bundle built with the local test control excluded. Type checking still reports the existing error in `DemoExperience.tsx`. The test browser could not create a WebGL context. It exercised the list fallback. Manual map and visual acceptance are pending.
+
 ## Supporting session template
 
 Copy this section for every meaningful supporting Codex task.

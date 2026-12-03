@@ -14,7 +14,8 @@ import {
   type SellerListingDocument,
 } from "./firebase.server";
 import {
-  BUYER_DISCOVERY_RADIUS_KM,
+  nearbyDistanceBand,
+  compareNearbyListings,
   haversineDistanceKm,
   isValidPaymentMethod,
   normalizeOrderStatus,
@@ -70,7 +71,7 @@ type CreateBuyerOrderInput = {
 
 function parseNearbyListingsInput(input: unknown): NearbyListingsInput {
   if (typeof input !== "object" || input === null) {
-    throw new Error("Koordinat pencarian tidak valid.");
+    throw new Error("Invalid browsing location.");
   }
   const data = input as Record<string, unknown>;
   const point: MapPoint = {
@@ -78,7 +79,7 @@ function parseNearbyListingsInput(input: unknown): NearbyListingsInput {
     lng: typeof data.lng === "number" ? data.lng : Number.NaN,
   };
   if (!isValidMapPoint(point)) {
-    throw new Error("Koordinat pencarian tidak valid.");
+    throw new Error("Invalid browsing location.");
   }
   const category =
     typeof data.category === "string" &&
@@ -120,7 +121,7 @@ async function fetchProfilesByIds(ids: Iterable<string>): Promise<Map<string, Me
   return map;
 }
 
-export const getNearbyActiveListings = createServerFn({ method: "GET" })
+export const getNearbyActiveListings = createServerFn({ method: "POST" })
   .validator(parseNearbyListingsInput)
   .handler(async ({ data }): Promise<NearbyListingItem[]> => {
     const user = await getSessionUser();
@@ -128,13 +129,7 @@ export const getNearbyActiveListings = createServerFn({ method: "GET" })
 
     const requesterSnap = await memberProfileRef(user.id).get();
     const requester = requesterSnap.data() as MemberProfile | undefined;
-    if (
-      !requester ||
-      requester.identity_verification_status !== "simulated_verified" ||
-      requester.is_restricted
-    ) {
-      return [];
-    }
+    if (!requester || requester.is_restricted) return [];
 
     const baseQuery = sellerListingsCollection().where("status", "==", "active");
     const snapshot =
@@ -148,6 +143,7 @@ export const getNearbyActiveListings = createServerFn({ method: "GET" })
     for (const doc of snapshot.docs) {
       const raw = doc.data() as Partial<SellerListingDocument>;
       if (
+        raw.seller_id === user.id ||
         typeof raw.seller_id !== "string" ||
         typeof raw.title !== "string" ||
         typeof raw.category !== "string" ||
@@ -167,29 +163,20 @@ export const getNearbyActiveListings = createServerFn({ method: "GET" })
 
     for (const { id, raw } of activeDocs) {
       const sellerProfile = sellerProfiles.get(raw.seller_id);
-      if (sellerProfile?.is_restricted) continue;
+      const anchor = sellerProfile?.home_anchor;
+      const marker = sellerProfile?.public_location ?? raw.public_location;
+      if (sellerProfile?.is_restricted || !isValidMapPoint(anchor) || !isValidMapPoint(marker)) continue;
+      // Older records can have the private point copied into the public marker.
+      if (marker.lat === anchor.lat && marker.lng === anchor.lng) continue;
+      const distanceBand = nearbyDistanceBand(haversineDistanceKm(origin, anchor));
+      if (!distanceBand) continue;
 
-      // Always filter and measure distance strictly against the locked public_location
-      // (never home_anchor) so every returned pin sits cleanly inside Buyer's 10 km circle.
-      const effectivePublicLocation = isValidMapPoint(sellerProfile?.public_location)
-        ? sellerProfile.public_location
-        : isValidMapPoint(raw.public_location)
-          ? raw.public_location
-          : null;
-      if (!effectivePublicLocation) continue;
-
-      const distanceKm = haversineDistanceKm(origin, effectivePublicLocation);
-      if (distanceKm > BUYER_DISCOVERY_RADIUS_KM) continue;
-
-      // Privacy boundary: expose ONLY public_location, public identity, and sellerTier.
-      // Never return home_anchor, home_anchor_address, or home_anchor_landmark.
       const photos = listingPhotos(raw);
       results.push({
         id,
         sellerId: raw.seller_id,
         sellerPublicIdentity: formatPublicIdentity(sellerProfile),
         sellerTier: normalizeSellerTier(sellerProfile?.member_tier),
-        isOwnListing: raw.seller_id === user.id,
         title: raw.title,
         category: raw.category as SellerListingCategory,
         condition: raw.condition as SellerListingCondition,
@@ -200,13 +187,13 @@ export const getNearbyActiveListings = createServerFn({ method: "GET" })
         priceIdr: raw.price_idr,
         photos,
         photoDataUrl: photos[0] ?? null,
-        publicLocation: effectivePublicLocation,
-        distanceKm: Number(distanceKm.toFixed(2)),
-        createdAtMs: raw.created_at?.toMillis?.() ?? Date.now(),
+        publicLocation: { lat: marker.lat, lng: marker.lng },
+        distanceBand,
+        createdAtMs: raw.created_at?.toMillis?.() ?? 0,
       });
     }
 
-    results.sort((a, b) => a.distanceKm - b.distanceKm || b.createdAtMs - a.createdAtMs);
+    results.sort(compareNearbyListings);
     return results;
   });
 

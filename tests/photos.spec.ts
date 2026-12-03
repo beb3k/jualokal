@@ -132,8 +132,12 @@ test("seller previews clean photos, selects a cover, removes a photo and publish
   await expect(page.getByRole("img", { name: `Photo of ${title}` })).toHaveJSProperty("naturalWidth", 1600);
   expect((await page.request.delete(third)).status()).toBe(409);
   expect(await (await page.request.get("/api/photos")).json()).toEqual([]);
-  await page.getByRole("button", { name: "Buyer mode" }).click();
+  // A seller's own listings are excluded from buyer discovery.
+  await signIn(context, { seller_activated: false });
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: -6.9, longitude: 107.61 });
+  await page.goto("/dashboard?mode=buy");
   await page.getByRole("button").filter({ hasText: title }).click();
-  await expect(page.getByRole("img", { name: `Foto 1 · ${title}` })).toHaveAttribute("src", third);
-  await expect(page.getByRole("img", { name: `Foto 2 · ${title}` })).toHaveAttribute("src", original);
+  await expect(page.getByRole("img", { name: `Photo 1 · ${title}` })).toHaveAttribute("src", third);
+  await expect(page.getByRole("img", { name: `Photo 2 · ${title}` })).toHaveAttribute("src", original);
 });

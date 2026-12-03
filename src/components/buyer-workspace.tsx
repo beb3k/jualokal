@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -12,8 +12,6 @@ import {
 
 import {
   BUYER_DISCOVERY_RADIUS_KM,
-  COD_HANDOVER_MAX_RADIUS_KM,
-  formatDistanceKm,
   formatEscrowStatusLabel,
   formatOrderStatusLabel,
   formatPaymentMethodLabel,
@@ -29,18 +27,19 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DISCOVERY_CATEGORIES, type DiscoveryCategory } from "@/discovery";
 import { formatRupiah } from "@/format";
-import type { MapPoint } from "@/map-points";
+import type { useBrowsingLocation } from "@/use-browsing-location";
+import { useFirebaseEmulators } from "@/utils/firebase-config";
 import { getSellerTierLabel } from "@/seller-domain";
 import { startListingHold, cancelListingHold, createBuyerOrder, getNearbyActiveListings } from "@/utils/buyer";
 
-const DEFAULT_SEARCH_CENTER: MapPoint = { lat: -6.9175, lng: 107.6191 };
 
 type PanelView = "browse" | "seller" | "detail" | "checkout" | "confirmation";
 
 type BuyerWorkspaceProps = {
   publicIdentity: string;
   sellerActivated: boolean;
-  initialSearchCenter?: MapPoint | null;
+  browsingLocation: ReturnType<typeof useBrowsingLocation>;
+  needsOnboarding: boolean;
   orders: MarketplaceOrderItem[];
   onOrdersChange: (nextOrders: MarketplaceOrderItem[]) => void;
   onOpenOrders: () => void;
@@ -54,7 +53,8 @@ type BuyerWorkspaceProps = {
 export function BuyerWorkspace({
   publicIdentity,
   sellerActivated,
-  initialSearchCenter,
+  browsingLocation,
+  needsOnboarding,
   orders,
   onOrdersChange,
   onOpenOrders,
@@ -64,12 +64,9 @@ export function BuyerWorkspace({
   signingOut,
   signOutError,
 }: BuyerWorkspaceProps) {
-  const [searchCenter, setSearchCenter] = useState<MapPoint>(
-    initialSearchCenter ?? DEFAULT_SEARCH_CENTER,
-  );
-  const [searchLabel, setSearchLabel] = useState<string>(
-    initialSearchCenter ? "Area sekitar Anda" : "Bandung (default)",
-  );
+  const searchCenter = browsingLocation.point;
+  const localTestEnabled = import.meta.env.DEV && useFirebaseEmulators &&
+    typeof window !== "undefined" && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
   const [category, setCategory] = useState<DiscoveryCategory>("All");
   const [listings, setListings] = useState<NearbyListingItem[]>([]);
   const [loadingListings, setLoadingListings] = useState(true);
@@ -91,39 +88,22 @@ export function BuyerWorkspace({
     sellerGroups.find((group) => group.sellerId === selectedSellerId) ?? null;
   const selectedListing = listings.find((item) => item.id === selectedListingId) ?? null;
 
-  const loadNearbyListings = useCallback(
-    async (center: MapPoint, activeCategory: DiscoveryCategory) => {
-      setLoadingListings(true);
-      setListingsError(null);
-      try {
-        const items = await getNearbyActiveListings({
-          data: { lat: center.lat, lng: center.lng, category: activeCategory },
-        });
-        setListings(items);
-      } catch {
-        setListingsError("Gagal memuat daftar barang terdekat. Coba muat ulang.");
-      } finally {
-        setLoadingListings(false);
-      }
-    },
-    [],
-  );
-
   useEffect(() => {
-    void loadNearbyListings(searchCenter, category);
-  }, [searchCenter, category, loadNearbyListings]);
-
-  function handleChangeCenter(nextPoint: MapPoint, label?: string) {
-    setSearchCenter(nextPoint);
-    setSearchLabel(
-      label ?? `Koordinat ${nextPoint.lat.toFixed(4)}, ${nextPoint.lng.toFixed(4)}`,
-    );
-    if (panelView === "seller" || panelView === "detail" || panelView === "checkout") {
-      setPanelView("browse");
-      setSelectedSellerId(null);
-      setSelectedListingId(null);
+    let current = true;
+    setListings([]);
+    setListingsError(null);
+    setLoadingListings(Boolean(searchCenter));
+    if (searchCenter) {
+      getNearbyActiveListings({ data: { ...searchCenter, category } }).then(items => {
+        if (current) setListings(items);
+      }).catch(() => {
+        if (current) setListingsError("Nearby listings could not load. Select Refresh nearby listings to try again.");
+      }).finally(() => {
+        if (current) setLoadingListings(false);
+      });
     }
-  }
+    return () => { current = false; };
+  }, [searchCenter, category]);
 
   function handleSelectSeller(sellerId: string) {
     setSelectedSellerId(sellerId);
@@ -208,9 +188,9 @@ export function BuyerWorkspace({
             <span>jualokal</span>
           </div>
           <label className="buyer-category-filter">
-            <span className="visually-hidden">Filter kategori barang</span>
+            <span className="visually-hidden">Filter listings by category</span>
             <select
-              aria-label="Filter kategori"
+              aria-label="Category filter"
               className="buyer-category-select"
               onChange={(event) => {
                 setCategory(event.target.value as DiscoveryCategory);
@@ -222,7 +202,7 @@ export function BuyerWorkspace({
             >
               {DISCOVERY_CATEGORIES.map((itemCategory) => (
                 <option key={itemCategory} value={itemCategory}>
-                  {itemCategory === "All" ? "Semua Kategori" : itemCategory}
+                  {itemCategory === "All" ? "All categories" : itemCategory}
                 </option>
               ))}
             </select>
@@ -258,7 +238,7 @@ export function BuyerWorkspace({
             onClick={onOpenProfile}
             type="button"
           >
-            Profil Member
+            Member profile
           </button>
 
           <span className="seller-ws-identity">{publicIdentity}</span>
@@ -281,56 +261,64 @@ export function BuyerWorkspace({
       </header>
 
       <main aria-label="Buyer Discovery Workspace" className="seller-workspace-main">
-        <BuyerDiscoveryMap
-          onChangeCenter={handleChangeCenter}
+        {searchCenter && <BuyerDiscoveryMap
           onSelectSeller={handleSelectSeller}
           searchCenter={searchCenter}
           selectedSellerId={selectedSellerId}
           sellerGroups={sellerGroups}
           totalListingsCount={listings.length}
-        />
+        />}
 
         <div className="seller-workspace-panel">
           {panelView === "browse" ? (
-            <section aria-label="Barang Terdekat dalam Radius 10 km" className="seller-panel-card">
+            <section aria-label="Nearby listings within 10 km" className="seller-panel-card">
               <div className="seller-panel-heading">
                 <div>
-                  <p className="eyebrow">Eksplorasi Radius {BUYER_DISCOVERY_RADIUS_KM} km</p>
+                  <p className="eyebrow">Discovery radius {BUYER_DISCOVERY_RADIUS_KM} km</p>
                   <h1>
-                    {loadingListings
-                      ? "Mencari barang di sekitar…"
-                      : `${listings.length} barang dari ${sellerGroups.length} Seller`}
+                    {browsingLocation.locating ? "Getting your location…" : !searchCenter ? "Location required"
+                      : loadingListings ? "Finding nearby listings…" : "Nearby listings"}
                   </h1>
                   <p className="seller-helper-text">
-                    <MapPin aria-hidden="true" className="seller-inline-icon" /> {searchLabel}
+                    {searchCenter && <><MapPin aria-hidden="true" className="seller-inline-icon" /> {browsingLocation.source === "test" ? "Test location" : "Device location"}</>}
                   </p>
                 </div>
                 <button
                   className="seller-copy-btn"
-                  disabled={loadingListings}
-                  onClick={() => void loadNearbyListings(searchCenter, category)}
+                  disabled={browsingLocation.locating}
+                  onClick={browsingLocation.refresh}
                   type="button"
                 >
                   <RefreshCw aria-hidden="true" className="seller-inline-icon" />
-                  Muat ulang
+                  Refresh nearby listings
                 </button>
               </div>
 
+              {localTestEnabled && (browsingLocation.locating || searchCenter || browsingLocation.error) && (
+                <details>
+                  <summary>Local test location</summary>
+                  <form className="seller-field-group" onSubmit={event => {
+                    event.preventDefault();
+                    const data = new FormData(event.currentTarget);
+                    browsingLocation.useTestPoint({ lat: Number(data.get("lat")), lng: Number(data.get("lng")) });
+                  }}>
+                    <label>Test latitude <input name="lat" type="number" step="any" min="-90" max="90" required /></label>
+                    <label>Test longitude <input name="lng" type="number" step="any" min="-180" max="180" required /></label>
+                    <Button type="submit" variant="outline">Use test location</Button>
+                  </form>
+                </details>
+              )}
+              {browsingLocation.error && <p role="alert">{browsingLocation.error}</p>}
               {listingsError ? (
                 <p className="seller-feedback-error" role="alert">
                   {listingsError}
                 </p>
               ) : null}
 
-              {!loadingListings && listings.length === 0 ? (
+              {!searchCenter || listingsError ? null : !loadingListings && listings.length === 0 ? (
                 <div className="seller-empty-listings">
                   <p>
-                    Belum ada barang aktif dalam radius {BUYER_DISCOVERY_RADIUS_KM} km di area ini
-                    {category !== "All" ? ` untuk kategori ${category}` : ""}.
-                  </p>
-                  <p className="seller-helper-text" style={{ marginTop: 8 }}>
-                    Coba cari area lain lewat kotak pencarian peta, klik peta untuk menggeser titik
-                    pencarian, atau ubah filter kategori.
+                    {category === "All" ? "No nearby listings yet" : `No nearby listings in ${category}.`}
                   </p>
                   {category !== "All" ? (
                     <div style={{ marginTop: 12 }}>
@@ -339,7 +327,7 @@ export function BuyerWorkspace({
                         type="button"
                         variant="outline"
                       >
-                        Tampilkan Semua Kategori
+                        Show all categories
                       </Button>
                     </div>
                   ) : null}
@@ -355,10 +343,10 @@ export function BuyerWorkspace({
                       >
                         <div className="seller-listing-thumb">
                           {item.photoDataUrl ? (
-                            <img alt={`Foto ${item.title}`} src={item.photoDataUrl} />
+                            <img alt={`Photo ${item.title}`} src={item.photoDataUrl} />
                           ) : (
                             <span aria-hidden="true">
-                              <ImageIcon className="seller-inline-icon" /> Tanpa foto
+                              <ImageIcon className="seller-inline-icon" /> No photo
                             </span>
                           )}
                         </div>
@@ -370,15 +358,12 @@ export function BuyerWorkspace({
                           <h3>{item.title}</h3>
                           <p className="seller-listing-price">{formatRupiah(item.priceIdr)}</p>
                           <div className="buyer-listing-meta">
-                            <span>{formatDistanceKm(item.distanceKm)}</span>
+                            <span>{item.distanceBand}</span>
                             <span aria-hidden="true">·</span>
                             <span>{item.sellerPublicIdentity}</span>
                             <span className="buyer-tier-pill">
                               {getSellerTierLabel(item.sellerTier)}
                             </span>
-                            {item.isOwnListing ? (
-                              <span className="buyer-own-pill">Barang Anda</span>
-                            ) : null}
                           </div>
                         </div>
                       </button>
@@ -390,7 +375,7 @@ export function BuyerWorkspace({
           ) : null}
 
           {panelView === "seller" && selectedSellerGroup ? (
-            <section aria-label="Profil dan Barang Seller" className="seller-panel-card">
+            <section aria-label="Seller listings" className="seller-panel-card">
               <button
                 className="buyer-back-btn"
                 onClick={() => {
@@ -400,17 +385,17 @@ export function BuyerWorkspace({
                 type="button"
               >
                 <ArrowLeft aria-hidden="true" className="size-4" />
-                Semua barang terdekat
+                All nearby listings
               </button>
 
               <div className="buyer-detail-seller-box">
                 <div>
-                  <p className="eyebrow">Profil Seller</p>
+                  <p className="eyebrow">Seller profile</p>
                   <h1 style={{ margin: "4px 0 0", fontSize: "1.25rem" }}>
                     {selectedSellerGroup.sellerPublicIdentity}
                   </h1>
                   <p className="seller-helper-text" style={{ marginTop: 4 }}>
-                    {selectedSellerGroup.listings.length} barang aktif tersedia di area ini
+                    {selectedSellerGroup.listings.length} active listings in this area
                   </p>
                 </div>
                 <div className="buyer-detail-badges">
@@ -419,11 +404,8 @@ export function BuyerWorkspace({
                   </span>
                   <span className="buyer-distance-pill">
                     <MapPin aria-hidden="true" className="seller-inline-icon" />{" "}
-                    {formatDistanceKm(selectedSellerGroup.distanceKm)}
+                    {selectedSellerGroup.distanceBand}
                   </span>
-                  {selectedSellerGroup.isOwnSeller ? (
-                    <span className="buyer-own-pill">Akun Anda</span>
-                  ) : null}
                 </div>
               </div>
 
@@ -437,10 +419,10 @@ export function BuyerWorkspace({
                     >
                       <div className="seller-listing-thumb">
                         {item.photoDataUrl ? (
-                          <img alt={`Foto ${item.title}`} src={item.photoDataUrl} />
+                          <img alt={`Photo ${item.title}`} src={item.photoDataUrl} />
                         ) : (
                           <span aria-hidden="true">
-                            <ImageIcon className="seller-inline-icon" /> Tanpa foto
+                            <ImageIcon className="seller-inline-icon" /> No photo
                           </span>
                         )}
                       </div>
@@ -461,7 +443,7 @@ export function BuyerWorkspace({
           ) : null}
 
           {panelView === "detail" && selectedListing ? (
-            <section aria-label="Detail Barang" className="seller-panel-card">
+            <section aria-label="Listing details" className="seller-panel-card">
               <button
                 className="buyer-back-btn"
                 onClick={() => {
@@ -477,18 +459,18 @@ export function BuyerWorkspace({
               >
                 <ArrowLeft aria-hidden="true" className="size-4" />
                 {detailReturnView === "seller" && selectedSellerGroup
-                  ? `Kembali ke barang ${selectedSellerGroup.sellerPublicIdentity}`
-                  : "Kembali ke daftar barang"}
+                  ? `Back to listings from ${selectedSellerGroup.sellerPublicIdentity}`
+                  : "Back to nearby listings"}
               </button>
 
               {selectedListing.photos.length ? selectedListing.photos.map((src, i) => (
                 <div className="buyer-detail-photo" key={src}>
-                  <img alt={`Foto ${i + 1} · ${selectedListing.title}`} src={src} />
+                  <img alt={`Photo ${i + 1} · ${selectedListing.title}`} src={src} />
                 </div>
               )) : (
                 <div className="buyer-detail-photo-empty">
                   <ImageIcon aria-hidden="true" className="size-6" />
-                  <span>Belum ada foto barang</span>
+                  <span>No listing photos</span>
                 </div>
               )}
 
@@ -503,8 +485,10 @@ export function BuyerWorkspace({
 
               <div className="buyer-detail-seller-box">
                 <div>
-                  <p className="eyebrow">Penjual</p>
-                  <strong>{selectedListing.sellerPublicIdentity}</strong>
+                  <p className="eyebrow">Seller</p>
+                  <button type="button" className="buyer-back-btn" onClick={() => handleSelectSeller(selectedListing.sellerId)}>
+                    {selectedListing.sellerPublicIdentity}
+                  </button>
                 </div>
                 <div className="buyer-detail-badges">
                   <span className="buyer-tier-pill">
@@ -512,7 +496,7 @@ export function BuyerWorkspace({
                   </span>
                   <span className="buyer-distance-pill">
                     <MapPin aria-hidden="true" className="seller-inline-icon" />{" "}
-                    {formatDistanceKm(selectedListing.distanceKm)}
+                    {selectedListing.distanceBand}
                   </span>
                 </div>
               </div>
@@ -527,28 +511,19 @@ export function BuyerWorkspace({
               <div className="seller-privacy-banner">
                 <ShieldCheck aria-hidden="true" className="seller-inline-icon" />
                 <p>
-                  Lokasi di peta adalah <strong>area publik perkiraan</strong> Seller. Titik
-                  ketemuan COD resmi akan ditentukan Seller (dalam {COD_HANDOVER_MAX_RADIUS_KM} km)
-                  setelah pembayaran Escrow terkunci.
+                  The map shows the seller’s approximate area. The seller selects a handover point after payment.
                 </p>
               </div>
 
               {checkoutError && <p className="seller-feedback-error" role="alert">{checkoutError}</p>}
-              {selectedListing.isOwnListing ? (
-                <p className="seller-warning-text" role="status">
-                  Ini adalah barang milik akun Anda sendiri. Gunakan akun pembeli lain untuk menguji
-                  checkout.
-                </p>
-              ) : null}
-
               <Button
                 className="w-full"
-                disabled={selectedListing.isOwnListing || submittingOrder}
-                onClick={() => void startCheckout()}
+                disabled={submittingOrder}
+                onClick={needsOnboarding ? onOpenProfile : () => void startCheckout()}
                 size="lg"
                 type="button"
               >
-                Buy now
+                {needsOnboarding ? "Complete profile to buy" : "Buy now"}
               </Button>
             </section>
           ) : null}
@@ -574,7 +549,7 @@ export function BuyerWorkspace({
                 <div className="seller-listing-thumb">
                   {selectedListing.photoDataUrl ? (
                     <img
-                      alt={`Foto ${selectedListing.title}`}
+                      alt={`Photo ${selectedListing.title}`}
                       src={selectedListing.photoDataUrl}
                     />
                   ) : (

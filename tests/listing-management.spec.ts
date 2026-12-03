@@ -77,7 +77,11 @@ test("only the activated owner can manage a listing, subject to the current tier
   });
   const { id, revision, createdAtMs } = published.listing;
   const target = { listingId: id, revision };
-  const other = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+  const other = await browser.newContext({
+    baseURL: test.info().project.use.baseURL,
+    permissions: ["geolocation"],
+    geolocation: { latitude: -6.9, longitude: 107.61 },
+  });
   try {
     const outsider = await signIn(other);
     const stranger = await other.newPage();
