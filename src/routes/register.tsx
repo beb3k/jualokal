@@ -1,9 +1,12 @@
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 
-import { RegisterForm } from "@/components/register-form";
+import { RegisterForm, type RegistrationMode } from "@/components/register-form";
 import { getCurrentMember } from "@/utils/auth";
 
 export const Route = createFileRoute("/register")({
+  validateSearch: (search: Record<string, unknown>): { mode?: RegistrationMode } => ({
+    mode: search.mode === "sell" ? "sell" : search.mode === "buy" ? "buy" : undefined,
+  }),
   beforeLoad: async () => {
     const member = await getCurrentMember();
     if (member !== null) throw redirect({ to: "/dashboard" });
@@ -12,6 +15,9 @@ export const Route = createFileRoute("/register")({
 });
 
 function RegisterPage() {
+  const { mode } = Route.useSearch();
+  const isSellMode = mode === "sell";
+
   return (
     <main className="grid min-h-svh bg-background lg:grid-cols-2">
       <section className="flex flex-col p-6 sm:p-10">
@@ -20,7 +26,7 @@ function RegisterPage() {
           jualokal
         </Link>
         <div className="mx-auto flex w-full max-w-sm flex-1 items-center py-12">
-          <RegisterForm />
+          <RegisterForm mode={mode} />
         </div>
         <p className="text-center text-xs text-muted-foreground">
           Marketplace access remains private until verification is complete.
@@ -30,14 +36,15 @@ function RegisterPage() {
         <div className="absolute -right-24 -top-24 size-96 rounded-full border border-white/15" />
         <div className="absolute -right-4 top-16 size-56 rounded-full border border-dashed border-white/20" />
         <p className="relative text-sm font-semibold uppercase tracking-[0.2em] text-white/60">
-          Accountable access
+          {isSellMode ? "SELLER REGISTRATION · STEP 1 OF 2" : "BUYER & MEMBER ACCESS"}
         </p>
         <blockquote className="relative max-w-lg font-serif text-4xl leading-tight tracking-tight">
           “Join your nearby marketplace without making the neighbourhood public.”
         </blockquote>
         <p className="relative max-w-md text-sm leading-6 text-white/65">
-          Account registration starts here. Listings, member details, and precise locations
-          remain private.
+          {isSellMode
+            ? "Step 1 creates your member account. After identity verification, Seller Activation opens automatically so you can start listing nearby."
+            : "Account registration starts here. Listings, member details, and precise locations remain private."}
         </p>
       </aside>
     </main>

@@ -1,8 +1,22 @@
 import { useState } from "react";
 
+import { isActiveOrderStatus, type MarketplaceOrderItem } from "@/buyer-domain";
+import { BuyerWorkspace } from "@/components/buyer-workspace";
+import { OrdersWorkspace } from "@/components/orders-workspace";
+import { SellerWorkspace } from "@/components/seller-workspace";
+import type { SellerListingItem, SellerProfileState } from "@/seller-domain";
+import { getCurrentMember } from "@/utils/auth";
+import { getMyOrders } from "@/utils/buyer";
+import { completeSellerActivation, getSellerListings } from "@/utils/seller";
+
 type VerifiedMemberExperienceProps = {
   buyerTier: "Verified Buyer" | "Reliable Buyer" | "Trusted Buyer";
   differentPartnerCount: number;
+  initialListings: SellerListingItem[];
+  initialMode?: "buy" | "sell";
+  initialOrders: MarketplaceOrderItem[];
+  initialSeller: SellerProfileState;
+  initialSellerActivationOpen?: boolean;
   onExit: () => Promise<boolean>;
   profilePictureAdded: boolean;
   publicIdentity: string;
@@ -10,11 +24,15 @@ type VerifiedMemberExperienceProps = {
 };
 
 function SellerActivationPanel({
+  error,
   onActivated,
   onClose,
+  submitting,
 }: {
+  error: string | null;
   onActivated: () => void;
   onClose: () => void;
+  submitting: boolean;
 }) {
   const [homeAnchorConfirmed, setHomeAnchorConfirmed] = useState(false);
   const [payoutConfirmed, setPayoutConfirmed] = useState(false);
@@ -32,7 +50,7 @@ function SellerActivationPanel({
         <button aria-label="Close Seller Activation" className="icon-button" onClick={onClose}>
           ×
         </button>
-        <p className="eyebrow">Seller Activation · Simulation</p>
+        <p className="eyebrow">Seller Activation</p>
         <h2 id="seller-activation-title">Seller Activation</h2>
         <p className="panel-lead">
           This one-time step is separate from Identity Verification and activates selling
@@ -55,8 +73,8 @@ function SellerActivationPanel({
               type="checkbox"
             />
             <span>
-              <strong>Use a fictional protected Home Anchor</strong>
-              <small>Stored only as a private simulated confirmation; no address is entered.</small>
+              <strong>Use a protected Home Anchor</strong>
+              <small>Your exact pin stays private; buyers only see an approximate public area.</small>
             </span>
           </label>
           <label>
@@ -66,8 +84,8 @@ function SellerActivationPanel({
               type="checkbox"
             />
             <span>
-              <strong>Confirm a simulated payout destination</strong>
-              <small>No account number, payment details, funds, or money are requested.</small>
+              <strong>Confirm payout readiness</strong>
+              <small>No account number, payment details, funds, or money are requested yet.</small>
             </span>
           </label>
           <label>
@@ -83,14 +101,20 @@ function SellerActivationPanel({
           </label>
         </fieldset>
 
+        {error ? (
+          <p className="text-sm text-destructive" role="alert">
+            {error}
+          </p>
+        ) : null}
+
         <button
           className="button button-primary"
-          disabled={!readyToActivate}
+          disabled={!readyToActivate || submitting}
           onClick={onActivated}
         >
-          Complete Seller Activation
+          {submitting ? "Activating Seller…" : "Complete Seller Activation"}
         </button>
-        <button className="text-button" onClick={onClose}>
+        <button className="text-button" disabled={submitting} onClick={onClose}>
           Keep buyer-only membership
         </button>
       </section>
@@ -101,15 +125,33 @@ function SellerActivationPanel({
 function VerifiedMemberExperience({
   buyerTier,
   differentPartnerCount,
+  initialListings,
+  initialMode,
+  initialOrders,
+  initialSeller,
+  initialSellerActivationOpen = false,
   onExit,
   profilePictureAdded,
   publicIdentity,
   successfulHandoverCount,
 }: VerifiedMemberExperienceProps) {
-  const [activationOpen, setActivationOpen] = useState(false);
-  const [sellerActivated, setSellerActivated] = useState(false);
+  const [sellerState, setSellerState] = useState<SellerProfileState>(initialSeller);
+  const [sellerListings, setSellerListings] = useState<SellerListingItem[]>(initialListings);
+  const [orders, setOrders] = useState<MarketplaceOrderItem[]>(initialOrders);
+  const [activeView, setActiveView] = useState<"buyer" | "seller" | "orders" | "member">(() => {
+    if (initialMode === "buy") return "buyer";
+    if (initialSeller.sellerActivated) return "seller";
+    return "buyer";
+  });
+  const [activationOpen, setActivationOpen] = useState(
+    initialSellerActivationOpen && !initialSeller.sellerActivated,
+  );
+  const [activatingSeller, setActivatingSeller] = useState(false);
+  const [activationError, setActivationError] = useState<string | null>(null);
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const sellerActivated = sellerState.sellerActivated;
+  const activeOrderCount = orders.filter((order) => isActiveOrderStatus(order.status)).length;
   const initials = publicIdentity
     .split(/\s+/)
     .filter(Boolean)
@@ -126,6 +168,117 @@ function VerifiedMemberExperience({
       setSignOutError("Sign out failed. Your session remains active; try again.");
       setSigningOut(false);
     }
+  }
+
+  async function handleCompleteSellerActivation() {
+    setActivationError(null);
+    setActivatingSeller(true);
+    try {
+      const result = await completeSellerActivation();
+      if (!result.ok) {
+        setActivationError(result.message);
+        return;
+      }
+      const existingListings = await getSellerListings().catch(() => []);
+      setSellerState(result.seller);
+      setSellerListings(existingListings);
+      setActivationOpen(false);
+      setActiveView("seller");
+    } catch {
+      setActivationError("Aktivasi Seller gagal diproses. Coba lagi.");
+    } finally {
+      setActivatingSeller(false);
+    }
+  }
+
+  async function openOrdersView() {
+    setActiveView("orders");
+    const freshOrders = await getMyOrders().catch(() => null);
+    if (freshOrders) setOrders(freshOrders);
+  }
+
+  async function openSellerView() {
+    setActiveView("seller");
+    const [freshMember, freshListings, freshOrders] = await Promise.all([
+      getCurrentMember().catch(() => null),
+      getSellerListings().catch(() => null),
+      getMyOrders().catch(() => null),
+    ]);
+    if (freshMember) setSellerState(freshMember.seller);
+    if (freshListings) setSellerListings(freshListings);
+    if (freshOrders) setOrders(freshOrders);
+  }
+
+  if (sellerActivated && activeView === "seller") {
+    return (
+      <SellerWorkspace
+        activeOrderCount={activeOrderCount}
+        initialListings={sellerListings}
+        onOpenBuyerMode={() => setActiveView("buyer")}
+        onOpenBuyerView={() => setActiveView("member")}
+        onOpenOrders={() => void openOrdersView()}
+        onSellerChange={setSellerState}
+        onSignOut={handleSignOut}
+        publicIdentity={publicIdentity}
+        seller={sellerState}
+        signingOut={signingOut}
+        signOutError={signOutError}
+      />
+    );
+  }
+
+  if (activeView === "orders") {
+    return (
+      <OrdersWorkspace
+        onOpenBuyerMode={() => setActiveView("buyer")}
+        onOpenProfile={() => setActiveView("member")}
+        onOpenSellerMode={sellerActivated ? () => void openSellerView() : undefined}
+        onOrdersChange={setOrders}
+        onSellerTierProgressUpdate={(nextTier, satisfiedCount) =>
+          setSellerState((current) => ({
+            ...current,
+            sellerTier: nextTier,
+            satisfiedTransactionsCount: satisfiedCount,
+          }))
+        }
+        onSignOut={handleSignOut}
+        orders={orders}
+        publicIdentity={publicIdentity}
+        seller={sellerState}
+        signingOut={signingOut}
+        signOutError={signOutError}
+      />
+    );
+  }
+
+  if (activeView === "buyer") {
+    return (
+      <>
+        <BuyerWorkspace
+          initialSearchCenter={sellerState.homeAnchor ?? sellerState.publicLocation}
+          onOpenOrders={() => void openOrdersView()}
+          onOpenProfile={() => setActiveView("member")}
+          onOpenSellerMode={
+            sellerActivated ? () => void openSellerView() : undefined
+          }
+          onOrdersChange={setOrders}
+          onSignOut={handleSignOut}
+          orders={orders}
+          publicIdentity={publicIdentity}
+          sellerActivated={sellerActivated}
+          signingOut={signingOut}
+          signOutError={signOutError}
+        />
+        {activationOpen ? (
+          <SellerActivationPanel
+            error={activationError}
+            onActivated={handleCompleteSellerActivation}
+            onClose={() => setActivationOpen(false)}
+            submitting={activatingSeller}
+          />
+        ) : null}
+      </>
+    );
   }
 
   return (
@@ -152,14 +305,34 @@ function VerifiedMemberExperience({
       <main aria-label="Verified Member marketplace" className="member-main">
         <section className="member-hero">
           <div>
-            <p className="eyebrow">Admission complete · Simulation</p>
-            <h1>Verified Member</h1>
+            <p className="eyebrow">
+              {sellerActivated ? "Verified Seller & Member" : "Admission complete · Simulation"}
+            </p>
+            <h1>{sellerActivated ? "Seller Account Active" : "Verified Member"}</h1>
             <p>
-              Simulated Identity Verification is complete. You can browse and buy as an
-              accountable member without becoming a Seller.
+              {sellerActivated
+                ? "Your Seller workspace is active. Manage your private Home Anchor and active listings from Seller Map Workspace."
+                : "Simulated Identity Verification is complete. You can browse and buy as an accountable member without becoming a Seller."}
             </p>
           </div>
-          <span className="member-status">Identity · Simulated as verified</span>
+          <div className="member-hero-actions">
+            <button
+              className="button member-hero-cta"
+              onClick={() => setActiveView("buyer")}
+              type="button"
+            >
+              Buka Peta Buyer (10 km)
+            </button>
+            {sellerActivated ? (
+              <button
+                className="button member-hero-cta"
+                onClick={() => void openSellerView()}
+                type="button"
+              >
+                Buka Seller Map Workspace
+              </button>
+            ) : null}
+          </div>
         </section>
 
         <section aria-label="Marketplace next steps" className="member-next-steps">
@@ -267,42 +440,32 @@ function VerifiedMemberExperience({
           </div>
         </section>
 
-        <section aria-label="Seller Activation" className="member-card seller-activation-card">
-          <div>
-            <p className="eyebrow">Separate from membership</p>
-            <h2>Seller Activation</h2>
-            {sellerActivated ? (
-              <>
-                <strong>Seller Activation complete</strong>
-                <p>Selling enabled immediately · No manual approval</p>
-              </>
-            ) : (
+        {sellerActivated ? null : (
+          <section aria-label="Seller Activation" className="member-card seller-activation-card">
+            <div>
+              <p className="eyebrow">Separate from membership</p>
+              <h2>Seller Activation</h2>
               <p>
                 Your Verified Member access is active. Selling remains unavailable until this
                 separate simulated step is complete.
               </p>
-            )}
-          </div>
-          <div className="seller-activation-action">
-            <span className={sellerActivated ? "status-pill status-success" : "status-pill"}>
-              {sellerActivated ? "Activated" : "Not activated"}
-            </span>
-            {sellerActivated ? null : (
+            </div>
+            <div className="seller-activation-action">
+              <span className="status-pill">Not activated</span>
               <button className="button button-primary" onClick={() => setActivationOpen(true)}>
                 Activate selling
               </button>
-            )}
-          </div>
-        </section>
+            </div>
+          </section>
+        )}
       </main>
 
       {activationOpen ? (
         <SellerActivationPanel
-          onActivated={() => {
-            setSellerActivated(true);
-            setActivationOpen(false);
-          }}
+          error={activationError}
+          onActivated={handleCompleteSellerActivation}
           onClose={() => setActivationOpen(false)}
+          submitting={activatingSeller}
         />
       ) : null}
     </div>

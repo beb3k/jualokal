@@ -14,10 +14,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { registerWithEmail } from "@/utils/firebase-browser";
 
-export function RegisterForm() {
+export type RegistrationMode = "buy" | "sell";
+
+export function RegisterForm({ mode }: { mode?: RegistrationMode }) {
   const [error, setError] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const isSellMode = mode === "sell";
 
   useEffect(() => setHydrated(true), []);
 
@@ -53,7 +56,13 @@ export function RegisterForm() {
         return;
       }
 
-      window.location.assign("/dashboard");
+      window.location.assign(
+        mode === "sell"
+          ? "/dashboard?mode=sell"
+          : mode === "buy"
+            ? "/dashboard?mode=buy"
+            : "/dashboard",
+      );
     } catch {
       setError("Registration is temporarily unavailable. Try again.");
     } finally {
@@ -66,7 +75,9 @@ export function RegisterForm() {
       <CardHeader>
         <CardTitle className="font-serif text-2xl tracking-tight">Create your account</CardTitle>
         <CardDescription>
-          Register before completing the simulated identity verification walkthrough.
+          {isSellMode
+            ? "Create your member account first. Next, verify your profile and activate selling."
+            : "Create your member account, then complete identity verification to browse and buy nearby."}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -109,8 +120,8 @@ export function RegisterForm() {
               />
             </div>
             <p className="text-xs leading-5 text-muted-foreground">
-              Identity verification remains simulated. Never upload identity
-              documents, selfies, or biometrics.
+              Identity verification happens on the next step. Never upload identity
+              documents, selfies, or biometrics here.
             </p>
             {error === null ? null : (
               <p
