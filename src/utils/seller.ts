@@ -1,3 +1,4 @@
+import { parsePhotoIds, photoUrl } from "@/photo-domain";
 import { createServerFn } from "@tanstack/react-start";
 import { deleteCookie, getCookie } from "@tanstack/react-start/server";
 import { FieldValue } from "firebase-admin/firestore";
@@ -15,7 +16,7 @@ import {
   computePublicLocationOffset,
   formatQuotaFullMessage,
   getSellerListingQuota,
-  isValidListingPhotoDataUrl,
+  listingPhotos,
   isValidMapPoint,
   normalizeSellerTier,
   SELLER_LISTING_CATEGORIES,
@@ -71,7 +72,7 @@ type CreateSellerListingInput = {
   condition: SellerListingCondition;
   description: string;
   priceIdr: number;
-  photoDataUrl: string | null;
+  photoIds: string[];
 };
 
 function parseSaveHomeAnchorInput(input: unknown): SaveHomeAnchorInput {
@@ -138,21 +139,13 @@ function parseCreateSellerListingInput(input: unknown): CreateSellerListingInput
     throw new Error("Masukkan harga yang valid (minimal Rp 1.000).");
   }
 
-  let photoDataUrl: string | null = null;
-  if (data.photoDataUrl !== undefined && data.photoDataUrl !== null) {
-    if (!isValidListingPhotoDataUrl(data.photoDataUrl)) {
-      throw new Error("Foto barang tidak valid atau terlalu besar. Pilih gambar lain.");
-    }
-    photoDataUrl = data.photoDataUrl;
-  }
-
   return {
     title,
     category: category as SellerListingCategory,
     condition: condition as SellerListingCondition,
     description,
     priceIdr,
-    photoDataUrl,
+    photoIds: parsePhotoIds(data.photoIds),
   };
 }
 
@@ -325,7 +318,7 @@ export const getSellerListings = createServerFn({ method: "GET" }).handler(
         condition: raw.condition as SellerListingCondition,
         description: raw.description,
         priceIdr: raw.price_idr,
-        photoDataUrl: isValidListingPhotoDataUrl(raw.photo_data_url) ? raw.photo_data_url : null,
+        photoDataUrl: listingPhotos(raw)[0] ?? null,
         publicLocation: raw.public_location,
         status: "active",
         createdAtMs: raw.created_at?.toMillis?.() ?? Date.now(),
@@ -383,7 +376,13 @@ export const createSellerListing = createServerFn({ method: "POST" })
             throw new Error(formatQuotaFullMessage(tier));
           }
 
+          const photos = data.photoIds.map(id => getAdminFirestore().collection("photos").doc(id));
+          const snapshots = await transaction.getAll(...photos);
+          if (snapshots.some(photo => photo.get("owner") !== user.id || photo.get("state") !== "draft" || photo.get("purpose") !== "listing" || photo.get("removing"))) {
+            throw new Error("Choose photos from your own draft.");
+          }
           const listingRef = listingsCol.doc();
+          for (const photo of photos) transaction.update(photo, { state: "listing", listingId: listingRef.id });
           const nowMs = Date.now();
           transaction.create(listingRef, {
             seller_id: user.id,
@@ -392,7 +391,7 @@ export const createSellerListing = createServerFn({ method: "POST" })
             condition: data.condition,
             description: data.description,
             price_idr: data.priceIdr,
-            photo_data_url: data.photoDataUrl,
+            photo_ids: data.photoIds,
             public_location: profile.public_location,
             status: "active",
             created_at: FieldValue.serverTimestamp(),
@@ -407,7 +406,7 @@ export const createSellerListing = createServerFn({ method: "POST" })
             condition: data.condition,
             description: data.description,
             priceIdr: data.priceIdr,
-            photoDataUrl: data.photoDataUrl,
+            photoDataUrl: photoUrl(data.photoIds[0]),
             publicLocation: profile.public_location,
             status: "active",
             createdAtMs: nowMs,

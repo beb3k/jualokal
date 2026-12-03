@@ -9,7 +9,7 @@ export default defineConfig({
   server: {
     port: 5173,
   },
-  plugins: [tanstackStart(), react(), tailwindcss(), nitro()],
+  plugins: [tanstackStart(), react(), tailwindcss(), nitro({ serverDir: "src/server", traceDeps: ["firebase-admin"] })],
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),

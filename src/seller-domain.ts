@@ -1,3 +1,4 @@
+import { isPhotoId, photoUrl } from "./photo-domain";
 import { APPROVED_DISCOVERY_CATEGORIES, type ApprovedDiscoveryCategory } from "./discovery";
 import { offsetPoint, type MapPoint } from "./map-points";
 
@@ -73,6 +74,13 @@ export function isValidListingPhotoDataUrl(value: unknown): value is string {
     value.length <= MAX_LISTING_PHOTO_DATA_URL_LENGTH &&
     /^data:image\/(jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
   );
+}
+
+// Older listing and order documents contain a single inline cover.
+export function listingPhotos(record: { photo_ids?: string[]; photo_data_url?: string | null }): string[] {
+  const urls = Array.isArray(record.photo_ids) ? record.photo_ids.filter(isPhotoId).map(photoUrl) : [];
+  if (urls.length) return urls;
+  return isValidListingPhotoDataUrl(record.photo_data_url) ? [record.photo_data_url] : [];
 }
 
 export function normalizeSellerTier(value: unknown): SellerTier {

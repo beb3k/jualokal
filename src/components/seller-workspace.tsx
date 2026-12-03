@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Camera, Check, Copy, ImageIcon, MapPin, Package, ShieldCheck, ShoppingBag } from "lucide-react";
+import { Check, Copy, ImageIcon, MapPin, Package, ShieldCheck, ShoppingBag } from "lucide-react";
 
+import { PhotoUploader } from "@/components/photo-uploader";
 import { SellerAnchorMap } from "@/components/seller-anchor-map";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,7 +14,6 @@ import {
   formatQuotaFullMessage,
   getSellerListingQuota,
   getSellerTierLabel,
-  isValidListingPhotoDataUrl,
   SELLER_LISTING_CATEGORIES,
   SELLER_LISTING_CONDITIONS,
   SELLER_TIER_CONFIG,
@@ -25,55 +25,6 @@ import {
 import { createSellerListing, saveSellerHomeAnchor } from "@/utils/seller";
 
 const NOMINATIM_TIMEOUT_MS = 6_000;
-const PHOTO_MAX_WIDTH = 800;
-const PHOTO_QUALITY = 0.75;
-
-function loadImage(file: File): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const image = new Image();
-    image.onload = () => {
-      URL.revokeObjectURL(url);
-      resolve(image);
-    };
-    image.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error("Gambar tidak dapat dibaca."));
-    };
-    image.src = url;
-  });
-}
-
-// Storage emulator is not configured, so photos are compressed in the browser and
-// stored as a small data URL on the listing document.
-async function compressListingPhoto(file: File): Promise<string> {
-  if (!file.type.startsWith("image/")) throw new Error("Pilih file gambar (JPG, PNG, atau WebP).");
-  const image = await loadImage(file);
-  const scale = Math.min(1, PHOTO_MAX_WIDTH / image.naturalWidth);
-  const width = Math.max(1, Math.round(image.naturalWidth * scale));
-  const height = Math.max(1, Math.round(image.naturalHeight * scale));
-
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("Browser tidak dapat memproses gambar.");
-  context.fillStyle = "#ffffff";
-  context.fillRect(0, 0, width, height);
-  context.drawImage(image, 0, 0, width, height);
-
-  let dataUrl = canvas.toDataURL("image/webp", PHOTO_QUALITY);
-  if (!dataUrl.startsWith("data:image/webp")) {
-    dataUrl = canvas.toDataURL("image/jpeg", PHOTO_QUALITY);
-  }
-  if (!isValidListingPhotoDataUrl(dataUrl)) {
-    dataUrl = canvas.toDataURL("image/jpeg", 0.55);
-  }
-  if (!isValidListingPhotoDataUrl(dataUrl)) {
-    throw new Error("Foto terlalu besar setelah dikompres. Pilih gambar lain.");
-  }
-  return dataUrl;
-}
 
 function formatCoordsFallback(point: MapPoint) {
   return `Koordinat ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`;
@@ -150,10 +101,8 @@ export function SellerWorkspace({
   const [condition, setCondition] = useState<SellerListingCondition>(SELLER_LISTING_CONDITIONS[0]);
   const [description, setDescription] = useState("");
   const [priceInput, setPriceInput] = useState("");
-  const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
+  const [photoIds, setPhotoIds] = useState<string[]>([]);
   const [photoProcessing, setPhotoProcessing] = useState(false);
-  const [photoError, setPhotoError] = useState<string | null>(null);
-  const photoInputRef = useRef<HTMLInputElement | null>(null);
   const [submittingListing, setSubmittingListing] = useState(false);
   const [listingMessage, setListingMessage] = useState<{
     kind: "success" | "error";
@@ -184,21 +133,6 @@ export function SellerWorkspace({
     setGeocodeFallbackNotice(null);
     setLocationMessage(null);
     setCopiedAddress(false);
-  }
-
-  async function handlePhotoChange(file: File | undefined) {
-    setPhotoError(null);
-    if (!file) return;
-    setPhotoProcessing(true);
-    try {
-      setPhotoDataUrl(await compressListingPhoto(file));
-    } catch (error) {
-      setPhotoDataUrl(null);
-      setPhotoError(error instanceof Error ? error.message : "Foto gagal diproses.");
-    } finally {
-      setPhotoProcessing(false);
-      if (photoInputRef.current) photoInputRef.current.value = "";
-    }
   }
 
   async function handlePickLocation(point: MapPoint) {
@@ -328,7 +262,7 @@ export function SellerWorkspace({
           condition,
           description,
           priceIdr: numericPrice,
-          photoDataUrl,
+          photoIds,
         },
       });
       if (!result.ok) {
@@ -339,8 +273,7 @@ export function SellerWorkspace({
       setTitle("");
       setDescription("");
       setPriceInput("");
-      setPhotoDataUrl(null);
-      setPhotoError(null);
+      setPhotoIds([]);
       setCreateFormOpen(false);
       setListingMessage({
         kind: "success",
@@ -596,7 +529,7 @@ export function SellerWorkspace({
                 <h2>Daftar Barang Aktif ({activeCount})</h2>
               </div>
               <Button
-                disabled={quotaReached}
+                disabled={quotaReached || photoProcessing || submittingListing}
                 onClick={() => {
                   setListingMessage(null);
                   setCreateFormOpen((open) => !open);
@@ -710,64 +643,14 @@ export function SellerWorkspace({
                   />
                 </div>
 
-                <div className="seller-field-group">
-                  <Label htmlFor="listing-photo">Foto Barang</Label>
-                  <div className="seller-photo-field">
-                    <div className="seller-photo-preview">
-                      {photoDataUrl ? (
-                        <img alt="Preview foto barang" src={photoDataUrl} />
-                      ) : (
-                        <span>
-                          <ImageIcon aria-hidden="true" className="seller-inline-icon" />
-                          {photoProcessing ? "Memproses…" : "Belum ada foto"}
-                        </span>
-                      )}
-                    </div>
-                    <div className="seller-photo-actions">
-                      <input
-                        accept="image/*"
-                        capture="environment"
-                        className="visually-hidden"
-                        id="listing-photo"
-                        onChange={(event) => handlePhotoChange(event.target.files?.[0])}
-                        ref={photoInputRef}
-                        type="file"
-                      />
-                      <Button
-                        disabled={photoProcessing}
-                        onClick={() => photoInputRef.current?.click()}
-                        type="button"
-                        variant="outline"
-                      >
-                        <Camera aria-hidden="true" className="size-4" />
-                        {photoDataUrl ? "Ganti Foto" : "Pilih / Ambil Foto"}
-                      </Button>
-                      {photoDataUrl ? (
-                        <button
-                          className="seller-photo-remove"
-                          onClick={() => setPhotoDataUrl(null)}
-                          type="button"
-                        >
-                          Hapus foto
-                        </button>
-                      ) : null}
-                      <p className="seller-helper-text">
-                        Dikompres otomatis (maks lebar 800px) agar ringan.
-                      </p>
-                    </div>
-                  </div>
-                  {photoError ? (
-                    <p className="seller-feedback-error" role="alert">
-                      {photoError}
-                    </p>
-                  ) : null}
-                </div>
+                <PhotoUploader purpose="listing" ids={photoIds} onChange={setPhotoIds} onBusy={setPhotoProcessing} disabled={submittingListing} />
 
                 <div className="seller-form-actions">
-                  <Button disabled={submittingListing || photoProcessing} type="submit">
+                  <Button disabled={submittingListing || photoProcessing || !photoIds.length} type="submit">
                     {submittingListing ? "Menyimpan barang…" : "Simpan Barang"}
                   </Button>
                   <Button
+                    disabled={photoProcessing || submittingListing}
                     onClick={() => setCreateFormOpen(false)}
                     type="button"
                     variant="outline"

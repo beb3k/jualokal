@@ -30,6 +30,7 @@ import {
 } from "@/buyer-domain";
 import type { MapPoint } from "@/map-points";
 import {
+  listingPhotos,
   isValidListingPhotoDataUrl,
   isValidMapPoint,
   type SellerTier,
@@ -75,9 +76,7 @@ function mapOrderToItem(
     counterpartyName: formatPublicIdentity(counterparty),
     listingSnapshot: {
       title: snapshot.title,
-      photoDataUrl: isValidListingPhotoDataUrl(snapshot.photo_data_url)
-        ? snapshot.photo_data_url
-        : null,
+      photoDataUrl: listingPhotos(snapshot)[0] ?? null,
       priceIdr: snapshot.price_idr,
       category: snapshot.category,
       condition: snapshot.condition,

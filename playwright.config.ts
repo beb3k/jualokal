@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 
 const port = Number(process.env.PLAYWRIGHT_PORT ?? 5173);
@@ -6,6 +9,7 @@ export default defineConfig({
   testDir: "./tests",
   fullyParallel: false,
   reporter: "line",
+  globalTeardown: "./tests/clean-photo-storage.ts",
   timeout: 60_000,
   use: {
     baseURL: `http://localhost:${port}`,
@@ -15,6 +19,7 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   webServer: {
+    env: { CLOUDINARY_URL: "", JUALOKAL_PHOTO_DIRECTORY: join(tmpdir(), `jualokal-photo-test-${randomUUID()}`) },
     command: `npm run dev -- --host 127.0.0.1 --port ${port} --strictPort`,
     url: `http://127.0.0.1:${port}`,
     reuseExistingServer: false,

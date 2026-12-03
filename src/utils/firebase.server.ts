@@ -48,7 +48,8 @@ export type SellerListingDocument = {
   condition: SellerListingCondition;
   description: string;
   price_idr: number;
-  photo_data_url: string | null;
+  photo_ids?: string[];
+  photo_data_url?: string | null;
   public_location: MapPoint;
   status: "active" | "reserved" | "sold";
   created_at: Timestamp;
@@ -61,7 +62,8 @@ export type MarketplaceOrderDocument = {
   seller_id: string;
   listing_snapshot: {
     title: string;
-    photo_data_url: string | null;
+    photo_ids?: string[];
+    photo_data_url?: string | null;
     price_idr: number;
     category: SellerListingCategory;
     condition: SellerListingCondition;

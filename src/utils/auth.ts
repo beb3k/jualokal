@@ -1,5 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import { deleteCookie, getCookie, getRequestUrl, setCookie } from "@tanstack/react-start/server";
+import { deleteCookie, getRequestUrl, setCookie } from "@tanstack/react-start/server";
 import { FieldValue } from "firebase-admin/firestore";
 
 import {
@@ -15,7 +15,8 @@ import {
   type SellerProfileState,
 } from "@/seller-domain";
 
-const SESSION_COOKIE = "__session";
+import { getSessionUser, SESSION_COOKIE } from "./session.server";
+
 const SESSION_LIFETIME_MS = 5 * 24 * 60 * 60 * 1000;
 const RECENT_SIGN_IN_SECONDS = 5 * 60;
 
@@ -140,21 +141,6 @@ function parseProfilePictureInput(input: unknown): ProfilePictureInput {
 
 function isSecureRequest() {
   return new URL(getRequestUrl()).protocol === "https:";
-}
-
-// Returns the signed-in member's Firebase user, or null when the session cookie
-// is missing, expired, or revoked by sign-out.
-async function getSessionUser() {
-  const sessionCookie = getCookie(SESSION_COOKIE);
-  if (!sessionCookie) return null;
-
-  try {
-    const decoded = await getAdminAuth().verifySessionCookie(sessionCookie, true);
-    return { id: decoded.uid, email: decoded.email ?? "" };
-  } catch {
-    deleteCookie(SESSION_COOKIE, { path: "/" });
-    return null;
-  }
 }
 
 export const createSession = createServerFn({ method: "POST" })

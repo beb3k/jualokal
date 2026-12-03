@@ -726,6 +726,14 @@ separately.
 - Type checking and production build passed. Semantic review approved the change with no blocking defect. GitNexus reported LOW risk, one changed symbol, and no affected processes.
 - The project owner completed phone and desktop visual acceptance before PR #45 merged.
 
+## 2026-12-04 - Shared photo uploader
+
+Work began from `dev` at `8c5da7f`. The seller form now saves an ordered gallery of up to five photos. The server resizes each image and removes embedded metadata before storage. Listing and complaint drafts are separate. [Issue #70](https://github.com/beb3k/jualokal/issues/70)
+
+Eight focused Playwright checks passed across phone and desktop. They covered the upload and account flows, including private drafts, camera and GPS metadata removal, cover selection, removal, and the saved buyer gallery. The production bundle also passed a storage check against a local Cloudinary stand-in. Live Cloudinary and owner visual acceptance are pending. The repository type check reported the same error in `DemoExperience.tsx` on the starting commit and the issue branch.
+
+Manual testing exposed a local routing error. An image request returned HTTP 404 even though a direct download succeeded. After correcting the route, Chromium decoded the reported PNG as a 191 by 215 pixel image. All six photo checks passed on the phone and desktop configurations, including new assertions that the preview and saved cover actually decode.
+
 ## Supporting session template
 
 Copy this section for every meaningful supporting Codex task.

@@ -451,19 +451,16 @@ export function BuyerWorkspace({
                   : "Kembali ke daftar barang"}
               </button>
 
-              <div className="buyer-detail-photo">
-                {selectedListing.photoDataUrl ? (
-                  <img
-                    alt={`Foto ${selectedListing.title}`}
-                    src={selectedListing.photoDataUrl}
-                  />
-                ) : (
-                  <div className="buyer-detail-photo-empty">
-                    <ImageIcon aria-hidden="true" className="size-6" />
-                    <span>Belum ada foto barang</span>
-                  </div>
-                )}
-              </div>
+              {selectedListing.photos.length ? selectedListing.photos.map((src, i) => (
+                <div className="buyer-detail-photo" key={src}>
+                  <img alt={`Foto ${i + 1} · ${selectedListing.title}`} src={src} />
+                </div>
+              )) : (
+                <div className="buyer-detail-photo-empty">
+                  <ImageIcon aria-hidden="true" className="size-6" />
+                  <span>Belum ada foto barang</span>
+                </div>
+              )}
 
               <div className="buyer-detail-header">
                 <div className="seller-listing-topline">

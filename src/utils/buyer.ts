@@ -25,6 +25,7 @@ import {
 import { DISCOVERY_CATEGORIES, type DiscoveryCategory } from "@/discovery";
 import type { MapPoint } from "@/map-points";
 import {
+  listingPhotos,
   isValidListingPhotoDataUrl,
   isValidMapPoint,
   normalizeSellerTier,
@@ -179,6 +180,7 @@ export const getNearbyActiveListings = createServerFn({ method: "GET" })
 
       // Privacy boundary: expose ONLY public_location, public identity, and sellerTier.
       // Never return home_anchor, home_anchor_address, or home_anchor_landmark.
+      const photos = listingPhotos(raw);
       results.push({
         id,
         sellerId: raw.seller_id,
@@ -190,7 +192,8 @@ export const getNearbyActiveListings = createServerFn({ method: "GET" })
         condition: raw.condition as SellerListingCondition,
         description: raw.description,
         priceIdr: raw.price_idr,
-        photoDataUrl: isValidListingPhotoDataUrl(raw.photo_data_url) ? raw.photo_data_url : null,
+        photos,
+        photoDataUrl: photos[0] ?? null,
         publicLocation: effectivePublicLocation,
         distanceKm: Number(distanceKm.toFixed(2)),
         createdAtMs: raw.created_at?.toMillis?.() ?? Date.now(),
@@ -264,9 +267,7 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
             throw new Error("Barang ini sedang tidak tersedia.");
           }
 
-          const photoDataUrl = isValidListingPhotoDataUrl(listing.photo_data_url)
-            ? listing.photo_data_url
-            : null;
+          const photoDataUrl = listingPhotos(listing)[0] ?? null;
           const orderRef = ordersCol.doc();
           const nowMs = Date.now();
 
@@ -281,7 +282,7 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
             seller_id: listing.seller_id,
             listing_snapshot: {
               title: listing.title,
-              photo_data_url: photoDataUrl,
+              ...(listing.photo_ids?.length ? { photo_ids: [listing.photo_ids[0]] } : { photo_data_url: photoDataUrl }),
               price_idr: listing.price_idr,
               category: listing.category as SellerListingCategory,
               condition: listing.condition as SellerListingCondition,
@@ -409,9 +410,7 @@ export const getMyOrders = createServerFn({ method: "GET" }).handler(
       counterpartyName: formatPublicIdentity(profiles.get(counterpartyId)),
       listingSnapshot: {
         title: raw.listing_snapshot.title,
-        photoDataUrl: isValidListingPhotoDataUrl(raw.listing_snapshot.photo_data_url)
-          ? raw.listing_snapshot.photo_data_url
-          : null,
+        photoDataUrl: listingPhotos(raw.listing_snapshot)[0] ?? null,
         priceIdr: raw.listing_snapshot.price_idr,
         category: raw.listing_snapshot.category,
         condition: raw.listing_snapshot.condition,
