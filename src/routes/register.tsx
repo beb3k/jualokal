@@ -29,7 +29,7 @@ function RegisterPage() {
           <RegisterForm mode={mode} />
         </div>
         <p className="text-center text-xs text-muted-foreground">
-          Marketplace access remains private until verification is complete.
+          Marketplace access stays private to registered members with a saved Public Identity.
         </p>
       </section>
       <aside className="relative hidden overflow-hidden bg-primary p-12 text-primary-foreground lg:flex lg:flex-col lg:justify-between">
@@ -43,8 +43,8 @@ function RegisterPage() {
         </blockquote>
         <p className="relative max-w-md text-sm leading-6 text-white/65">
           {isSellMode
-            ? "Step 1 creates your member account. After identity verification, Seller Activation opens automatically so you can start listing nearby."
-            : "Account registration starts here. Listings, member details, and precise locations remain private."}
+            ? "Step 1 creates your member account. After setting your Public Identity, Seller Activation opens automatically so you can start listing nearby."
+            : "Account registration starts here. Set your Public Identity next to enter immediately as a Basic Member while listings and precise locations remain private."}
         </p>
       </aside>
     </main>

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { APIRequestContext } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 
 // These tests run against the Firebase Emulator Suite (`npm test` starts it).
 const AUTH_EMULATOR = "http://127.0.0.1:9099";
@@ -20,11 +20,79 @@ async function createEmulatorUser(request: APIRequestContext, email: string) {
   return { idToken: body.idToken, memberId: body.localId };
 }
 
-test("anonymous visitors are redirected away from the member dashboard", async ({ page }) => {
-  await page.goto("/dashboard");
+async function completePublicIdentitySetup(
+  page: Page,
+  firstName: string,
+  lastName = "",
+) {
+  await expect(
+    page.getByRole("heading", { name: "Set your Public Identity" }),
+  ).toBeVisible({ timeout: 15_000 });
 
+  const saveButton = page.getByRole("button", {
+    name: "Save Public Identity & enter marketplace",
+  });
+  await expect(async () => {
+    await page.getByLabel("First name").fill("");
+    await page.getByLabel("First name").fill(firstName);
+    await page.getByLabel("Last name (optional)").fill("");
+    if (lastName) {
+      await page.getByLabel("Last name (optional)").fill(lastName);
+    }
+    await page.getByRole("checkbox").setChecked(false);
+    await page.getByRole("checkbox").setChecked(true);
+    await expect(saveButton).toBeEnabled({ timeout: 1_000 });
+  }).toPass();
+  await saveButton.click();
+}
+
+test("anonymous visitors are redirected away from protected member and admin routes", async ({
+  page,
+}) => {
+  await page.goto("/dashboard");
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+
+  await page.goto("/admin");
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+});
+
+test("homepage prioritizes real sign-up and sign-in with Demo Mode as a quiet secondary link", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  const joinLink = page.getByRole("link", { name: "Join Jualokal", exact: true });
+  const loginLink = page.getByRole("main").getByRole("link", { name: "Log in", exact: true });
+  const demoButton = page.getByRole("button", { name: "Open the demo" });
+
+  await expect(joinLink).toBeVisible();
+  await expect(joinLink).toHaveClass(/button-primary/);
+  await expect(loginLink).toBeVisible();
+  await expect(loginLink).toHaveClass(/button-outline/);
+  await expect(demoButton).toBeVisible();
+  await expect(demoButton).toHaveClass(/button-quiet/);
+
+  await joinLink.click();
+  await expect(page).toHaveURL(/\/register$/);
+  await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
+
+  await page.goto("/");
+  await page.getByRole("main").getByRole("link", { name: "Log in", exact: true }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+});
+
+test("landing does not host authenticated onboarding", async ({ page }) => {
+  await page.goto("/?onboarding=verify");
+
+  await expect(
+    page.getByRole("heading", { name: "Set your Public Identity" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "Buy and sell secondhand items near you." }),
+  ).toBeVisible();
 });
 
 test("login rejects invalid credentials without exposing them in the URL", async ({ page }) => {
@@ -50,7 +118,7 @@ test("login offers Google without collecting extra identity evidence", async ({ 
   await expect(page.locator('input[type="file"], input[type="tel"]')).toHaveCount(0);
 });
 
-test("Google login opens the Firebase Google sign-in popup", async ({ page }) => {
+test("Google login popup cancellation reports cleanly without signing in", async ({ page }) => {
   await page.goto("/login");
 
   const popupPromise = page.waitForEvent("popup");
@@ -70,6 +138,7 @@ test("registration collects account credentials but no identity evidence", async
 
   const registration = page.getByRole("main");
   await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
+  await expect(registration.getByRole("button", { name: "Continue with Google" })).toBeVisible();
   await expect(registration.getByLabel("Email")).toBeVisible();
   await expect(registration.getByLabel("Password", { exact: true })).toBeVisible();
   await expect(registration.getByLabel("Confirm password")).toBeVisible();
@@ -77,7 +146,7 @@ test("registration collects account credentials but no identity evidence", async
     registration.locator('input[type="file"], input[type="tel"]'),
   ).toHaveCount(0);
   await expect(registration).toContainText(
-    "Identity verification happens on the next step. Never upload identity documents, selfies, or biometrics here.",
+    "Never upload identity documents, selfies, or biometrics here.",
   );
   await expect(registration).toContainText("BUYER & MEMBER ACCESS");
   await expect(registration).not.toContainText(/simulated/i);
@@ -101,33 +170,9 @@ test("registration rejects mismatched passwords without sending credentials", as
   expect(page.url()).not.toContain("correct-password");
 });
 
-test("landing See listing CTA opens the registration page", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("link", { name: "See listing" }).click();
-
-  await expect(page).toHaveURL(/\/register$/);
-  await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
-});
-
-test("landing does not host authenticated onboarding", async ({ page }) => {
-  await page.goto("/?onboarding=verify");
-
-  await expect(
-    page.getByRole("heading", { name: "Identity Verification walkthrough" }),
-  ).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Secondhand goods, handed over nearby." })).toBeVisible();
-});
-
-test("landing login CTA opens the real login page", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("main").getByRole("link", { name: "Log in", exact: true }).click();
-
-  await expect(page).toHaveURL(/\/login$/);
-  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
-});
-
-test("a member registers, completes onboarding, signs out, and signs back in", async ({
+test("email sign-up completes Public Identity setup, discards full last name, and enters as Basic Member", async ({
   page,
+  request,
 }, testInfo) => {
   const email = uniqueEmail("member", testInfo.project.name);
 
@@ -137,33 +182,55 @@ test("a member registers, completes onboarding, signs out, and signs back in", a
   await page.getByLabel("Confirm password").fill("correct-password");
   await page.getByRole("button", { name: "Create account" }).click();
 
-  // Session creation waits on the emulators and the first dashboard compile.
   await expect(page).toHaveURL(/\/dashboard$/, { timeout: 15_000 });
-  await expect(
-    page.getByRole("heading", { name: "Lengkapi Profil Anda" }),
-  ).toBeVisible();
   expect(page.url()).not.toContain("correct-password");
 
-  const completeVerification = page.getByRole("button", {
-    name: "Simpan Profil & Lanjutkan",
+  await completePublicIdentitySetup(page, "Rani", "Wijaya");
+
+  const main = page.getByRole("main", { name: "Member marketplace dashboard" });
+  await expect(main).toBeVisible({ timeout: 15_000 });
+  await expect(main.getByRole("heading", { name: "Basic Member" })).toBeVisible();
+  await expect(main.getByRole("region", { name: "Public Identity" })).toContainText("Rani W");
+  await expect(main.getByRole("region", { name: "Public Identity" })).not.toContainText("Wijaya");
+
+  const trustSummary = main.getByRole("region", { name: "Trust Summary" });
+  await expect(trustSummary).toContainText("Not verified");
+  await expect(trustSummary).toContainText("0 successful handovers");
+  await expect(trustSummary).toContainText("0 different partners");
+  await expect(trustSummary).toContainText("Basic Member");
+
+  const tierProgress = main.getByRole("region", { name: "Tier Progress" });
+  await expect(tierProgress).toContainText("1 active Purchase Commitment");
+  await expect(tierProgress).toContainText("2 active listings");
+  await expect(tierProgress).toContainText("0 of 5 different partners");
+  await expect(main).not.toContainText(/simulated/i);
+
+  // Persists across reload without re-prompting for Public Identity.
+  await page.reload();
+  await expect(main.getByRole("heading", { name: "Basic Member" })).toBeVisible();
+  await expect(main.getByRole("region", { name: "Public Identity" })).toContainText("Rani W");
+
+  // Confirm full last name was discarded and account stays Basic (unverified) in Firestore.
+  const lookup = await request.post(
+    `${AUTH_EMULATOR}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo-api-key`,
+    { data: { email, password: "correct-password", returnSecureToken: true } },
+  );
+  const { localId } = (await lookup.json()) as { localId: string };
+  const docResponse = await request.get(`${FIRESTORE_DOCUMENTS}/member_profiles/${localId}`, {
+    headers: { Authorization: "Bearer owner" },
   });
-  // Retry until hydration has attached the controlled inputs. Values typed
-  // before hydration stay in the DOM but not in React state, so reset them first.
-  await expect(async () => {
-    await page.getByLabel("Nama Depan").fill("");
-    await page.getByLabel("Nama Depan").fill("Rani");
-    await page.getByLabel("Nama Belakang (opsional)").fill("");
-    await page.getByLabel("Nama Belakang (opsional)").fill("Wijaya");
-    await page.getByRole("checkbox").setChecked(false);
-    await page.getByRole("checkbox").setChecked(true);
-    await expect(completeVerification).toBeEnabled({ timeout: 1_000 });
-  }).toPass();
-  await completeVerification.click();
+  const docText = await docResponse.text();
+  expect(docText).toContain('"Rani"');
+  expect(docText).toContain('"W"');
+  expect(docText).toContain('"unverified"');
+  expect(docText).toContain('"basic"');
+  expect(docText).not.toContain("Wijaya");
+
+  // Non-admin members cannot open /admin.
+  await page.goto("/admin");
+  await expect(page).toHaveURL(/\/dashboard$/);
 
   const signOutButton = page.getByRole("button", { name: "Sign out" });
-  await expect(signOutButton).toBeVisible();
-  await expect(page.getByText("Rani W").first()).toBeVisible();
-
   await signOutButton.click();
   await expect(page).toHaveURL(/\/login$/);
 
@@ -174,10 +241,97 @@ test("a member registers, completes onboarding, signs out, and signs back in", a
   await page.getByLabel("Password").fill("correct-password");
   await page.getByRole("button", { name: "Sign in" }).click();
 
-  // Session creation waits on the emulators and the first dashboard compile.
   await expect(page).toHaveURL(/\/dashboard$/, { timeout: 15_000 });
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
-  await expect(page.getByText("Rani W").first()).toBeVisible();
+  await expect(page.getByRole("region", { name: "Public Identity" })).toContainText("Rani W");
+});
+
+test("mononymous member leaves optional last name blank and enters as Basic Member", async ({
+  page,
+}, testInfo) => {
+  const email = uniqueEmail("mono", testInfo.project.name);
+
+  await page.goto("/register");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password", { exact: true }).fill("correct-password");
+  await page.getByLabel("Confirm password").fill("correct-password");
+  await page.getByRole("button", { name: "Create account" }).click();
+
+  await expect(page).toHaveURL(/\/dashboard$/, { timeout: 15_000 });
+  await completePublicIdentitySetup(page, "Sukarno");
+
+  const publicIdentityCard = page.getByRole("region", { name: "Public Identity" });
+  await expect(publicIdentityCard.getByRole("heading", { name: "Sukarno", exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(page.getByRole("heading", { name: "Basic Member" })).toBeVisible();
+});
+
+test("first-time Google sign-in completes Public Identity setup and enters as Basic Member", async ({
+  page,
+}) => {
+  await page.goto("/login");
+
+  const popupPromise = page.waitForEvent("popup");
+  await page.getByRole("button", { name: "Continue with Google" }).click();
+  const popup = await popupPromise;
+
+  await popup.getByRole("button", { name: "Add new account" }).click({ timeout: 15_000 });
+  await popup.getByRole("button", { name: "Auto-generate user information" }).click();
+  await popup.getByRole("button", { name: "Sign in with Google.com" }).click();
+
+  await expect(page).toHaveURL(/\/dashboard$/, { timeout: 20_000 });
+  await completePublicIdentitySetup(page, "Dewi", "Kartika");
+
+  const publicIdentityCard = page.getByRole("region", { name: "Public Identity" });
+  await expect(publicIdentityCard.getByRole("heading", { name: "Dewi K", exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(page.getByRole("region", { name: "Trust Summary" })).toContainText("Basic Member");
+});
+
+test("restricted members stay blocked from the marketplace without exposing enforcement reasons", async ({
+  page,
+  request,
+}, testInfo) => {
+  const email = uniqueEmail("restricted", testInfo.project.name);
+  const { memberId } = await createEmulatorUser(request, email);
+
+  const seeded = await request.patch(`${FIRESTORE_DOCUMENTS}/member_profiles/${memberId}`, {
+    data: {
+      fields: {
+        member_id: { stringValue: memberId },
+        public_first_name: { stringValue: "Siti" },
+        public_last_initial: { stringValue: "A" },
+        profile_picture_path: { nullValue: null },
+        identity_verification_status: { stringValue: "unverified" },
+        identity_verified_at: { nullValue: null },
+        verification_provider_reference: { nullValue: null },
+        successful_handover_count: { integerValue: "0" },
+        transaction_partner_count: { integerValue: "0" },
+        member_tier: { stringValue: "basic" },
+        is_admin: { booleanValue: false },
+        is_restricted: { booleanValue: true },
+      },
+    },
+    headers: { Authorization: "Bearer owner" },
+  });
+  expect(seeded.ok()).toBe(true);
+
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill("correct-password");
+  await page.getByRole("button", { name: "Sign in" }).click();
+
+  await expect(page).toHaveURL(/\/dashboard$/, { timeout: 15_000 });
+  const restrictedView = page.getByRole("main", { name: "Marketplace unavailable" });
+  await expect(restrictedView).toBeVisible();
+  await expect(restrictedView).toContainText("This account cannot enter the marketplace.");
+  await expect(restrictedView).not.toContainText(/strike|dispute|safety report|fraud/i);
+  await expect(page.getByRole("region", { name: "Tier Progress" })).toHaveCount(0);
+
+  await page.goto("/admin");
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(restrictedView).toBeVisible();
 });
 
 test("registering through mode=sell automatically opens Seller Activation on the dashboard", async ({
@@ -193,17 +347,7 @@ test("registering through mode=sell automatically opens Seller Activation on the
   await page.getByRole("button", { name: "Create account" }).click();
 
   await expect(page).toHaveURL(/\/dashboard\?mode=sell$/, { timeout: 15_000 });
-  const completeVerification = page.getByRole("button", {
-    name: "Simpan Profil & Lanjutkan",
-  });
-  await expect(async () => {
-    await page.getByLabel("Nama Depan").fill("");
-    await page.getByLabel("Nama Depan").fill("Budi");
-    await page.getByRole("checkbox").setChecked(false);
-    await page.getByRole("checkbox").setChecked(true);
-    await expect(completeVerification).toBeEnabled({ timeout: 1_000 });
-  }).toPass();
-  await completeVerification.click();
+  await completePublicIdentitySetup(page, "Budi");
 
   await expect(page).toHaveURL(/\/dashboard\?mode=sell$/, { timeout: 15_000 });
   await expect(page.getByRole("dialog", { name: "Seller Activation" })).toBeVisible();

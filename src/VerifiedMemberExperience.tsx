@@ -5,22 +5,32 @@ import { BuyerWorkspace } from "@/components/buyer-workspace";
 import { OrdersWorkspace } from "@/components/orders-workspace";
 import { SellerWorkspace } from "@/components/seller-workspace";
 import type { SellerListingItem, SellerProfileState } from "@/seller-domain";
-import { formatMemberTierLabel, type MemberTier } from "@/trust";
+import {
+  MEMBER_TIER_LIMITS,
+  TRUSTED_MEMBER_PARTNER_TARGET,
+  formatMemberTierLabel,
+  type MemberTier,
+} from "@/trust";
 import { getCurrentMember } from "@/utils/auth";
 import { getMyOrders } from "@/utils/buyer";
 import { completeSellerActivation, getSellerListings } from "@/utils/seller";
 
 type VerifiedMemberExperienceProps = {
-  memberTier: MemberTier;
+  activeStrikeCount: number;
   differentPartnerCount: number;
+  hasTierBlocker: boolean;
+  identityVerified: boolean;
   initialListings: SellerListingItem[];
   initialMode?: "buy" | "sell";
   initialOrders: MarketplaceOrderItem[];
   initialSeller: SellerProfileState;
   initialSellerActivationOpen?: boolean;
+  isAdmin: boolean;
+  memberTier: MemberTier;
   onExit: () => Promise<boolean>;
   profilePictureAdded: boolean;
   publicIdentity: string;
+  qualifyingPartnerCount: number;
   successfulHandoverCount: number;
 };
 
@@ -60,8 +70,7 @@ function SellerActivationPanel({
         <div className="registration-note">
           <span aria-hidden="true">◇</span>
           <p>
-            The exact Home Anchor is never shown to visitors, buyers, or other Sellers. No real
-            payout details or money are collected.
+            Your exact Home Anchor is never shown to visitors, buyers, or other Sellers.
           </p>
         </div>
 
@@ -86,7 +95,7 @@ function SellerActivationPanel({
             />
             <span>
               <strong>Confirm payout readiness</strong>
-              <small>No account number, payment details, funds, or money are requested yet.</small>
+              <small>Your payout destination stays private and is never shown to buyers.</small>
             </span>
           </label>
           <label>
@@ -124,28 +133,39 @@ function SellerActivationPanel({
 }
 
 function VerifiedMemberExperience({
-  memberTier,
+  activeStrikeCount,
   differentPartnerCount,
+  hasTierBlocker,
+  identityVerified,
   initialListings,
   initialMode,
   initialOrders,
   initialSeller,
   initialSellerActivationOpen = false,
+  isAdmin,
+  memberTier,
   onExit,
   profilePictureAdded,
   publicIdentity,
+  qualifyingPartnerCount,
   successfulHandoverCount,
 }: VerifiedMemberExperienceProps) {
   const [currentMemberTier, setCurrentMemberTier] = useState<MemberTier>(memberTier);
+  const [currentIdentityVerified, setCurrentIdentityVerified] = useState(identityVerified);
   const [currentHandoverCount, setCurrentHandoverCount] = useState(successfulHandoverCount);
   const [currentPartnerCount, setCurrentPartnerCount] = useState(differentPartnerCount);
+  const [currentQualifyingPartners, setCurrentQualifyingPartners] = useState(qualifyingPartnerCount);
+  const [currentStrikes, setCurrentStrikes] = useState(activeStrikeCount);
+  const [currentBlocker, setCurrentBlocker] = useState(hasTierBlocker);
+  const { activePurchases: currentPurchaseLimit, activeListings: currentListingLimit } =
+    MEMBER_TIER_LIMITS[currentMemberTier];
   const [sellerState, setSellerState] = useState<SellerProfileState>(initialSeller);
   const [sellerListings, setSellerListings] = useState<SellerListingItem[]>(initialListings);
   const [orders, setOrders] = useState<MarketplaceOrderItem[]>(initialOrders);
   const [activeView, setActiveView] = useState<"buyer" | "seller" | "orders" | "member">(() => {
     if (initialMode === "buy") return "buyer";
-    if (initialSeller.sellerActivated) return "seller";
-    return "buyer";
+    if (initialMode === "sell" && initialSeller.sellerActivated) return "seller";
+    return "member";
   });
   const [activationOpen, setActivationOpen] = useState(
     initialSellerActivationOpen && !initialSeller.sellerActivated,
@@ -156,6 +176,7 @@ function VerifiedMemberExperience({
   const [signingOut, setSigningOut] = useState(false);
   const sellerActivated = sellerState.sellerActivated;
   const activeOrderCount = orders.filter((order) => isActiveOrderStatus(order.status)).length;
+  const tierLabel = formatMemberTierLabel(currentMemberTier);
   const initials = publicIdentity
     .split(/\s+/)
     .filter(Boolean)
@@ -189,7 +210,7 @@ function VerifiedMemberExperience({
       setActivationOpen(false);
       setActiveView("seller");
     } catch {
-      setActivationError("Aktivasi Seller gagal diproses. Coba lagi.");
+      setActivationError("Seller Activation could not be completed. Try again.");
     } finally {
       setActivatingSeller(false);
     }
@@ -211,8 +232,12 @@ function VerifiedMemberExperience({
     if (freshMember) {
       setSellerState(freshMember.seller);
       setCurrentMemberTier(freshMember.memberTier);
+      setCurrentIdentityVerified(freshMember.identityVerified);
       setCurrentHandoverCount(freshMember.successfulHandoverCount);
       setCurrentPartnerCount(freshMember.transactionPartnerCount);
+      setCurrentQualifyingPartners(freshMember.qualifyingPartnerCount);
+      setCurrentStrikes(freshMember.activeStrikeCount);
+      setCurrentBlocker(freshMember.hasTierBlocker);
     }
     if (freshListings) setSellerListings(freshListings);
     if (freshOrders) setOrders(freshOrders);
@@ -295,6 +320,11 @@ function VerifiedMemberExperience({
           <span>jualokal</span>
         </div>
         <div className="member-header-actions">
+          {isAdmin ? (
+            <a className="button button-compact button-outline" href="/admin">
+              Admin Console
+            </a>
+          ) : null}
           {signOutError ? <p role="alert">{signOutError}</p> : null}
           <button
             className="button button-compact button-outline"
@@ -306,17 +336,19 @@ function VerifiedMemberExperience({
         </div>
       </header>
 
-      <main aria-label="Verified Member marketplace" className="member-main">
+      <main aria-label="Member marketplace dashboard" className="member-main">
         <section className="member-hero">
           <div>
             <p className="eyebrow">
-              {sellerActivated ? "Verified Seller & Member" : "Admission complete · Simulation"}
+              {sellerActivated ? `${tierLabel} · Seller active` : `${tierLabel} · Active`}
             </p>
-            <h1>{sellerActivated ? "Seller Account Active" : "Verified Member"}</h1>
+            <h1>{tierLabel}</h1>
             <p>
-              {sellerActivated
-                ? "Your Seller workspace is active. Manage your private Home Anchor and active listings from Seller Map Workspace."
-                : "Simulated Identity Verification is complete. You can browse and buy as an accountable member without becoming a Seller."}
+              {currentMemberTier === "basic"
+                ? "Your Public Identity is saved. You can browse and participate immediately as a Basic Member under starter limits, and verify your identity anytime to unlock higher limits."
+                : sellerActivated
+                  ? "Your member account and Seller workspace are active. Manage your private Home Anchor, active listings, and nearby handovers here."
+                  : "Your account is active. Browse nearby listings, purchase with escrow protection, or complete Seller Activation when you are ready to sell."}
             </p>
           </div>
           <div className="member-hero-actions">
@@ -325,7 +357,7 @@ function VerifiedMemberExperience({
               onClick={() => setActiveView("buyer")}
               type="button"
             >
-              Buka Peta Buyer (10 km)
+              Browse nearby listings (10 km)
             </button>
             {sellerActivated ? (
               <button
@@ -333,69 +365,72 @@ function VerifiedMemberExperience({
                 onClick={() => void openSellerView()}
                 type="button"
               >
-                Buka Seller Map Workspace
+                Open Seller workspace
               </button>
             ) : null}
+            <button
+              className="button button-outline"
+              onClick={() => void openOrdersView()}
+              type="button"
+            >
+              Orders{activeOrderCount > 0 ? ` (${activeOrderCount})` : ""}
+            </button>
           </div>
         </section>
 
-        <section aria-label="Marketplace next steps" className="member-next-steps">
-          <div className="member-next-steps-heading">
-            <p className="eyebrow">Your marketplace path</p>
-            <h2>Ready for the next local exchange.</h2>
-            <p>
-              Membership unlocks buying now. Seller Activation remains a separate choice when
-              you are ready to list an item.
-            </p>
-          </div>
-          <div className="member-next-steps-grid">
-            <article>
-              <span>01</span>
-              <h3>Discover nearby</h3>
-              <p>Browse private local inventory using a current Browsing Location.</p>
-            </article>
-            <article>
-              <span>02</span>
-              <h3>Purchase with confidence</h3>
-              <p>Review the full listing before a protected Checkout Hold and handover.</p>
-            </article>
-            <article>
-              <span>03</span>
-              <h3>Sell when ready</h3>
-              <p>Complete Seller Activation separately without publishing a Home Anchor.</p>
-            </article>
-          </div>
-        </section>
-
-        <section aria-label="Marketplace access" className="member-card">
+        <section aria-label="Tier Progress" className="member-card">
           <div className="member-card-heading">
             <div>
-              <p className="eyebrow">Normal marketplace access</p>
-              <h2>Membership permissions</h2>
+              <p className="eyebrow">Private to your account</p>
+              <h2>Tier Progress</h2>
             </div>
-            <span className="status-pill status-success">Unlocked</span>
+            <span className="status-pill status-success">{tierLabel}</span>
           </div>
           <div className="access-status-grid">
             <article>
-              <small>Marketplace</small>
-              <strong>Browse enabled</strong>
-              <p>Listings can appear here when normal inventory is available.</p>
+              <small>Active purchases</small>
+              <strong>
+                {currentPurchaseLimit} active Purchase{" "}
+                {currentPurchaseLimit === 1 ? "Commitment" : "Commitments"}
+              </strong>
+              <p>Every tier allows 1 active 5-minute Checkout Hold at a time.</p>
             </article>
             <article>
-              <small>Buyer access</small>
-              <strong>Buy enabled</strong>
-              <p>Buyer eligibility is active; no checkout is included in this preview.</p>
-            </article>
-            <article>
-              <small>Seller access</small>
-              <strong>{sellerActivated ? "Selling enabled" : "Selling locked"}</strong>
+              <small>Active listings</small>
+              <strong>{currentListingLimit} active listings</strong>
               <p>
                 {sellerActivated
                   ? "Seller Activation is complete."
-                  : "Seller Activation is a separate one-time step."}
+                  : "Available immediately after one-time Seller Activation."}
+              </p>
+            </article>
+            <article>
+              <small>Trusted Member progress</small>
+              <strong>
+                {currentQualifyingPartners} of {TRUSTED_MEMBER_PARTNER_TARGET} different partners
+              </strong>
+              <p>
+                {currentMemberTier === "trusted"
+                  ? "Public Handover Points and optional front-gate handovers before 18:00."
+                  : currentMemberTier === "basic"
+                    ? "Public Handover Points only. Clean handovers while Basic count toward Trusted once verified."
+                    : `Public Handover Points only. Complete ${TRUSTED_MEMBER_PARTNER_TARGET} clean handovers with ${TRUSTED_MEMBER_PARTNER_TARGET} different partners for Trusted Member.`}
               </p>
             </article>
           </div>
+          {currentStrikes > 0 || currentBlocker ? (
+            <div className="privacy-note" role="status">
+              <span aria-hidden="true">◇</span>
+              <p>
+                {currentStrikes > 0
+                  ? `${currentStrikes} active Reliability ${currentStrikes === 1 ? "Strike" : "Strikes"} on your account. `
+                  : ""}
+                {currentBlocker
+                  ? "An active dispute or trust blocker currently pauses Trusted Member eligibility."
+                  : ""}
+              </p>
+            </div>
+          ) : null}
         </section>
 
         <section aria-label="Public Identity" className="member-card public-identity-card">
@@ -404,22 +439,23 @@ function VerifiedMemberExperience({
               {initials}
             </div>
             <div>
-              <p className="eyebrow">Visible to other Verified Members</p>
+              <p className="eyebrow">Visible to other members</p>
               <h2>{publicIdentity}</h2>
               <p className="profile-picture-status">
-                Profile picture <strong>{profilePictureAdded ? "Optional · Added" : "Optional · Not added"}</strong>
+                Profile picture{" "}
+                <strong>{profilePictureAdded ? "Optional · Added" : "Optional · Not added"}</strong>
               </p>
             </div>
           </div>
           <p>
-            Public Identity uses only a verified first name and last initial. A member with a
+            Public Identity uses only your first name and optional last initial. A member with a
             single name appears using that single name.
           </p>
 
           <section aria-label="Trust Summary" className="trust-summary">
             <article>
               <small>Identity Verification</small>
-              <strong>Simulated as verified</strong>
+              <strong>{currentIdentityVerified ? "Verified" : "Not verified"}</strong>
             </article>
             <article>
               <small>Handovers</small>
@@ -431,15 +467,15 @@ function VerifiedMemberExperience({
             </article>
             <article>
               <small>Member Tier</small>
-              <strong>{formatMemberTierLabel(currentMemberTier)}</strong>
+              <strong>{tierLabel}</strong>
             </article>
           </section>
 
           <div className="privacy-note">
             <span aria-hidden="true">◇</span>
             <p>
-              Full legal identity, verification evidence, private contacts, detailed Trust
-              Records, and private locations remain hidden.
+              Your email, full legal name, private Home Anchor, Tier Progress, and enforcement
+              details remain hidden from other members.
             </p>
           </div>
         </section>
@@ -450,8 +486,8 @@ function VerifiedMemberExperience({
               <p className="eyebrow">Separate from membership</p>
               <h2>Seller Activation</h2>
               <p>
-                Your Verified Member access is active. Selling remains unavailable until this
-                separate simulated step is complete.
+                Your {tierLabel} access is active for browsing and buying. Complete one-time Seller
+                Activation to list up to {currentListingLimit} active items nearby.
               </p>
             </div>
             <div className="seller-activation-action">

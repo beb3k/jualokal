@@ -6,11 +6,7 @@ import VerifiedMemberExperience from "@/VerifiedMemberExperience";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  completeSimulatedIdentityVerification,
-  getCurrentMember,
-  signOut,
-} from "@/utils/auth";
+import { getCurrentMember, savePublicIdentity, signOut } from "@/utils/auth";
 import { getMyOrders } from "@/utils/buyer";
 import { getSellerListings } from "@/utils/seller";
 
@@ -21,12 +17,13 @@ export const Route = createFileRoute("/dashboard")({
   beforeLoad: async () => {
     const member = await getCurrentMember();
     if (member === null) throw redirect({ to: "/login" });
-    const [initialListings, initialOrders] = member.identityVerified
-      ? await Promise.all([
-          member.seller.sellerActivated ? getSellerListings() : Promise.resolve([]),
-          getMyOrders(),
-        ])
-      : [[], []];
+    const [initialListings, initialOrders] =
+      member.publicIdentityComplete && !member.restricted
+        ? await Promise.all([
+            member.seller.sellerActivated ? getSellerListings() : Promise.resolve([]),
+            getMyOrders(),
+          ])
+        : [[], []];
     return { member, initialListings, initialOrders };
   },
   component: DashboardPage,
@@ -48,7 +45,7 @@ function DashboardPage() {
   const { mode } = Route.useSearch();
 
   if (member.restricted) return <RestrictedMemberStage />;
-  if (!member.identityVerified) return <OnboardingStage mode={mode} />;
+  if (!member.publicIdentityComplete) return <PublicIdentitySetupStage mode={mode} />;
 
   const publicIdentity = [member.publicFirstName, member.publicLastInitial]
     .filter((namePart) => namePart !== null)
@@ -56,16 +53,21 @@ function DashboardPage() {
 
   return (
     <VerifiedMemberExperience
+      activeStrikeCount={member.activeStrikeCount}
       differentPartnerCount={member.transactionPartnerCount}
+      hasTierBlocker={member.hasTierBlocker}
+      identityVerified={member.identityVerified}
       initialListings={initialListings}
       initialMode={mode}
       initialOrders={initialOrders}
       initialSeller={member.seller}
       initialSellerActivationOpen={mode === "sell" && !member.seller.sellerActivated}
+      isAdmin={member.isAdmin}
       memberTier={member.memberTier}
       onExit={endAuthenticatedSession}
       profilePictureAdded={member.profilePicturePath !== null}
       publicIdentity={publicIdentity}
+      qualifyingPartnerCount={member.qualifyingPartnerCount}
       successfulHandoverCount={member.successfulHandoverCount}
     />
   );
@@ -113,26 +115,26 @@ const COMMUNITY_RULE_SECTIONS = [
   {
     id: "seller-rules",
     mode: "sell" as const,
-    title: "Aturan sebagai Seller",
+    title: "Seller rules",
     rules: [
-      "Unggah foto asli, jelaskan kondisi barang secara jujur, dan patuhi kuota barang aktif sesuai tier.",
-      "Atur titik lokasi (Home Anchor) secara akurat; lokasi asli Anda tetap dirahasiakan dari pembeli.",
-      "Respons chat pesanan dengan jelas dan sepakati titik temu COD di tempat umum yang aman.",
+      "Upload genuine item photos, disclose known defects honestly, and follow your Member Tier active listing limit.",
+      "Keep your private Home Anchor accurate; buyers never see your exact Home Anchor.",
+      "Keep communication inside Jualokal and hand over items at a public Handover Point within your 2 km convenience zone.",
     ],
   },
   {
     id: "buyer-rules",
     mode: "buy" as const,
-    title: "Aturan sebagai Buyer",
+    title: "Buyer rules",
     rules: [
-      "Buat pesanan hanya jika siap bertransaksi dan bertemu di area jangkauan COD yang disepakati (hindari batal sepihak).",
-      "Periksa kondisi barang secara langsung saat serah terima sebelum mengonfirmasi pesanan selesai.",
-      "Gunakan fitur chat dan komplain/refund secara jujur jika barang tidak sesuai deskripsi.",
+      "Only start checkout when you are ready to meet nearby for an in-person handover.",
+      "Inspect the item against the Purchase Snapshot at handover before confirming receipt.",
+      "Keep all communication and payments in-app; off-platform arrangements are prohibited.",
     ],
   },
 ] as const;
 
-function OnboardingStage({ mode }: { mode?: "buy" | "sell" }) {
+function PublicIdentitySetupStage({ mode }: { mode?: "buy" | "sell" }) {
   const [acknowledged, setAcknowledged] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
@@ -147,17 +149,13 @@ function OnboardingStage({ mode }: { mode?: "buy" | "sell" }) {
         ? COMMUNITY_RULE_SECTIONS.filter((section) => section.mode === "buy")
         : COMMUNITY_RULE_SECTIONS;
 
-  const subtitleText =
-    mode === "buy"
-      ? "Nama ini akan ditampilkan di profil Anda dan chat pesanan dengan penjual."
-      : "Nama ini akan ditampilkan di Seller Workspace, peta, dan chat pesanan.";
-
-  const agreementLabel =
-    mode === "sell"
-      ? "Saya telah membaca dan menyetujui aturan sebagai Seller di Jualokal."
-      : mode === "buy"
-        ? "Saya telah membaca dan menyetujui aturan sebagai Buyer di Jualokal."
-        : "Saya telah membaca dan menyetujui aturan sebagai Seller dan Buyer di Jualokal.";
+  const trimmedFirst = publicFirstName.trim();
+  const trimmedLast = publicLastName.trim();
+  const publicPreview = trimmedFirst
+    ? trimmedLast
+      ? `${trimmedFirst} ${trimmedLast.charAt(0).toUpperCase()}`
+      : trimmedFirst
+    : null;
 
   function toggleRuleSection(sectionId: string) {
     setOpenSections((current) => ({
@@ -166,15 +164,15 @@ function OnboardingStage({ mode }: { mode?: "buy" | "sell" }) {
     }));
   }
 
-  async function finishVerification() {
+  async function finishPublicIdentitySetup() {
     setError(null);
     setSubmitting(true);
 
     try {
-      const result = await completeSimulatedIdentityVerification({
+      const result = await savePublicIdentity({
         data: { publicFirstName, publicLastName },
       });
-      if (result.status === "verified") {
+      if (result.status === "saved") {
         window.location.assign(
           mode === "sell"
             ? "/dashboard?mode=sell"
@@ -187,11 +185,11 @@ function OnboardingStage({ mode }: { mode?: "buy" | "sell" }) {
 
       setError(
         result.status === "authentication-required"
-          ? "Sesi login berakhir. Silakan masuk kembali untuk melengkapi profil."
-          : "Profil gagal disimpan. Silakan periksa data Anda lalu coba lagi.",
+          ? "Your session expired. Sign in again to save your Public Identity."
+          : "Could not save your Public Identity. Check your details and try again.",
       );
     } catch {
-      setError("Layanan penyimpanan profil sedang tidak tersedia. Coba lagi.");
+      setError("Profile setup is temporarily unavailable. Try again.");
     } finally {
       setSubmitting(false);
     }
@@ -205,11 +203,16 @@ function OnboardingStage({ mode }: { mode?: "buy" | "sell" }) {
             <ShieldCheck className="size-6" />
           </div>
           <div>
+            <Badge className="mb-2 w-fit">
+              Step 1 · Basic Member entry
+            </Badge>
             <CardTitle className="font-serif text-3xl tracking-tight">
-              Lengkapi Profil Anda
+              Set your Public Identity
             </CardTitle>
             <CardDescription className="mt-2 text-sm leading-6">
-              {subtitleText}
+              Choose the name shown to other members. You will enter the marketplace immediately
+              as a Basic Member (up to 1 active purchase and 2 active listings after Seller
+              Activation).
             </CardDescription>
           </div>
         </CardHeader>
@@ -217,7 +220,7 @@ function OnboardingStage({ mode }: { mode?: "buy" | "sell" }) {
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-2">
               <label className="text-sm font-medium" htmlFor="public-first-name">
-                Nama Depan
+                First name
               </label>
               <input
                 autoComplete="given-name"
@@ -225,14 +228,14 @@ function OnboardingStage({ mode }: { mode?: "buy" | "sell" }) {
                 id="public-first-name"
                 maxLength={50}
                 onChange={(event) => setPublicFirstName(event.target.value)}
-                placeholder="Contoh: Rani"
+                placeholder="e.g. Rani"
                 required
                 value={publicFirstName}
               />
             </div>
             <div className="grid gap-2">
               <label className="text-sm font-medium" htmlFor="public-last-name">
-                Nama Belakang (opsional)
+                Last name (optional)
               </label>
               <input
                 autoComplete="family-name"
@@ -240,18 +243,23 @@ function OnboardingStage({ mode }: { mode?: "buy" | "sell" }) {
                 id="public-last-name"
                 maxLength={100}
                 onChange={(event) => setPublicLastName(event.target.value)}
-                placeholder="Contoh: Wijaya"
+                placeholder="Leave blank if you use a single name"
                 value={publicLastName}
               />
             </div>
             <p className="text-xs leading-5 text-muted-foreground sm:col-span-2">
-              Anggota lain hanya melihat nama depan dan inisial nama belakang Anda (jika diisi)
-              untuk menjaga privasi.
+              Other members see only your first name and last initial (or your single name). Your
+              full last name is discarded immediately and never stored.
             </p>
+            {publicPreview ? (
+              <p className="rounded-md border border-primary/15 bg-secondary/40 px-3 py-2 text-xs text-foreground sm:col-span-2">
+                Visible to other members as: <strong>{publicPreview}</strong>
+              </p>
+            ) : null}
           </div>
 
-          <section aria-label="Aturan Komunitas Jualokal" className="grid gap-2.5">
-            <p className="text-sm font-semibold text-foreground">Aturan Komunitas</p>
+          <section aria-label="Jualokal community rules" className="grid gap-2.5">
+            <p className="text-sm font-semibold text-foreground">Community rules</p>
             {visibleRuleSections.map((section) => {
               const isOpen = Boolean(openSections[section.id]);
               return (
@@ -298,7 +306,7 @@ function OnboardingStage({ mode }: { mode?: "buy" | "sell" }) {
               onChange={(event) => setAcknowledged(event.target.checked)}
               type="checkbox"
             />
-            <span>{agreementLabel}</span>
+            <span>I have read and agree to Jualokal's community and handover rules.</span>
           </label>
           {error === null ? null : (
             <p aria-live="polite" className="text-sm text-destructive" role="alert">
@@ -306,11 +314,11 @@ function OnboardingStage({ mode }: { mode?: "buy" | "sell" }) {
             </p>
           )}
           <Button
-            disabled={!acknowledged || publicFirstName.trim() === "" || submitting}
-            onClick={finishVerification}
+            disabled={!acknowledged || trimmedFirst === "" || submitting}
+            onClick={finishPublicIdentitySetup}
             size="lg"
           >
-            {submitting ? "Menyimpan profil…" : "Simpan Profil & Lanjutkan"}
+            {submitting ? "Saving Public Identity…" : "Save Public Identity & enter marketplace"}
           </Button>
         </CardContent>
       </Card>
