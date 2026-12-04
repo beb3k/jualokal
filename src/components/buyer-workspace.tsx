@@ -95,17 +95,35 @@ export function BuyerWorkspace({
     setListings([]);
     setListingsError(null);
     setLoadingListings(Boolean(searchCenter));
-    if (searchCenter) {
-      getNearbyActiveListings({ data: { ...searchCenter, category } }).then(items => {
-        if (current) setListings(items);
-      }).catch(() => {
-        if (current) setListingsError("Nearby listings could not load. Select Refresh nearby listings to try again.");
-      }).finally(() => {
-        if (current) setLoadingListings(false);
-      });
+    let request = 0;
+    async function refresh() {
+      if (!searchCenter) return;
+      const sequence = ++request;
+      try {
+        const items = await getNearbyActiveListings({ data: { ...searchCenter, category } });
+        if (!current || sequence !== request) return;
+        setListings(items);
+        setListingsError(null);
+      } catch {
+        if (current && sequence === request) setListingsError("Nearby listings could not load. Select Refresh nearby listings to try again.");
+      } finally {
+        if (current && sequence === request) setLoadingListings(false);
+      }
     }
-    return () => { current = false; };
+    void refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      current = false;
+      window.removeEventListener("focus", refresh);
+    };
   }, [searchCenter, category]);
+
+  useEffect(() => {
+    if (loadingListings || listingsError) return;
+    if ((panelView === "detail" && !selectedListing) || (panelView === "seller" && !selectedSellerGroup)) {
+      setPanelView("browse");
+    }
+  }, [loadingListings, listingsError, panelView, selectedListing, selectedSellerGroup]);
 
   function handleSelectSeller(sellerId: string) {
     setSelectedSellerId(sellerId);
@@ -518,7 +536,17 @@ export function BuyerWorkspace({
                 </p>
               </div>
 
-              <ChatPanel key={selectedListing.id} target={{ kind: "listing", id: selectedListing.id }} label="Ask the seller" />
+              <ChatPanel
+                key={selectedListing.id}
+                target={{ kind: "listing", id: selectedListing.id }}
+                label="Ask the seller"
+                onBlocked={() => {
+                  setListings(items => items.filter(item => item.sellerId !== selectedListing.sellerId));
+                  setSelectedListingId(null);
+                  setSelectedSellerId(null);
+                  setPanelView("browse");
+                }}
+              />
               {checkoutError && <p className="seller-feedback-error" role="alert">{checkoutError}</p>}
               <Button
                 className="w-full"

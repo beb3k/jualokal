@@ -15,6 +15,7 @@ import {
   type SellerProfileState,
 } from "@/seller-domain";
 
+import { contactBlockRef } from "./contact-block.server";
 import { getSessionUser, SESSION_COOKIE } from "./session.server";
 
 const SESSION_LIFETIME_MS = 5 * 24 * 60 * 60 * 1000;
@@ -277,14 +278,16 @@ export const getPublicMemberProfile = createServerFn({ method: "GET" })
     const user = await getSessionUser();
     if (user === null) return null;
 
-    const [requesterSnapshot, targetSnapshot] = await Promise.all([
+    const [requesterSnapshot, targetSnapshot, block] = await Promise.all([
       memberProfileRef(user.id).get(),
       memberProfileRef(data.memberId).get(),
+      contactBlockRef(user.id, data.memberId).get(),
     ]);
     const requester = requesterSnapshot.data() as MemberProfile | undefined;
     const profile = targetSnapshot.data() as MemberProfile | undefined;
 
     if (
+      block.get("active") === true ||
       requester?.identity_verification_status !== "simulated_verified" ||
       requester.is_restricted ||
       profile?.identity_verification_status !== "simulated_verified"

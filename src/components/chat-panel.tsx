@@ -3,7 +3,7 @@ import { ADJUSTMENT_CUTOFF_MS, chatPrompts, REPLY_LIMIT, type ChatTarget, type C
 import { cancelBlockedOrder, blockChatContact, getChat, getListingQuestions, sendChat } from "@/utils/chat";
 import { Button } from "./ui/button";
 
-export function ChatPanel({ target, label }: { target: ChatTarget; label: string }) {
+export function ChatPanel({ target, label, onBlocked }: { target: ChatTarget; label: string; onBlocked?: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="order-chat-wrapper">
@@ -15,12 +15,12 @@ export function ChatPanel({ target, label }: { target: ChatTarget; label: string
       >
         {label}
       </button>
-      {open && <Conversation key={JSON.stringify(target)} target={target} />}
+      {open && <Conversation key={JSON.stringify(target)} target={target} onBlocked={onBlocked} />}
     </div>
   );
 }
 
-export function Conversation({ target }: { target: ChatTarget }) {
+export function Conversation({ target, onBlocked }: { target: ChatTarget; onBlocked?: () => void }) {
   const [chat, setChat] = useState<ChatView | null>(null);
   const [draft, setDraft] = useState("");
   const draftLength = Array.from(draft.trim()).length;
@@ -60,6 +60,10 @@ export function Conversation({ target }: { target: ChatTarget }) {
       document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
   }, [refresh]);
+  useEffect(() => {
+    if (chat?.contactBlocked) onBlocked?.();
+  }, [chat?.contactBlocked, onBlocked]);
+
   const cutoff = chat?.handoverAt == null ? null : chat.handoverAt - ADJUSTMENT_CUTOFF_MS;
   useEffect(() => {
     if (cutoff === null || cutoff <= Date.now()) return;
@@ -186,7 +190,10 @@ export function Conversation({ target }: { target: ChatTarget }) {
                   variant="outline"
                   disabled={busy}
                   onClick={() => {
-                    if (window.confirm("Block contact with this member? Each paid order you have awaiting handover as their buyer will be cancelled and refunded. The item returns to sale and you receive a 30-day Reliability Strike per cancelled order."))
+                    const member = chat.role === "buyer" ? "seller" : "buyer";
+                    if (window.confirm(
+                      `Permanently block this ${member}? You will no longer see each other's listings, profiles, or inbox conversations. You cannot undo this block. Your past orders stay in Orders.\n\nAny paid order awaiting handover where you bought from this member will be cancelled and refunded. Each item returns to sale, and you receive a 30-day Reliability Strike per cancelled order.`,
+                    ))
                       void submit("block");
                   }}
                 >
@@ -272,6 +279,7 @@ export function ListingQuestions({ listingId }: { listingId: string }) {
         <ChatPanel
           key={buyer.buyerId}
           label={"Conversation with " + buyer.name}
+          onBlocked={() => setBuyers(current => current?.filter(row => row.buyerId !== buyer.buyerId) ?? null)}
           target={{ kind: "listing", id: listingId, buyerId: buyer.buyerId }}
         />
       ))}

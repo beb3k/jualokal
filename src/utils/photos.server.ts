@@ -1,3 +1,4 @@
+import { contactBlockRef } from "./contact-block.server";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -174,8 +175,10 @@ export async function handlePhotoRequest(request: Request): Promise<Response> {
     }
     const photo = (await ref.get()).data();
     if (!photo) throw new PhotoError(404, "Photo not found.");
-    if (photo.state === "detached") {
-      // A refunded order still owns its original cover after the listing is edited.
+    const blockedListing = photo.state === "listing" && photo.owner !== user.id &&
+      (await contactBlockRef(user.id, photo.owner).get()).get("active") === true;
+    if (photo.state === "detached" || blockedListing) {
+      // Order participants retain their original receipt photo.
       const orders = await marketplaceOrdersCollection().where("listing_id", "==", photo.listingId).get();
       const inOwnOrder = orders.docs.some(order =>
         (order.get("seller_id") === user.id || order.get("buyer_id") === user.id) &&

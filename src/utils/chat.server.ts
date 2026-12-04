@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { FieldValue, type Transaction } from "firebase-admin/firestore";
 import { chatPrompts, legacyHandoverStart, sellerReply, type ChatTarget, type ChatView } from "@/chat";
-import { contactBlockRef, cancelBuyerBlockedHandovers, pendingHandover } from "./contact-block.server";
+import { blockedMemberIds, contactBlockRef, cancelBuyerBlockedHandovers, pendingHandover } from "./contact-block.server";
 import { isActiveOrderStatus } from "@/buyer-domain";
 import {
   getAdminFirestore,
@@ -185,9 +185,10 @@ export async function listingQuestions(id: string) {
     .where("subject_id", "==", id)
     .where("kind", "==", "listing")
     .get();
+  const buyers = threads.docs.map(doc => doc.get("buyer_id") as string);
+  const blocked = await blockedMemberIds(uid, buyers);
   const entries = await Promise.all(
-    threads.docs.map(async (doc) => {
-      const buyerId: string = doc.get("buyer_id");
+    buyers.filter(id => !blocked.has(id)).map(async buyerId => {
       const buyer = await memberProfileRef(buyerId).get();
       return {
         buyerId,

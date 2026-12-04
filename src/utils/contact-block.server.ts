@@ -8,6 +8,14 @@ export function contactBlockRef(first: string, second: string) {
   return getAdminFirestore().collection("contact_blocks").doc(key);
 }
 
+export async function blockedMemberIds(viewerId: string, counterpartIds: Iterable<string>) {
+  const ids = Array.from(new Set(counterpartIds));
+  if (ids.length === 0) return new Set<string>();
+  const refs = ids.map(id => contactBlockRef(viewerId, id));
+  const blocks = await getAdminFirestore().getAll(...refs, { fieldMask: ["active"] });
+  return new Set(ids.filter((_, index) => blocks[index].get("active") === true));
+}
+
 export function pendingHandover(order: DocumentData) {
   return order.escrow_status === "held" &&
     ["awaiting_seller", "handover_scheduled", "scheduled"].includes(order.status);
@@ -47,7 +55,6 @@ export async function cancelBuyerBlockedHandovers(tx: Transaction, buyerId: stri
       tx.update(listing.ref, { status: "active", revision: FieldValue.increment(1), updated_at: stamp });
     }
   }
-  // Returning a paid item restores it even if the seller has since filled the last slot.
   tx.update(memberProfileRef(sellerId), { listing_capacity_updated_at: stamp });
   tx.update(buyerRef, {
     buyer_tier: "verified_buyer", buyer_strike_expires_ms: strikeExpiry, updated_at: stamp,

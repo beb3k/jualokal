@@ -38,7 +38,7 @@ export function MessagesInbox({ backMode }: { backMode: "buy" | "sell" }) {
             <p>
               {selected.memberName} · {selected.memberTier}{selected.buyerTier && " · " + selected.buyerTier}
             </p>
-            <Conversation key={selected.id} target={selected.target} />
+            <Conversation key={selected.id} target={selected.target} onBlocked={() => setSelected(null)} />
           </section>
         ) : (
           <InboxList onOpen={setSelected} />

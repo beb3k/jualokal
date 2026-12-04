@@ -27,6 +27,7 @@ import {
 import type { MapPoint } from "@/map-points";
 import {
   getSellerListingQuota,
+  LISTING_SLOT_STATUSES,
   normalizeSellerTier,
   listingPhotos,
   isValidListingPhotoDataUrl,
@@ -522,8 +523,9 @@ export const approveOrderRefund = createServerFn({ method: "POST" })
           if (listingSnap.exists) {
             const sellerRef = memberProfileRef(order.seller_id!);
             const seller = await transaction.get(sellerRef);
-            const active = await transaction.get(sellerListingsCollection().where("seller_id", "==", order.seller_id).where("status", "in", ["active", "hold"]));
-            if (seller.exists && active.size < getSellerListingQuota(normalizeSellerTier(seller.get("member_tier")))) {
+            const active = await transaction.get(sellerListingsCollection().where("seller_id", "==", order.seller_id).where("status", "in", LISTING_SLOT_STATUSES).select());
+            const otherSlots = active.docs.filter(doc => doc.id !== listingRef.id).length;
+            if (seller.exists && otherSlots < getSellerListingQuota(normalizeSellerTier(seller.get("member_tier")))) {
               relistStatus = "active";
               transaction.update(sellerRef, { listing_capacity_updated_at: FieldValue.serverTimestamp() });
             }

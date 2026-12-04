@@ -1,5 +1,5 @@
 import { wibDate } from "@/chat";
-import { contactBlockRef } from "./contact-block.server";
+import { blockedMemberIds, contactBlockRef } from "./contact-block.server";
 import { CHECKOUT_HOLD_MS } from "@/checkout";
 import { createServerFn } from "@tanstack/react-start";
 import { deleteCookie, getCookie } from "@tanstack/react-start/server";
@@ -160,10 +160,15 @@ export const getNearbyActiveListings = createServerFn({ method: "POST" })
 
     if (activeDocs.length === 0) return [];
 
-    const sellerProfiles = await fetchProfilesByIds(activeDocs.map((entry) => entry.raw.seller_id));
+    const sellerIds = activeDocs.map(entry => entry.raw.seller_id);
+    const [sellerProfiles, blocked] = await Promise.all([
+      fetchProfilesByIds(sellerIds),
+      blockedMemberIds(user.id, sellerIds),
+    ]);
     const results: NearbyListingItem[] = [];
 
     for (const { id, raw } of activeDocs) {
+      if (blocked.has(raw.seller_id)) continue;
       const sellerProfile = sellerProfiles.get(raw.seller_id);
       const anchor = sellerProfile?.home_anchor;
       const marker = sellerProfile?.public_location ?? raw.public_location;

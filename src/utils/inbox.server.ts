@@ -9,6 +9,7 @@ import {
   orderMessagesCollection,
   sellerListingsCollection,
 } from "./firebase.server";
+import { blockedMemberIds } from "./contact-block.server";
 import { getSessionUser } from "./session.server";
 
 type Subject = {
@@ -85,7 +86,13 @@ async function activeInbox() {
     });
   }
 
-  return { subjects, uid: user.id, viewerVerified: viewer.get("identity_verification_status") === "simulated_verified" };
+  const otherId = (s: Subject) => s.buyerId === user.id ? s.sellerId : s.buyerId;
+  const blocked = await blockedMemberIds(user.id, subjects.map(otherId));
+  return {
+    subjects: subjects.filter(subject => !blocked.has(otherId(subject))),
+    uid: user.id,
+    viewerVerified: viewer.get("identity_verification_status") === "simulated_verified",
+  };
 }
 
 function unreadFlag(subject: Subject, uid: string): boolean | undefined {

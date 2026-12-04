@@ -26,6 +26,8 @@ export const SELLER_TIER_CONFIG = {
 
 export type ListingStatus = "active" | "paused" | "reserved" | "hold" | "sold" | "removed";
 
+export const LISTING_SLOT_STATUSES: readonly ListingStatus[] = ["active", "hold", "reserved"];
+
 export type SellerProfileState = {
   sellerActivated: boolean;
   sellerTier: SellerTier;

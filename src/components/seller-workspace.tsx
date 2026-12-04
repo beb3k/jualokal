@@ -16,6 +16,7 @@ import type { MapPoint } from "@/map-points";
 import {
   formatQuotaFullMessage,
   getSellerListingQuota,
+  LISTING_SLOT_STATUSES,
   getSellerTierLabel,
   SELLER_LISTING_CATEGORIES,
   SELLER_LISTING_CONDITIONS,
@@ -141,7 +142,7 @@ export function SellerWorkspace({
     return () => { current = false; window.clearInterval(timer); window.removeEventListener("focus", refresh); };
   }, []);
 
-  const activeCount = listings.filter(item => item.status === "active" || item.status === "hold").length;
+  const activeCount = listings.filter(item => LISTING_SLOT_STATUSES.includes(item.status)).length;
   const quotaReached = activeCount >= maxQuota;
   const quotaPercent = Math.min(100, Math.round((activeCount / maxQuota) * 100));
 
@@ -523,6 +524,9 @@ export function SellerWorkspace({
               />
             </div>
 
+            {listings.some(item => item.status === "reserved") && (
+              <p className="seller-helper-text">Paid items awaiting handover still use a listing slot.</p>
+            )}
             {quotaReached ? (
               <div className="seller-quota-alert" role="status">
                 {formatQuotaFullMessage(seller.sellerTier)}

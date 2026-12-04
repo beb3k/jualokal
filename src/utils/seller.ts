@@ -16,6 +16,7 @@ import {
   computePublicLocationOffset,
   formatQuotaFullMessage,
   getSellerListingQuota,
+  LISTING_SLOT_STATUSES,
   listingPhotos,
   isValidMapPoint,
   normalizeSellerTier,
@@ -373,7 +374,7 @@ async function changeListing(change: ListingChange): Promise<ListingResult> {
       const takesSlot = change.action === "create" || change.action === "reactivate";
       if (takesSlot) {
         const tier = normalizeSellerTier(profile.member_tier);
-        const active = await tx.get(listings.where("seller_id", "==", user.id).where("status", "in", ["active", "hold"]));
+        const active = await tx.get(listings.where("seller_id", "==", user.id).where("status", "in", LISTING_SLOT_STATUSES).select());
         if (active.size >= getSellerListingQuota(tier)) throw new Error(formatQuotaFullMessage(tier));
       }
       const now = Timestamp.now();
