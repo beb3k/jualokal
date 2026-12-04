@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { getCurrentMember, savePublicIdentity, signOut } from "@/utils/auth";
 import { getMyOrders } from "@/utils/buyer";
 import { getSellerListings } from "@/utils/seller";
+import { getMyVerificationRequest } from "@/utils/verification";
 
 export const Route = createFileRoute("/dashboard")({
   validateSearch: (search: Record<string, unknown>): { mode?: "buy" | "sell" } => ({
@@ -17,14 +18,15 @@ export const Route = createFileRoute("/dashboard")({
   beforeLoad: async () => {
     const member = await getCurrentMember();
     if (member === null) throw redirect({ to: "/login" });
-    const [initialListings, initialOrders] =
+    const [initialListings, initialOrders, initialVerificationRequest] =
       member.publicIdentityComplete && !member.restricted
         ? await Promise.all([
             member.seller.sellerActivated ? getSellerListings() : Promise.resolve([]),
             getMyOrders(),
+            getMyVerificationRequest(),
           ])
-        : [[], []];
-    return { member, initialListings, initialOrders };
+        : [[], [], null];
+    return { member, initialListings, initialOrders, initialVerificationRequest };
   },
   component: DashboardPage,
 });
@@ -41,7 +43,8 @@ async function endAuthenticatedSession() {
 }
 
 function DashboardPage() {
-  const { member, initialListings, initialOrders } = Route.useRouteContext();
+  const { member, initialListings, initialOrders, initialVerificationRequest } =
+    Route.useRouteContext();
   const { mode } = Route.useSearch();
 
   if (member.restricted) return <RestrictedMemberStage />;
@@ -62,6 +65,7 @@ function DashboardPage() {
       initialOrders={initialOrders}
       initialSeller={member.seller}
       initialSellerActivationOpen={mode === "sell" && !member.seller.sellerActivated}
+      initialVerificationRequest={initialVerificationRequest}
       isAdmin={member.isAdmin}
       memberTier={member.memberTier}
       onExit={endAuthenticatedSession}

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { FormEvent } from "react";
 
 import { isActiveOrderStatus, type MarketplaceOrderItem } from "@/buyer-domain";
 import { BuyerWorkspace } from "@/components/buyer-workspace";
@@ -14,6 +15,10 @@ import {
 import { getCurrentMember } from "@/utils/auth";
 import { getMyOrders } from "@/utils/buyer";
 import { completeSellerActivation, getSellerListings } from "@/utils/seller";
+import {
+  submitVerificationRequest,
+  type MemberVerificationRequestSummary,
+} from "@/utils/verification";
 
 type VerifiedMemberExperienceProps = {
   activeStrikeCount: number;
@@ -25,6 +30,7 @@ type VerifiedMemberExperienceProps = {
   initialOrders: MarketplaceOrderItem[];
   initialSeller: SellerProfileState;
   initialSellerActivationOpen?: boolean;
+  initialVerificationRequest?: MemberVerificationRequestSummary | null;
   isAdmin: boolean;
   memberTier: MemberTier;
   onExit: () => Promise<boolean>;
@@ -142,6 +148,7 @@ function VerifiedMemberExperience({
   initialOrders,
   initialSeller,
   initialSellerActivationOpen = false,
+  initialVerificationRequest = null,
   isAdmin,
   memberTier,
   onExit,
@@ -157,6 +164,17 @@ function VerifiedMemberExperience({
   const [currentQualifyingPartners, setCurrentQualifyingPartners] = useState(qualifyingPartnerCount);
   const [currentStrikes, setCurrentStrikes] = useState(activeStrikeCount);
   const [currentBlocker, setCurrentBlocker] = useState(hasTierBlocker);
+  const [verificationRequest, setVerificationRequest] =
+    useState<MemberVerificationRequestSummary | null>(initialVerificationRequest);
+  const [verifyName, setVerifyName] = useState(
+    initialVerificationRequest?.nameConfirmation ?? publicIdentity,
+  );
+  const [verifyContact, setVerifyContact] = useState(
+    initialVerificationRequest?.contactReference ?? "",
+  );
+  const [verifyNote, setVerifyNote] = useState(initialVerificationRequest?.note ?? "");
+  const [verifySubmitting, setVerifySubmitting] = useState(false);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
   const { activePurchases: currentPurchaseLimit, activeListings: currentListingLimit } =
     MEMBER_TIER_LIMITS[currentMemberTier];
   const [sellerState, setSellerState] = useState<SellerProfileState>(initialSeller);
@@ -192,6 +210,34 @@ function VerifiedMemberExperience({
     if (!completed) {
       setSignOutError("Sign out failed. Your session remains active; try again.");
       setSigningOut(false);
+    }
+  }
+
+  async function handleSubmitVerification(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setVerifyError(null);
+    setVerifySubmitting(true);
+    try {
+      const result = await submitVerificationRequest({
+        data: {
+          nameConfirmation: verifyName,
+          contactReference: verifyContact,
+          note: verifyNote.trim() || null,
+        },
+      });
+      if (!result.ok) {
+        setVerifyError(result.message);
+        return;
+      }
+      setVerificationRequest(result.request);
+    } catch (error) {
+      setVerifyError(
+        error instanceof Error
+          ? error.message
+          : "Could not submit verification request. Try again.",
+      );
+    } finally {
+      setVerifySubmitting(false);
     }
   }
 
@@ -478,6 +524,150 @@ function VerifiedMemberExperience({
               details remain hidden from other members.
             </p>
           </div>
+        </section>
+
+        <section aria-label="Identity Verification" className="member-card">
+          <div className="member-card-heading">
+            <div>
+              <p className="eyebrow">Private to your account</p>
+              <h2>Identity Verification</h2>
+            </div>
+            <span
+              className={
+                currentIdentityVerified ? "status-pill status-success" : "status-pill"
+              }
+            >
+              {currentIdentityVerified
+                ? "Verified"
+                : verificationRequest?.status === "pending"
+                  ? "Verification pending review"
+                  : verificationRequest?.status === "rejected"
+                    ? "Action needed"
+                    : "Optional upgrade"}
+            </span>
+          </div>
+
+          {currentIdentityVerified ? (
+            <p>
+              Your identity is verified. You hold {tierLabel} limits ({currentPurchaseLimit} active
+              Purchase Commitments and {currentListingLimit} active listings after Seller
+              Activation).
+            </p>
+          ) : verificationRequest?.status === "pending" ? (
+            <div className="grid gap-3">
+              <p>
+                <strong>Verification pending review.</strong> An Admin will review your submission.
+                You can continue browsing, buying, and selling as a Basic Member while you wait.
+              </p>
+              <div className="privacy-note">
+                <span aria-hidden="true">◇</span>
+                <p>
+                  Submitted: <strong>{verificationRequest.nameConfirmation}</strong> ·{" "}
+                  {verificationRequest.contactReference}
+                  {verificationRequest.note ? ` · ${verificationRequest.note}` : ""}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="grid gap-4">
+              {verificationRequest?.status === "rejected" && verificationRequest.rejectionReason ? (
+                <div
+                  className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm"
+                  role="status"
+                >
+                  <p className="font-semibold text-destructive">Verification not approved</p>
+                  <p className="mt-1 text-foreground">
+                    Private feedback: {verificationRequest.rejectionReason}
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Only you can see this feedback. Edit your details below and resubmit.
+                  </p>
+                </div>
+              ) : null}
+
+              <p>
+                Upgrade from Basic Member to Verified Member (
+                {MEMBER_TIER_LIMITS.verified.activePurchases} active Purchase Commitments and{" "}
+                {MEMBER_TIER_LIMITS.verified.activeListings} active listings) with a lightweight
+                Admin check.
+              </p>
+
+              <div className="privacy-note">
+                <span aria-hidden="true">◇</span>
+                <p>
+                  Lightweight MVP check only: never upload real government ID cards (KTP), selfies,
+                  or biometric data here.
+                </p>
+              </div>
+
+              <form className="grid gap-4" onSubmit={handleSubmitVerification}>
+                <div className="grid gap-2">
+                  <label className="text-sm font-medium" htmlFor="verify-name">
+                    Name confirmation
+                  </label>
+                  <input
+                    className="h-10 rounded-md border bg-background px-3 text-sm"
+                    id="verify-name"
+                    maxLength={100}
+                    minLength={2}
+                    onChange={(event) => setVerifyName(event.target.value)}
+                    placeholder="Confirm your full name"
+                    required
+                    type="text"
+                    value={verifyName}
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <label className="text-sm font-medium" htmlFor="verify-contact">
+                    Phone number or campus/student email
+                  </label>
+                  <input
+                    className="h-10 rounded-md border bg-background px-3 text-sm"
+                    id="verify-contact"
+                    maxLength={120}
+                    minLength={5}
+                    onChange={(event) => setVerifyContact(event.target.value)}
+                    placeholder="e.g. +62 812-xxxx-xxxx or you@campus.ac.id"
+                    required
+                    type="text"
+                    value={verifyContact}
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <label className="text-sm font-medium" htmlFor="verify-note">
+                    Short note (optional)
+                  </label>
+                  <textarea
+                    className="rounded-md border bg-background p-3 text-sm"
+                    id="verify-note"
+                    maxLength={300}
+                    onChange={(event) => setVerifyNote(event.target.value)}
+                    placeholder="e.g. Campus affiliation or local community note (no ID numbers)"
+                    rows={2}
+                    value={verifyNote}
+                  />
+                </div>
+                {verifyError ? (
+                  <p className="text-sm text-destructive" role="alert">
+                    {verifyError}
+                  </p>
+                ) : null}
+                <div>
+                  <button
+                    className="button button-primary"
+                    disabled={verifySubmitting}
+                    type="submit"
+                  >
+                    {verifySubmitting
+                      ? "Submitting…"
+                      : verificationRequest?.status === "rejected"
+                        ? "Resubmit verification request"
+                        : "Submit verification request"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </section>
 
         {sellerActivated ? null : (

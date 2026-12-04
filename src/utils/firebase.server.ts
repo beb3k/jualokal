@@ -1,7 +1,7 @@
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
-import type { Timestamp } from "firebase-admin/firestore";
+import type { Timestamp, Transaction } from "firebase-admin/firestore";
 
 import { firebaseEmulatorHosts, getFirebaseProjectId, useFirebaseEmulators } from "./firebase-config";
 import type { EscrowStatus, OrderStatus, PaymentMethod } from "@/buyer-domain";
@@ -152,10 +152,28 @@ export type OrderMessageDocument = {
   created_at: Timestamp;
 };
 
+export type VerificationRequestStatus = "pending" | "approved" | "rejected";
+
+export type VerificationRequestDocument = {
+  member_id: string;
+  name_confirmation: string;
+  contact_reference: string;
+  note: string | null;
+  status: VerificationRequestStatus;
+  provider: string;
+  provider_reference: string;
+  rejection_reason: string | null;
+  reviewed_by: string | null;
+  submitted_at: Timestamp;
+  reviewed_at: Timestamp | null;
+  updated_at: Timestamp;
+};
+
 export const MEMBER_PROFILES = "member_profiles";
 export const SELLER_LISTINGS = "listings";
 export const MARKETPLACE_ORDERS = "orders";
 export const ORDER_MESSAGES_SUBCOLLECTION = "messages";
+export const VERIFICATION_REQUESTS = "verification_requests";
 
 function getAdminApp() {
   if (useFirebaseEmulators) {
@@ -188,6 +206,52 @@ export function marketplaceOrdersCollection() {
 
 export function orderMessagesCollection(orderId: string) {
   return marketplaceOrdersCollection().doc(orderId).collection(ORDER_MESSAGES_SUBCOLLECTION);
+}
+
+export function verificationRequestsCollection() {
+  return getAdminFirestore().collection(VERIFICATION_REQUESTS);
+}
+
+export function verificationRequestRef(memberId: string) {
+  return verificationRequestsCollection().doc(memberId);
+}
+
+// Canonical server-only verification-provider transition boundary.
+// In the MVP, Admin review drives transitions through this function; at full
+// launch, an exchange-grade KYC provider webhook calls this same boundary with
+// only the verified/rejected outcome and provider reference (never raw IDs or biometrics).
+export function applyVerificationOutcome(
+  transaction: Transaction,
+  input: Readonly<{
+    memberId: string;
+    profile: MemberProfile;
+    outcome: "pending" | "verified" | "rejected";
+    providerReference?: string;
+  }>,
+): MemberTier {
+  const ref = memberProfileRef(input.memberId);
+
+  if (input.outcome === "verified") {
+    const nextTier = resolveMemberTier({
+      ...input.profile,
+      identity_verification_status: "verified",
+    });
+    transaction.update(ref, {
+      identity_verification_status: "verified",
+      identity_verified_at: FieldValue.serverTimestamp(),
+      verification_provider_reference: input.providerReference ?? null,
+      member_tier: nextTier,
+      updated_at: FieldValue.serverTimestamp(),
+    });
+    return nextTier;
+  }
+
+  transaction.update(ref, {
+    identity_verification_status: input.outcome,
+    member_tier: "basic",
+    updated_at: FieldValue.serverTimestamp(),
+  });
+  return "basic";
 }
 
 // Replaces the former `create_member_profile` signup trigger: every
