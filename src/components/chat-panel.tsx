@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ADJUSTMENT_CUTOFF_MS, chatPrompts, REPLY_LIMIT, type ChatTarget, type ChatView } from "@/chat";
-import { blockChatContact, getChat, getListingQuestions, sendChat } from "@/utils/chat";
+import { cancelBlockedOrder, blockChatContact, getChat, getListingQuestions, sendChat } from "@/utils/chat";
 import { Button } from "./ui/button";
 
 export function ChatPanel({ target, label }: { target: ChatTarget; label: string }) {
@@ -67,7 +67,7 @@ function Conversation({ target }: { target: ChatTarget }) {
     return () => window.clearTimeout(timer);
   }, [cutoff]);
 
-  async function submit(action: "prompt" | "reply" | "block" | "report", promptId?: string) {
+  async function submit(action: "prompt" | "reply" | "block" | "report" | "recover", promptId?: string) {
     if (busy) return;
     setBusy(true);
     setNotice("");
@@ -78,11 +78,15 @@ function Conversation({ target }: { target: ChatTarget }) {
           ? await sendChat({
               data: action === "prompt" ? { target, promptId } : { target, text: draft },
             })
-          : await blockChatContact({
+          : action === "recover" ? await cancelBlockedOrder({ data: target }) : await blockChatContact({
               data: action === "block" ? { target } : { target, report: { category, description } },
             });
       if (!response.ok) throw new Error(response.message);
       if (action === "reply") setDraft("");
+      if (action === "block" || action === "recover") {
+        setNotice(response.value ? "Order cancelled. Escrow refunded and the listing returned to sale." : "Contact blocked.");
+        window.dispatchEvent(new Event("jualokal-orders-changed"));
+      }
       if (action === "report") {
         setReporting(false);
         setDescription("");
@@ -168,6 +172,9 @@ function Conversation({ target }: { target: ChatTarget }) {
               </Button>
             </form>
           )}
+          {chat.canCancelBlockedOrder && <Button type="button" disabled={busy} onClick={() => {
+            if (window.confirm("Cancel this buyer-blocked order, refund escrow and return the item to sale?")) void submit("recover");
+          }}>Cancel blocked order</Button>}
           {chat.opened && (
             <div className="seller-form-actions">
               {!chat.contactBlocked && (
@@ -176,7 +183,7 @@ function Conversation({ target }: { target: ChatTarget }) {
                   variant="outline"
                   disabled={busy}
                   onClick={() => {
-                    if (window.confirm("Block contact in all conversations with this member?"))
+                    if (window.confirm("Block contact with this member? Each paid order you have awaiting handover as their buyer will be cancelled and refunded. The item returns to sale and you receive a 30-day Reliability Strike per cancelled order."))
                       void submit("block");
                   }}
                 >

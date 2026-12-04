@@ -268,6 +268,28 @@ export function OrdersWorkspace({
   const codOutOfBounds =
     codDistanceKm !== null && codDistanceKm > COD_HANDOVER_MAX_RADIUS_KM;
 
+  const awaitingHandover = orders.some(order => order.status === "awaiting_seller" || order.status === "handover_scheduled");
+  useEffect(() => {
+    if (!awaitingHandover) return;
+    let active = true;
+    let request = 0;
+    async function sync() {
+      if (document.hidden) return;
+      const current = ++request;
+      try {
+        const fresh = await getMyOrders();
+        if (active && current === request) onOrdersChange(fresh);
+      } catch { /* Keep the last order list available for a manual refresh. */ }
+    }
+    const timer = window.setInterval(sync, 5000);
+    window.addEventListener("jualokal-orders-changed", sync);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("jualokal-orders-changed", sync);
+    };
+  }, [awaitingHandover, onOrdersChange]);
+
   async function handleRefreshOrders() {
     setRefreshing(true);
     try {
@@ -926,7 +948,15 @@ export function OrdersWorkspace({
                     </div>
                   </div>
 
-                  <OrderStepper status={order.status} />
+                  {order.status === "cancelled" ? (
+                    <div className="seller-privacy-banner">
+                      <p>{order.cancelledByBuyerBlock ? "Order cancelled after buyer contact block. Escrow refunded. The listing returned to sale." : "Order cancelled."}
+                        {order.strikeExpiresMs && order.role === "buyer" && (
+                          <> Your Reliability Strike {order.strikeExpiresMs > Date.now() ? "expires" : "expired"} on {new Date(order.strikeExpiresMs).toLocaleDateString("en-GB")}.</>
+                        )}
+                      </p>
+                    </div>
+                  ) : <OrderStepper status={order.status} />}
 
                   {/* Seller POV: Accept & Pilih Titik COD */}
                   {order.role === "seller" && order.status === "awaiting_seller" ? (

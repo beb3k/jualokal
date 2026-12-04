@@ -29,6 +29,8 @@ export type MemberProfile = {
   successful_handover_count: number;
   transaction_partner_count: number;
   buyer_tier: BuyerTier;
+  buyer_strike_expires_ms?: number;
+  trade_suspended_until_ms?: number;
   is_restricted: boolean;
   seller_activated?: boolean;
   member_tier?: SellerTier;
@@ -83,10 +85,12 @@ export type MarketplaceOrderDocument = {
   handover_address: string | null;
   handover_landmark: string | null;
   handover_time: string | null;
-  handover_start_ms?: number;
+  handover_start_ms?: number | null;
   accepted_at: Timestamp | null;
   completed_at: Timestamp | null;
   buyer_satisfied: boolean;
+  cancellation_reason?: "buyer_contact_block";
+  strike_expires_ms?: number;
   dispute_reason?: string | null;
   dispute_note?: string | null;
   dispute_photo_url?: string | null;

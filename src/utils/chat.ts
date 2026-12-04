@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { ChatTarget } from "@/chat";
-import { readChat, writeChat, listingQuestions, stopContact } from "./chat.server";
+import { readChat, writeChat, listingQuestions, stopContact, recoverBlockedOrder } from "./chat.server";
 
 function fields(input: unknown, allowed: string[]): Record<string, unknown> {
   if (
@@ -63,6 +63,9 @@ export const sendChat = createServerFn({ method: "POST" })
     throw new Error("Choose one question or write one reply.");
   })
   .handler(({ data }) => result(writeChat(data.target, data.message)));
+
+export const cancelBlockedOrder = createServerFn({ method: "POST" }).validator(target)
+  .handler(({ data }) => result(recoverBlockedOrder(data)));
 
 export const blockChatContact = createServerFn({ method: "POST" })
   .validator((input: unknown) => {

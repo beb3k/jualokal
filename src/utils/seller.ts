@@ -354,6 +354,7 @@ async function changeListing(change: ListingChange): Promise<ListingResult> {
         throw new Error("Complete Seller Activation before publishing a listing.");
       }
       if (profile.is_restricted) throw new Error("This account is restricted.");
+      if ((profile.trade_suspended_until_ms ?? 0) > Date.now() && ["create", "reactivate"].includes(change.action)) throw new Error("Selling is temporarily suspended.");
       const previous = change.action === "create" ? undefined : (await tx.get(ref)).data() as SellerListingDocument | undefined;
       if (change.action !== "create") {
         if (!previous || previous.seller_id !== user.id || previous.status === "removed") throw new Error("Listing unavailable.");

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { FieldValue, type Transaction } from "firebase-admin/firestore";
 import { chatPrompts, legacyHandoverStart, sellerReply, type ChatTarget, type ChatView } from "@/chat";
+import { contactBlockRef, cancelBuyerBlockedHandovers, pendingHandover } from "./contact-block.server";
 import { isActiveOrderStatus } from "@/buyer-domain";
 import {
   getAdminFirestore,
@@ -40,8 +41,7 @@ async function resolveChat(tx: Transaction, target: ChatTarget, uid: string) {
   const thread = db
     .collection("chat_threads")
     .doc(orderChat ? "order_" + target.id : key("listing", target.id, buyerId));
-  const pair = key(...[buyerId, sellerId].sort());
-  const block = db.collection("contact_blocks").doc(pair);
+  const block = contactBlockRef(buyerId, sellerId);
   const [threadDoc, blocked, buyer, seller] = await tx.getAll(
     thread,
     block,
@@ -83,6 +83,9 @@ async function resolveChat(tx: Transaction, target: ChatTarget, uid: string) {
     opened,
     readOnly,
     contactBlocked,
+    safetyBlocked: Boolean(blocked.get("reporters")?.length),
+    canCancelBlockedOrder: orderChat && role === "seller" && contactBlocked && pendingHandover(data) &&
+      blocked.get("blocked_by")?.includes(buyerId) === true && !blocked.get("reporters")?.length,
     buyerId,
     sellerId,
     senderName,
@@ -102,6 +105,7 @@ export async function readChat(target: ChatTarget): Promise<ChatView> {
       role: chat.role,
       readOnly: chat.readOnly,
       contactBlocked: chat.contactBlocked,
+      canCancelBlockedOrder: chat.canCancelBlockedOrder,
       handoverAt: chat.handoverAt,
       messages: rows.map((row) => ({
         id: row.id,
@@ -188,9 +192,13 @@ export async function stopContact(
 ) {
   const uid = await memberId();
   const db = getAdminFirestore();
-  await db.runTransaction(async (tx) => {
+  return db.runTransaction(async (tx) => {
     const chat = await resolveChat(tx, target, uid);
     if (!chat.opened) throw new Error(unavailable);
+    // A manual block acts on purchases made by the blocker, even from a listing conversation.
+    const cancelled = report || chat.safetyBlocked ? 0 : await cancelBuyerBlockedHandovers(
+      tx, uid, uid === chat.buyerId ? chat.sellerId : chat.buyerId,
+    );
     if (report) {
       const reportRef = db
         .collection("safety_reports")
@@ -217,5 +225,16 @@ export async function stopContact(
       },
       { merge: true },
     );
+    return cancelled;
+  });
+}
+
+
+export async function recoverBlockedOrder(target: ChatTarget) {
+  const uid = await memberId();
+  return getAdminFirestore().runTransaction(async tx => {
+    const chat = await resolveChat(tx, target, uid);
+    if (!chat.canCancelBlockedOrder) throw new Error("This order cannot be cancelled for a buyer block.");
+    return cancelBuyerBlockedHandovers(tx, chat.buyerId, chat.sellerId, target.id);
   });
 }

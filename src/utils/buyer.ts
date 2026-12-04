@@ -1,4 +1,5 @@
 import { wibDate } from "@/chat";
+import { contactBlockRef } from "./contact-block.server";
 import { CHECKOUT_HOLD_MS } from "@/checkout";
 import { createServerFn } from "@tanstack/react-start";
 import { deleteCookie, getCookie } from "@tanstack/react-start/server";
@@ -219,7 +220,9 @@ export const startListingHold = createServerFn({ method: "POST" })
       if (!buyer || buyer.is_restricted || buyer.identity_verification_status !== "simulated_verified") throw new Error("Checkout unavailable.");
       if (!listing || listing.status !== "active" || listing.seller_id === user.id) throw new Error("This listing is unavailable.");
       const seller = (await tx.get(memberProfileRef(listing.seller_id))).data();
-      if (!seller || seller.is_restricted) throw new Error("This listing is unavailable.");
+      if (!seller || seller.is_restricted || (seller.trade_suspended_until_ms ?? 0) > Date.now()) throw new Error("This listing is unavailable.");
+      if ((buyer.trade_suspended_until_ms ?? 0) > Date.now()) throw new Error("Buying is temporarily suspended.");
+      if ((await tx.get(contactBlockRef(user.id, listing.seller_id))).get("active")) throw new Error("Checkout is unavailable between these members.");
       if ((listing.revision ?? 0) !== data.revision) throw new Error("This listing changed. Refresh before checkout.");
       const now = Date.now();
       if ((buyer.checkout_expires_ms ?? 0) > now && buyer.checkout_listing_id !== ref.id) throw new Error("Finish or cancel your current checkout.");
@@ -319,7 +322,13 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
           }
           const sellerSnap = await transaction.get(memberProfileRef(listing.seller_id));
           const sellerProfile = sellerSnap.data() as MemberProfile | undefined;
-          if (sellerProfile?.is_restricted) {
+          if ((buyer.trade_suspended_until_ms ?? 0) > Date.now()) throw new Error("Buying is temporarily suspended.");
+          if ((await transaction.get(contactBlockRef(user.id, listing.seller_id))).get("active")) throw new Error("Checkout is unavailable between these members.");
+          if ((buyer.buyer_strike_expires_ms ?? 0) > Date.now()) {
+            const commitments = await transaction.get(ordersCol.where("buyer_id", "==", user.id).where("escrow_status", "==", "held").limit(1));
+            if (!commitments.empty) throw new Error("Your current buyer tier permits one active purchase.");
+          }
+          if (sellerProfile?.is_restricted || (sellerProfile?.trade_suspended_until_ms ?? 0) > Date.now()) {
             throw new Error("Barang ini sedang tidak tersedia.");
           }
 
@@ -491,6 +500,8 @@ export const getMyOrders = createServerFn({ method: "GET" }).handler(
       acceptedAtMs: raw.accepted_at?.toMillis?.() ?? null,
       completedAtMs: raw.completed_at?.toMillis?.() ?? null,
       buyerSatisfied: Boolean(raw.buyer_satisfied),
+      cancelledByBuyerBlock: raw.cancellation_reason === "buyer_contact_block",
+      ...(role === "buyer" && raw.strike_expires_ms ? { strikeExpiresMs: raw.strike_expires_ms } : {}),
       disputeReason: typeof raw.dispute_reason === "string" ? raw.dispute_reason : null,
       disputeNote: typeof raw.dispute_note === "string" ? raw.dispute_note : null,
       disputePhotoUrl: isValidListingPhotoDataUrl(raw.dispute_photo_url)

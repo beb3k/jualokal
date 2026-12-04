@@ -754,6 +754,8 @@ The production bundle built with the local test control excluded. Type checking 
 
 Work began from `52d227f`. Buyers select from six listing questions or five order messages. Sellers reply in an existing thread. The message transaction checks membership, the pair's contact block, order or listing status, and the applicable message rules before saving. Existing order messages remain in their original collection. [Issue #73](https://github.com/beb3k/jualokal/issues/73)
 
+The buyer's manual contact block now cancels their paid orders awaiting handover with that seller. The transaction refunds held escrow, issues a private Reliability Strike for each cancelled order, and republishes the reserved listing. A seller can settle a previously blocked order from its chat. Manual acceptance of this correction is pending.
+
 New handovers record a date and time in Bandung. For an older order that saved only a clock time, chat uses its first occurrence after acceptance. Both paths use the same 12-hour cutoff.
 
 The owner requested manual testing for this ticket. No automated test suite was run. Browser acceptance is pending.

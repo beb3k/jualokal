@@ -29,6 +29,7 @@ export type ChatView = {
   opened: boolean;
   readOnly: boolean;
   contactBlocked: boolean;
+  canCancelBlockedOrder: boolean;
   role: "buyer" | "seller";
   handoverAt: number | null;
   messages: ChatMessage[];

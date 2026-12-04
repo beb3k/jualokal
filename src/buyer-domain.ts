@@ -144,6 +144,8 @@ export type MarketplaceOrderItem = {
   acceptedAtMs: number | null;
   completedAtMs: number | null;
   buyerSatisfied: boolean;
+  cancelledByBuyerBlock?: boolean;
+  strikeExpiresMs?: number;
   disputeReason: string | null;
   disputeNote: string | null;
   disputePhotoUrl: string | null;
