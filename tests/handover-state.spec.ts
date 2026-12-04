@@ -22,12 +22,12 @@ import {
   sellerConfirmHandover,
   sellerProposeHandover,
   sellerProposeRepeatHandover,
-  type BuyerTier,
   type HandoverActionResult,
   type HandoverPoint,
   type HandoverState,
   type HandoverWindow,
 } from "../src/handover";
+import type { MemberTierLabel } from "../src/trust";
 
 const committedAtMs = Date.UTC(2026, 6, 17, 0, 0); // 07:00 WIB
 
@@ -70,7 +70,7 @@ function window(
   return { id, startsAtMs, endsAtMs };
 }
 
-function initialState(buyerTier: BuyerTier = "Trusted Buyer") {
+function initialState(buyerTier: MemberTierLabel = "Trusted Member") {
   return createInitialHandoverState({
     commitmentId: "commitment-listing-1-1000",
     buyerId: "buyer-1",
@@ -542,7 +542,15 @@ test("zone, Handover Hours, evening, and front-gate restrictions are enforced", 
   ).toBe(true);
 
   expect(
-    sellerProposeHandover(initialState("Reliable Buyer"), {
+    sellerProposeHandover(initialState("Basic Member"), {
+      proposedAtMs: committedAtMs,
+      point: frontGatePoint(),
+      windows: frontGateWindows,
+    }),
+  ).toMatchObject({ ok: false, reason: "front-gate-not-eligible" });
+
+  expect(
+    sellerProposeHandover(initialState("Verified Member"), {
       proposedAtMs: committedAtMs,
       point: frontGatePoint(),
       windows: frontGateWindows,

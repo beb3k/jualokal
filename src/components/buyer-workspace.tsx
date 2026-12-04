@@ -31,7 +31,7 @@ import { DISCOVERY_CATEGORIES, type DiscoveryCategory } from "@/discovery";
 import { formatRupiah } from "@/format";
 import type { useBrowsingLocation } from "@/use-browsing-location";
 import { useFirebaseEmulators } from "@/utils/firebase-config";
-import { getSellerTierLabel } from "@/seller-domain";
+import { formatMemberTierLabel } from "@/trust";
 import { startListingHold, cancelListingHold, createBuyerOrder, getNearbyActiveListings } from "@/utils/buyer";
 
 
@@ -383,7 +383,7 @@ export function BuyerWorkspace({
                             <span aria-hidden="true">·</span>
                             <span>{item.sellerPublicIdentity}</span>
                             <span className="buyer-tier-pill">
-                              {getSellerTierLabel(item.sellerTier)}
+                              {formatMemberTierLabel(item.sellerMemberTier)}
                             </span>
                           </div>
                         </div>
@@ -421,7 +421,7 @@ export function BuyerWorkspace({
                 </div>
                 <div className="buyer-detail-badges">
                   <span className="buyer-tier-pill">
-                    {getSellerTierLabel(selectedSellerGroup.sellerTier)}
+                    {formatMemberTierLabel(selectedSellerGroup.sellerMemberTier)}
                   </span>
                   <span className="buyer-distance-pill">
                     <MapPin aria-hidden="true" className="seller-inline-icon" />{" "}
@@ -513,7 +513,7 @@ export function BuyerWorkspace({
                 </div>
                 <div className="buyer-detail-badges">
                   <span className="buyer-tier-pill">
-                    {getSellerTierLabel(selectedListing.sellerTier)}
+                    {formatMemberTierLabel(selectedListing.sellerMemberTier)}
                   </span>
                   <span className="buyer-distance-pill">
                     <MapPin aria-hidden="true" className="seller-inline-icon" />{" "}

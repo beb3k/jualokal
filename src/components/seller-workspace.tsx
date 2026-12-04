@@ -17,16 +17,27 @@ import {
   formatQuotaFullMessage,
   getSellerListingQuota,
   LISTING_SLOT_STATUSES,
-  getSellerTierLabel,
+  PAYOUT_PROVIDERS,
   SELLER_LISTING_CATEGORIES,
   SELLER_LISTING_CONDITIONS,
-
   type SellerListingCategory,
   type SellerListingCondition,
   type SellerListingItem,
   type SellerProfileState,
 } from "@/seller-domain";
-import { createSellerListing, editSellerListing, changeSellerListingStatus, getSellerListings, saveSellerHomeAnchor } from "@/utils/seller";
+import {
+  TRUSTED_MEMBER_PARTNER_TARGET,
+  formatMemberTierLabel,
+  type MemberTier,
+} from "@/trust";
+import {
+  changeSellerListingStatus,
+  createSellerListing,
+  editSellerListing,
+  getSellerListings,
+  saveSellerHomeAnchor,
+  updateSellerPayoutDestination,
+} from "@/utils/seller";
 
 const NOMINATIM_TIMEOUT_MS = 6_000;
 
@@ -58,9 +69,12 @@ async function reverseGeocodeNominatim(
 
 type SellerWorkspaceProps = {
   publicIdentity: string;
+  memberTier: MemberTier;
+  differentPartnerCount: number;
   seller: SellerProfileState;
   initialListings: SellerListingItem[];
   activeOrderCount?: number;
+  activeSellerOrderCount?: number;
   onSellerChange: (nextSeller: SellerProfileState) => void;
   onOpenBuyerMode?: () => void;
   onOpenOrders?: () => void;
@@ -72,9 +86,12 @@ type SellerWorkspaceProps = {
 
 export function SellerWorkspace({
   publicIdentity,
+  memberTier,
+  differentPartnerCount,
   seller,
   initialListings,
   activeOrderCount = 0,
+  activeSellerOrderCount = 0,
   onSellerChange,
   onOpenBuyerMode,
   onOpenOrders,
@@ -83,7 +100,7 @@ export function SellerWorkspace({
   signingOut,
   signOutError,
 }: SellerWorkspaceProps) {
-  const [showLocation, setShowLocation] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
   const [draftAnchor, setDraftAnchor] = useState<MapPoint | null>(seller.homeAnchor);
   const [address, setAddress] = useState(seller.homeAnchorAddress ?? "");
   const [landmark, setLandmark] = useState(seller.homeAnchorLandmark ?? "");
@@ -95,6 +112,29 @@ export function SellerWorkspace({
     kind: "success" | "error";
     text: string;
   } | null>(null);
+
+  const [payoutProvider, setPayoutProvider] = useState(seller.payoutSummary?.provider ?? "");
+  const [payoutAccountNumber, setPayoutAccountNumber] = useState("");
+  const [payoutAccountHolder, setPayoutAccountHolder] = useState(
+    seller.payoutSummary?.accountHolderName ?? "",
+  );
+  const [savingPayout, setSavingPayout] = useState(false);
+  const [payoutMessage, setPayoutMessage] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    setDraftAnchor(seller.homeAnchor);
+    setAddress(seller.homeAnchorAddress ?? "");
+    setLandmark(seller.homeAnchorLandmark ?? "");
+    setPayoutProvider(seller.payoutSummary?.provider ?? "");
+    setPayoutAccountHolder(seller.payoutSummary?.accountHolderName ?? "");
+  }, [seller]);
 
   const [listings, setListings] = useState<SellerListingItem[]>(initialListings);
   useEffect(() => {
@@ -125,9 +165,8 @@ export function SellerWorkspace({
     };
   }, []);
 
-
-  const maxQuota = getSellerListingQuota(seller.sellerTier);
-  const tierLabel = getSellerTierLabel(seller.sellerTier);
+  const maxQuota = getSellerListingQuota(memberTier);
+  const tierLabel = formatMemberTierLabel(memberTier);
   useEffect(() => {
     let current = true;
     async function refresh() {
@@ -177,14 +216,14 @@ export function SellerWorkspace({
       } else {
         setAddress(formatCoordsFallback(point));
         setGeocodeFallbackNotice(
-          "No address found. Enter the address and save the location.",
+          "Could not look up a street label from OpenStreetMap. Your pin coordinates are saved — edit the label manually and click Save Home Anchor.",
         );
       }
     } catch {
       if (controller.signal.aborted && geocodeAbortRef.current !== controller) return;
       setAddress(formatCoordsFallback(point));
       setGeocodeFallbackNotice(
-        "Address lookup failed. Enter the address and save the location.",
+        "OpenStreetMap reverse geocoding failed or timed out. Your pin coordinates are still recorded — edit the label manually and click Save Home Anchor.",
       );
     } finally {
       window.clearTimeout(timeoutId);
@@ -214,7 +253,7 @@ export function SellerWorkspace({
     if (!draftAnchor) {
       setLocationMessage({
         kind: "error",
-        text: "Select your Home Anchor on the map first.",
+        text: "Click the map to place your private Home Anchor pin first.",
       });
       return;
     }
@@ -237,12 +276,15 @@ export function SellerWorkspace({
       onSellerChange(result.seller);
       setLocationMessage({
         kind: "success",
-        text: "Home Anchor saved. Buyers see only the approximate area.",
+        text: "Home Anchor saved. Your exact location stays private — buyers only see an approximate Seller Discovery Marker within 1 km.",
       });
-    } catch {
+    } catch (error) {
       setLocationMessage({
         kind: "error",
-        text: "Could not save the location. Check your connection and try again.",
+        text:
+          error instanceof Error
+            ? error.message
+            : "Could not save Home Anchor. Check your connection and try again.",
       });
     } finally {
       setSavingLocation(false);
@@ -268,6 +310,41 @@ export function SellerWorkspace({
       const remaining = current.filter(other => other.id !== item.id);
       return item.status === "removed" ? remaining : [...remaining, item].sort((a, b) => b.createdAtMs - a.createdAtMs);
     });
+  }
+
+  async function handleSavePayout(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPayoutMessage(null);
+    setSavingPayout(true);
+    try {
+      const result = await updateSellerPayoutDestination({
+        data: {
+          provider: payoutProvider.trim(),
+          accountNumber: payoutAccountNumber.trim(),
+          accountHolderName: payoutAccountHolder.trim(),
+        },
+      });
+      if (!result.ok) {
+        setPayoutMessage({ kind: "error", text: result.message });
+        return;
+      }
+      onSellerChange(result.seller);
+      setPayoutAccountNumber("");
+      setPayoutMessage({
+        kind: "success",
+        text: "Payout destination updated. Only the masked summary is displayed.",
+      });
+    } catch (error) {
+      setPayoutMessage({
+        kind: "error",
+        text:
+          error instanceof Error
+            ? error.message
+            : "Could not update payout destination. Try again.",
+      });
+    } finally {
+      setSavingPayout(false);
+    }
   }
 
   async function handleCreateListing(event: FormEvent<HTMLFormElement>) {
@@ -317,10 +394,6 @@ export function SellerWorkspace({
         </div>
         <div className="seller-ws-header-end">
           <MessagesLink />
-          <button type="button" className="button button-compact button-outline"
-            disabled={photoProcessing || submittingListing || savingLocation} onClick={() => setShowLocation(!showLocation)}>
-            {showLocation ? "My Listings" : "Home Anchor"}
-          </button>
           {onOpenOrders ? (
             <button
               className="button button-compact button-outline buyer-header-orders"
@@ -370,21 +443,21 @@ export function SellerWorkspace({
         ) : null}
       </header>
 
-      <main aria-label={showLocation ? "Home Anchor" : "My Listings"} className={showLocation ? "seller-workspace-main" : "seller-inventory-main"}>
+      <main aria-label="Seller Map Workspace" className="seller-workspace-main">
         {/* Map: top on mobile, sticky left column on desktop */}
-        {showLocation && <SellerAnchorMap
+        <SellerAnchorMap
           homeAnchor={draftAnchor}
           onPickLocation={handlePickLocation}
           onSearchSelect={handleSearchSelect}
-        />}
+        />
 
         {/* Panels: below the map on mobile, scrollable right column on desktop */}
         <div className="seller-workspace-panel">
-          {/* 1. Specific Location Panel */}
-          {showLocation ? <section aria-label="Specific Location" className="seller-panel-card">
+          {/* 1. Private Home Anchor Panel */}
+          <section aria-label="Home Anchor" className="seller-panel-card">
             <div className="seller-panel-heading">
               <div>
-                <p className="eyebrow">Specific Location · Home Anchor</p>
+                <p className="eyebrow">Private to your account · Home Anchor</p>
                 <h1>Set your Home Anchor</h1>
               </div>
               <span
@@ -392,15 +465,24 @@ export function SellerWorkspace({
                   seller.publicLocation ? "status-pill status-success" : "status-pill"
                 }
               >
-                {seller.publicLocation ? "Location saved" : "Location required"}
+                {seller.publicLocation ? "Saved" : "Not set"}
               </span>
             </div>
+
+            {activeSellerOrderCount > 0 ? (
+              <p className="seller-warning-text" role="status">
+                Home Anchor is locked while you have {activeSellerOrderCount} active paid{" "}
+                {activeSellerOrderCount === 1 ? "order" : "orders"}. Complete or resolve active
+                orders before moving your Home Anchor.
+              </p>
+            ) : null}
 
             <form className="seller-location-form" onSubmit={handleSaveLocation}>
               <div className="seller-field-group">
                 <div className="seller-field-header">
                   <Label htmlFor="seller-address">
-                    <MapPin aria-hidden="true" className="seller-inline-icon" /> Location address
+                    <MapPin aria-hidden="true" className="seller-inline-icon" /> Location label /
+                    address
                   </Label>
                   <button
                     className="seller-copy-btn"
@@ -425,15 +507,15 @@ export function SellerWorkspace({
                   onChange={(event) => setAddress(event.target.value)}
                   placeholder={
                     geocoding
-                      ? "Looking up address…"
-                      : "Select a point on the map or enter its address here"
+                      ? "Looking up location label from OpenStreetMap…"
+                      : "Click the map to fill this automatically, or type a location label manually"
                   }
                   rows={2}
                   value={address}
                 />
                 {geocoding ? (
                   <p className="seller-helper-text" role="status">
-                    Looking up address…
+                    Looking up location label from OpenStreetMap…
                   </p>
                 ) : null}
                 {geocodeFallbackNotice ? (
@@ -443,19 +525,19 @@ export function SellerWorkspace({
                 ) : null}
                 {draftAnchor ? (
                   <p className="seller-coords-meta">
-                    Private Home Anchor: {draftAnchor.lat.toFixed(5)},{" "}
+                    Private Home Anchor pin: {draftAnchor.lat.toFixed(5)},{" "}
                     {draftAnchor.lng.toFixed(5)}
                   </p>
                 ) : null}
               </div>
 
               <div className="seller-field-group">
-                <Label htmlFor="seller-landmark">Landmark (optional)</Label>
+                <Label htmlFor="seller-landmark">Landmark note (optional)</Label>
                 <Input
                   id="seller-landmark"
                   maxLength={200}
                   onChange={(event) => setLandmark(event.target.value)}
-                  placeholder="e.g. near the gate"
+                  placeholder="e.g. Near convenience store gate"
                   value={landmark}
                 />
               </div>
@@ -463,7 +545,8 @@ export function SellerWorkspace({
               <div className="seller-privacy-banner">
                 <ShieldCheck aria-hidden="true" className="seller-inline-icon" />
                 <p>
-                  Buyers see only an approximate area. Your Home Anchor stays private.
+                  Your exact Home Anchor stays in a server-only private record. Buyers only see an
+                  approximate Seller Discovery Marker within 1 km.
                 </p>
               </div>
 
@@ -482,21 +565,122 @@ export function SellerWorkspace({
 
               <Button
                 className="w-full sm:w-auto"
-                disabled={!draftAnchor || savingLocation}
+                disabled={!hydrated || !draftAnchor || savingLocation}
                 type="submit"
               >
-                {savingLocation ? "Saving location…" : "Save location"}
+                {savingLocation ? "Saving Home Anchor…" : "Save Home Anchor"}
               </Button>
             </form>
           </section>
 
-          : <>
-          <section aria-label="Listing capacity" className="seller-panel-card">
+          {/* 2. Private Payout Destination Panel */}
+          <section aria-label="Payout Destination" className="seller-panel-card">
+            <div className="seller-panel-heading">
+              <div>
+                <p className="eyebrow">Private to your account · Editable anytime</p>
+                <h2>Payout Destination</h2>
+              </div>
+              <span
+                className={
+                  seller.payoutSummary ? "status-pill status-success" : "status-pill"
+                }
+              >
+                {seller.payoutSummary ? "Saved" : "Not set"}
+              </span>
+            </div>
+
+            {seller.payoutSummary ? (
+              <div className="seller-privacy-banner">
+                <ShieldCheck aria-hidden="true" className="seller-inline-icon" />
+                <p>
+                  Current destination:{" "}
+                  <strong>
+                    {seller.payoutSummary.provider} · {seller.payoutSummary.maskedAccountNumber} ·{" "}
+                    {seller.payoutSummary.accountHolderName}
+                  </strong>
+                  . Full account numbers are never shown back in the browser.
+                </p>
+              </div>
+            ) : null}
+
+            <form className="seller-location-form" onSubmit={handleSavePayout}>
+              <div className="seller-field-group">
+                <Label htmlFor="seller-payout-provider">Bank or e-wallet</Label>
+                <Input
+                  id="seller-payout-provider"
+                  list="seller-payout-providers"
+                  maxLength={60}
+                  minLength={2}
+                  onChange={(event) => setPayoutProvider(event.target.value)}
+                  placeholder="e.g. BCA, Mandiri, GoPay, OVO"
+                  required
+                  value={payoutProvider}
+                />
+                <datalist id="seller-payout-providers">
+                  {PAYOUT_PROVIDERS.map((provider) => (
+                    <option key={provider} value={provider} />
+                  ))}
+                </datalist>
+              </div>
+
+              <div className="seller-field-group">
+                <Label htmlFor="seller-payout-number">Account or e-wallet number</Label>
+                <Input
+                  autoComplete="off"
+                  id="seller-payout-number"
+                  inputMode="numeric"
+                  maxLength={32}
+                  minLength={6}
+                  onChange={(event) => setPayoutAccountNumber(event.target.value)}
+                  placeholder="Enter new full account or e-wallet number"
+                  required
+                  value={payoutAccountNumber}
+                />
+              </div>
+
+              <div className="seller-field-group">
+                <Label htmlFor="seller-payout-holder">Account holder name</Label>
+                <Input
+                  id="seller-payout-holder"
+                  maxLength={100}
+                  minLength={2}
+                  onChange={(event) => setPayoutAccountHolder(event.target.value)}
+                  placeholder="Full name on the bank or e-wallet account"
+                  required
+                  value={payoutAccountHolder}
+                />
+              </div>
+
+              {payoutMessage ? (
+                <p
+                  className={
+                    payoutMessage.kind === "error"
+                      ? "seller-feedback-error"
+                      : "seller-feedback-success"
+                  }
+                  role={payoutMessage.kind === "error" ? "alert" : "status"}
+                >
+                  {payoutMessage.text}
+                </p>
+              ) : null}
+
+              <Button
+                className="w-full sm:w-auto"
+                disabled={!hydrated || savingPayout}
+                type="submit"
+              >
+                {savingPayout ? "Saving payout destination…" : "Save payout destination"}
+              </Button>
+            </form>
+          </section>
+
+          {/* 3. Member Tier & Listing Quota Panel */}
+          <section aria-label="Member Tier and Listing Quota" className="seller-panel-card">
             <div className="seller-quota-header">
               <div>
-                <p className="eyebrow">Active listing capacity</p>
+                <p className="eyebrow">Member Tier & Active Listing Quota</p>
                 <h2 className="seller-quota-title">
-                  {tierLabel} · {activeCount}/{maxQuota} active listings
+                  {tierLabel} · {activeCount}/{maxQuota} listings
                 </h2>
               </div>
               <Badge
@@ -527,18 +711,30 @@ export function SellerWorkspace({
             {listings.some(item => item.status === "reserved") && (
               <p className="seller-helper-text">Paid items awaiting handover still use a listing slot.</p>
             )}
+
+            <p className="seller-helper-text">
+              Completed transaction partners:{" "}
+              <strong>{differentPartnerCount}</strong>
+              {memberTier === "basic"
+                ? " · Complete Identity Verification to become a Verified Member (up to 5 active listings)."
+                : memberTier === "verified"
+                  ? ` · Complete ${TRUSTED_MEMBER_PARTNER_TARGET} clean handovers with ${TRUSTED_MEMBER_PARTNER_TARGET} different partners to become a Trusted Member (up to 10 active listings).`
+                  : " · You are at Trusted Member (up to 10 active listings)."}
+            </p>
+
             {quotaReached ? (
               <div className="seller-quota-alert" role="status">
-                {formatQuotaFullMessage(seller.sellerTier)}
+                {formatQuotaFullMessage(memberTier)}
               </div>
             ) : null}
           </section>
 
-          {/* 3. Create Listing Form & Active Listings */}
+          {/* 4. My Listings & Create/Edit Form */}
           <section aria-label="My Listings" className="seller-panel-card">
             <div className="seller-listings-header">
               <div>
-                <h1>My Listings</h1>
+                <p className="eyebrow">Seller Inventory</p>
+                <h2>My Listings</h2>
               </div>
               <Button
                 disabled={(!createFormOpen && quotaReached) || photoProcessing || submittingListing}
@@ -567,7 +763,8 @@ export function SellerWorkspace({
                 <h3>{editing ? "Edit listing" : "Create listing"}</h3>
                 {!seller.publicLocation ? (
                   <p className="seller-warning-text" role="status">
-                    Save your Home Anchor before publishing. Select Home Anchor in the header.
+                    Save your private Home Anchor pin above before publishing so buyers only see an
+                    approximate Seller Discovery Marker.
                   </p>
                 ) : null}
 
@@ -727,7 +924,6 @@ export function SellerWorkspace({
               </ul>
             )}
           </section>
-          </>}
         </div>
       </main>
     </div>

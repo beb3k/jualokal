@@ -14,7 +14,8 @@ const journeySlides: JourneySlide[] = [
   {
     step: "01 · Join",
     title: "Create your account",
-    description: "Anyone can register. Listings open after we verify your account.",
+    description:
+      "Sign up and set your Public Identity to enter immediately as a Basic Member.",
     image: "/landing/journey-1-browse-from-home.png",
     alt: "Illustration of a woman at her desk at home, smiling at her phone, with Bandung rooftops and hills through the window.",
   },

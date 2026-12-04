@@ -12,17 +12,43 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { registerWithEmail } from "@/utils/firebase-browser";
+import { registerWithEmail, signInWithGoogle } from "@/utils/firebase-browser";
 
 export type RegistrationMode = "buy" | "sell";
 
 export function RegisterForm({ mode }: { mode?: RegistrationMode }) {
   const [error, setError] = useState<string | null>(null);
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const isSellMode = mode === "sell";
+  const dashboardHref =
+    mode === "sell"
+      ? "/dashboard?mode=sell"
+      : mode === "buy"
+        ? "/dashboard?mode=buy"
+        : "/dashboard";
 
   useEffect(() => setHydrated(true), []);
+
+  async function submitGoogleRegistration() {
+    setError(null);
+    setGoogleSubmitting(true);
+
+    try {
+      const result = await signInWithGoogle();
+      if (result.status === "error") {
+        setError(result.message);
+        return;
+      }
+
+      window.location.assign(dashboardHref);
+    } catch {
+      setError("Google sign-in is temporarily unavailable. Try again.");
+    } finally {
+      setGoogleSubmitting(false);
+    }
+  }
 
   async function submitRegistration(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -56,13 +82,7 @@ export function RegisterForm({ mode }: { mode?: RegistrationMode }) {
         return;
       }
 
-      window.location.assign(
-        mode === "sell"
-          ? "/dashboard?mode=sell"
-          : mode === "buy"
-            ? "/dashboard?mode=buy"
-            : "/dashboard",
-      );
+      window.location.assign(dashboardHref);
     } catch {
       setError("Registration is temporarily unavailable. Try again.");
     } finally {
@@ -76,11 +96,28 @@ export function RegisterForm({ mode }: { mode?: RegistrationMode }) {
         <CardTitle className="font-serif text-2xl tracking-tight">Create your account</CardTitle>
         <CardDescription>
           {isSellMode
-            ? "Create your member account first. Next, verify your profile and activate selling."
-            : "Create your member account, then complete identity verification to browse and buy nearby."}
+            ? "Create your account first. Next, set your Public Identity and activate selling as a Basic Member."
+            : "Create your account, then set your Public Identity to enter immediately as a Basic Member."}
         </CardDescription>
       </CardHeader>
       <CardContent>
+        <Button
+          className="w-full"
+          disabled={!hydrated || googleSubmitting || submitting}
+          onClick={submitGoogleRegistration}
+          type="button"
+          variant="outline"
+        >
+          <span aria-hidden="true" className="font-bold text-[#4285f4]">
+            G
+          </span>
+          {googleSubmitting ? "Opening Google…" : "Continue with Google"}
+        </Button>
+        <div className="my-5 flex items-center gap-3" role="separator">
+          <span className="h-px flex-1 bg-border" />
+          <span className="text-xs text-muted-foreground">or use email</span>
+          <span className="h-px flex-1 bg-border" />
+        </div>
         <div className="grid gap-6">
           <form className="grid gap-5" onSubmit={submitRegistration}>
             <div className="grid gap-2">
@@ -120,8 +157,8 @@ export function RegisterForm({ mode }: { mode?: RegistrationMode }) {
               />
             </div>
             <p className="text-xs leading-5 text-muted-foreground">
-              Identity verification happens on the next step. Never upload identity
-              documents, selfies, or biometrics here.
+              Public Identity setup happens on the next step. Optional Identity Verification is
+              available later. Never upload identity documents, selfies, or biometrics here.
             </p>
             {error === null ? null : (
               <p
@@ -134,7 +171,7 @@ export function RegisterForm({ mode }: { mode?: RegistrationMode }) {
             )}
             <Button
               className="w-full"
-              disabled={!hydrated || submitting}
+              disabled={!hydrated || googleSubmitting || submitting}
               type="submit"
             >
               {submitting ? "Creating account…" : "Create account"}

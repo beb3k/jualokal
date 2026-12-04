@@ -1,12 +1,16 @@
 rules_version = '2';
 
-// Ported from the former Supabase row-level security on `member_profiles`.
-// - Anonymous visitors get nothing.
-// - A signed-in member may read only their own profile.
-// - No client writes at all: verification state, trust counters, buyer tier, and
-//   restriction are privileged. The server (Firebase Admin SDK, which bypasses
-//   these rules) creates profiles and applies validated changes, the same way
-//   the former `security definer` functions did.
+// Security guardrails for Jualokal Firestore collections:
+// - Anonymous visitors have zero read/write access.
+// - A signed-in member may read only their own `member_profiles/{memberId}` doc.
+// - No client writes at all (`create`, `update`, `delete` are denied):
+//   `member_tier`, `identity_verification_status`, `is_admin`, handover
+//   counters, partner lists, strikes, suspension, and restriction flags are
+//   strictly server-owned (written via Firebase Admin SDK only).
+// - All other collections — including `seller_private_profiles` (exact Home
+//   Anchor coordinates/address and full payout destination),
+//   `verification_requests`, `listings`, and `orders` — are denied to ALL
+//   direct client reads and writes; server functions project only permitted fields.
 service cloud.firestore {
   match /databases/{database}/documents {
     match /member_profiles/{memberId} {

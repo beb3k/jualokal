@@ -6,11 +6,17 @@ import { FieldValue } from "firebase-admin/firestore";
 import {
   getAdminAuth,
   getAdminFirestore,
+  hasProfileTierBlocker,
+  isIdentityVerifiedStatus,
+  isMemberSuspended,
   marketplaceOrdersCollection,
   memberProfileRef,
+  resolveMemberTier,
   sellerListingsCollection,
+  sellerPrivateProfileRef,
   type MarketplaceOrderDocument,
   type MemberProfile,
+  type SellerPrivateProfileDocument,
 } from "./firebase.server";
 import {
   COD_HANDOVER_MAX_RADIUS_KM,
@@ -28,12 +34,11 @@ import type { MapPoint } from "@/map-points";
 import {
   getSellerListingQuota,
   LISTING_SLOT_STATUSES,
-  normalizeSellerTier,
   listingPhotos,
   isValidListingPhotoDataUrl,
   isValidMapPoint,
-  type SellerTier,
 } from "@/seller-domain";
+import { deriveMemberTier, type MemberTier } from "@/trust";
 
 const SESSION_COOKIE = "__session";
 
@@ -51,10 +56,51 @@ async function getSessionUser() {
 }
 
 function formatPublicIdentity(profile: MemberProfile | undefined): string {
-  if (!profile || !profile.public_first_name) return "Verified Member";
+  if (!profile || !profile.public_first_name) return "Member";
   return [profile.public_first_name, profile.public_last_initial]
     .filter((part): part is string => typeof part === "string" && part.length > 0)
     .join(" ");
+}
+
+function buildHandoverProfileUpdate(profile: MemberProfile, partnerId: string) {
+  const prevPartners = Array.isArray(profile.successful_partner_ids)
+    ? profile.successful_partner_ids
+    : [];
+  const nextPartners = prevPartners.includes(partnerId)
+    ? prevPartners
+    : [...prevPartners, partnerId];
+  const hasBlocker = hasProfileTierBlocker(profile);
+  const prevQualifying = Array.isArray(profile.qualifying_partner_ids)
+    ? profile.qualifying_partner_ids
+    : [];
+  const nextQualifying =
+    hasBlocker || prevQualifying.includes(partnerId)
+      ? prevQualifying
+      : [...prevQualifying, partnerId];
+  const nextHandoverCount =
+    (typeof profile.successful_handover_count === "number" &&
+    Number.isFinite(profile.successful_handover_count)
+      ? profile.successful_handover_count
+      : 0) + 1;
+  const nextTier = deriveMemberTier({
+    identityVerified: isIdentityVerifiedStatus(profile.identity_verification_status),
+    qualifyingPartnerCount: nextQualifying.length,
+    hasBlocker,
+  });
+
+  return {
+    nextTier,
+    nextHandoverCount,
+    nextPartnerCount: nextPartners.length,
+    update: {
+      successful_handover_count: nextHandoverCount,
+      transaction_partner_count: nextPartners.length,
+      successful_partner_ids: nextPartners,
+      qualifying_partner_ids: nextQualifying,
+      member_tier: nextTier,
+      updated_at: FieldValue.serverTimestamp(),
+    },
+  };
 }
 
 function mapOrderToItem(
@@ -215,12 +261,14 @@ export const acceptOrderAndSetHandover = createServerFn({ method: "POST" })
 
       const orderRef = marketplaceOrdersCollection().doc(data.orderId);
       const sellerRef = memberProfileRef(user.id);
+      const privateSellerRef = sellerPrivateProfileRef(user.id);
 
       try {
         const updatedOrder = await getAdminFirestore().runTransaction(async (transaction) => {
-          const [orderSnap, sellerSnap] = await Promise.all([
+          const [orderSnap, sellerSnap, privateSellerSnap] = await Promise.all([
             transaction.get(orderRef),
             transaction.get(sellerRef),
+            transaction.get(privateSellerRef),
           ]);
 
           if (!orderSnap.exists) {
@@ -238,16 +286,22 @@ export const acceptOrderAndSetHandover = createServerFn({ method: "POST" })
           }
 
           const seller = sellerSnap.data() as MemberProfile | undefined;
-          if (!seller || seller.is_restricted) {
+          const privateSeller = privateSellerSnap.data() as
+            | Partial<SellerPrivateProfileDocument>
+            | undefined;
+          if (!seller || seller.is_restricted || isMemberSuspended(seller)) {
             throw new Error("Akun Seller sedang dibatasi.");
           }
-          if (!isValidMapPoint(seller.home_anchor)) {
+          const homeAnchor = isValidMapPoint(privateSeller?.home_anchor)
+            ? privateSeller.home_anchor
+            : null;
+          if (!homeAnchor) {
             throw new Error(
-              "Home Anchor Seller belum tersimpan. Atur Home Anchor di Seller Map Workspace terlebih dahulu.",
+              "Seller Home Anchor is not saved. Set your Home Anchor in Seller Workspace first.",
             );
           }
 
-          const distanceKm = haversineDistanceKm(seller.home_anchor, data.handoverPoint);
+          const distanceKm = haversineDistanceKm(homeAnchor, data.handoverPoint);
           if (distanceKm > COD_HANDOVER_MAX_RADIUS_KM) {
             throw new Error(
               `Titik COD berjarak ${distanceKm.toFixed(1).replace(".", ",")} km dari Home Anchor Anda (maksimal ${COD_HANDOVER_MAX_RADIUS_KM} km).`,
@@ -307,8 +361,8 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
       | {
           ok: true;
           order: MarketplaceOrderItem;
-          sellerNextTier: SellerTier;
-          sellerSatisfiedCount: number;
+          sellerNextTier: MemberTier;
+          sellerHandoverCount: number;
         }
       | { ok: false; message: string }
     > => {
@@ -342,21 +396,23 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
             throw new Error("Data pesanan tidak lengkap.");
           }
 
+          const buyerRef = memberProfileRef(user.id);
           const sellerRef = memberProfileRef(order.seller_id);
           const listingRef = sellerListingsCollection().doc(order.listing_id);
-          const [sellerSnap, listingSnap] = await Promise.all([
+          const [buyerSnap, sellerSnap, listingSnap] = await Promise.all([
+            transaction.get(buyerRef),
             transaction.get(sellerRef),
             transaction.get(listingRef),
           ]);
 
+          const buyer = buyerSnap.data() as MemberProfile | undefined;
           const seller = sellerSnap.data() as MemberProfile | undefined;
-          const prevSatisfied =
-            typeof seller?.satisfied_transactions_count === "number" &&
-            Number.isFinite(seller.satisfied_transactions_count)
-              ? seller.satisfied_transactions_count
-              : 0;
-          const nextSatisfied = prevSatisfied + 1;
-          const nextTier = normalizeSellerTier(seller?.member_tier);
+          const sellerProgress = seller
+            ? buildHandoverProfileUpdate(seller, user.id)
+            : null;
+          const buyerProgress = buyer
+            ? buildHandoverProfileUpdate(buyer, order.seller_id)
+            : null;
           const nowMs = Date.now();
 
           transaction.update(orderRef, {
@@ -374,12 +430,12 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
             });
           }
 
-          if (sellerSnap.exists) {
-            transaction.update(sellerRef, {
-              satisfied_transactions_count: nextSatisfied,
-              successful_handover_count: FieldValue.increment(1),
-              updated_at: FieldValue.serverTimestamp(),
-            });
+          if (sellerSnap.exists && sellerProgress) {
+            transaction.update(sellerRef, sellerProgress.update);
+          }
+
+          if (buyerSnap.exists && buyerProgress) {
+            transaction.update(buyerRef, buyerProgress.update);
           }
 
           const updatedOrder = mapOrderToItem(orderRef.id, order, "buyer", seller, {
@@ -391,8 +447,8 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
 
           return {
             order: updatedOrder,
-            sellerNextTier: nextTier,
-            sellerSatisfiedCount: nextSatisfied,
+            sellerNextTier: sellerProgress?.nextTier ?? "basic",
+            sellerHandoverCount: sellerProgress?.nextHandoverCount ?? 0,
           };
         });
 
@@ -440,7 +496,8 @@ export const submitOrderComplaint = createServerFn({ method: "POST" })
             throw new Error("Data pesanan tidak lengkap.");
           }
 
-          const sellerSnap = await transaction.get(memberProfileRef(order.seller_id));
+          const sellerRef = memberProfileRef(order.seller_id);
+          const sellerSnap = await transaction.get(sellerRef);
           const seller = sellerSnap.data() as MemberProfile | undefined;
           const nowMs = Date.now();
 
@@ -453,6 +510,23 @@ export const submitOrderComplaint = createServerFn({ method: "POST" })
             disputed_at: FieldValue.serverTimestamp(),
             updated_at: FieldValue.serverTimestamp(),
           });
+
+          if (sellerSnap.exists && seller) {
+            // Member Tier Reset: an Active Dispute drops Trusted Member back to
+            // Verified Member (preserving verified identity) and resets progress.
+            transaction.update(sellerRef, {
+              has_tier_blocker: true,
+              qualifying_partner_ids: [],
+              member_tier: deriveMemberTier({
+                identityVerified: isIdentityVerifiedStatus(
+                  seller.identity_verification_status,
+                ),
+                qualifyingPartnerCount: 0,
+                hasBlocker: true,
+              }),
+              updated_at: FieldValue.serverTimestamp(),
+            });
+          }
 
           return mapOrderToItem(orderRef.id, order, "buyer", seller, {
             status: "disputed",
@@ -513,9 +587,11 @@ export const approveOrderRefund = createServerFn({ method: "POST" })
           }
 
           const buyerRef = memberProfileRef(order.buyer_id);
+          const sellerRef = memberProfileRef(order.seller_id);
           const listingRef = sellerListingsCollection().doc(order.listing_id);
-          const [buyerSnap, listingSnap] = await Promise.all([
+          const [buyerSnap, sellerSnap, listingSnap] = await Promise.all([
             transaction.get(buyerRef),
+            transaction.get(sellerRef),
             transaction.get(listingRef),
           ]);
 
@@ -525,12 +601,13 @@ export const approveOrderRefund = createServerFn({ method: "POST" })
             const seller = await transaction.get(sellerRef);
             const active = await transaction.get(sellerListingsCollection().where("seller_id", "==", order.seller_id).where("status", "in", LISTING_SLOT_STATUSES).select());
             const otherSlots = active.docs.filter(doc => doc.id !== listingRef.id).length;
-            if (seller.exists && otherSlots < getSellerListingQuota(normalizeSellerTier(seller.get("member_tier")))) {
+            if (seller.exists && otherSlots < getSellerListingQuota(resolveMemberTier(seller.data() as MemberProfile | undefined))) {
               relistStatus = "active";
               transaction.update(sellerRef, { listing_capacity_updated_at: FieldValue.serverTimestamp() });
             }
           }
           const buyer = buyerSnap.data() as MemberProfile | undefined;
+          const seller = sellerSnap.data() as MemberProfile | undefined;
           const nowMs = Date.now();
 
           transaction.update(orderRef, {
@@ -539,6 +616,13 @@ export const approveOrderRefund = createServerFn({ method: "POST" })
             resolved_at: FieldValue.serverTimestamp(),
             updated_at: FieldValue.serverTimestamp(),
           });
+
+          if (sellerSnap.exists && seller?.has_tier_blocker) {
+            transaction.update(sellerRef, {
+              has_tier_blocker: false,
+              updated_at: FieldValue.serverTimestamp(),
+            });
+          }
 
           if (listingSnap.exists) {
             transaction.update(listingRef, {

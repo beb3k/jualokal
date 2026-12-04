@@ -1,32 +1,67 @@
 import { MessagesLink } from "@/components/messages-link";
 import { MessagesInbox } from "@/components/messages-inbox";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
 import { useBrowsingLocation } from "@/use-browsing-location";
 
 import { isActiveOrderStatus, type MarketplaceOrderItem } from "@/buyer-domain";
 import { BuyerWorkspace } from "@/components/buyer-workspace";
 import { OrdersWorkspace } from "@/components/orders-workspace";
+import { SellerAnchorMap } from "@/components/seller-anchor-map";
 import { SellerWorkspace } from "@/components/seller-workspace";
-import type { SellerListingItem, SellerProfileState } from "@/seller-domain";
+import type { MapPoint } from "@/map-points";
+import {
+  PAYOUT_PROVIDERS,
+  type SellerListingItem,
+  type SellerProfileState,
+} from "@/seller-domain";
+import {
+  MEMBER_TIER_LIMITS,
+  TRUSTED_MEMBER_PARTNER_TARGET,
+  formatMemberTierLabel,
+  type MemberTier,
+} from "@/trust";
 import { getCurrentMember } from "@/utils/auth";
 import { getMyOrders } from "@/utils/buyer";
 import { completeSellerActivation, getSellerListings } from "@/utils/seller";
+import {
+  submitVerificationRequest,
+  type MemberVerificationRequestSummary,
+} from "@/utils/verification";
 
 type VerifiedMemberExperienceProps = {
-  buyerTier: "Verified Buyer" | "Reliable Buyer" | "Trusted Buyer";
-  needsOnboarding: boolean;
-  showInbox: boolean;
+  activeStrikeCount: number;
+  needsOnboarding?: boolean;
+  showInbox?: boolean;
   differentPartnerCount: number;
+  hasTierBlocker: boolean;
+  identityVerified: boolean;
   initialListings: SellerListingItem[];
   initialMode?: "buy" | "sell";
   initialOrders: MarketplaceOrderItem[];
   initialSeller: SellerProfileState;
   initialSellerActivationOpen?: boolean;
+  initialVerificationRequest?: MemberVerificationRequestSummary | null;
+  isAdmin: boolean;
+  memberTier: MemberTier;
   onExit: () => Promise<boolean>;
   profilePictureAdded: boolean;
   publicIdentity: string;
+  qualifyingPartnerCount: number;
   successfulHandoverCount: number;
 };
+
+type SellerActivationPayload = {
+  homeAnchor: MapPoint;
+  address: string;
+  landmark: string | null;
+  payoutProvider: string;
+  payoutAccountNumber: string;
+  payoutAccountHolder: string;
+  rulesAccepted: true;
+};
+
+const DEFAULT_MAP_CENTER: MapPoint = { lat: -6.9175, lng: 107.6191 };
 
 function SellerActivationPanel({
   error,
@@ -35,14 +70,63 @@ function SellerActivationPanel({
   submitting,
 }: {
   error: string | null;
-  onActivated: () => void;
+  onActivated: (payload: SellerActivationPayload) => Promise<void>;
   onClose: () => void;
   submitting: boolean;
 }) {
-  const [homeAnchorConfirmed, setHomeAnchorConfirmed] = useState(false);
-  const [payoutConfirmed, setPayoutConfirmed] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
+  const [homeAnchor, setHomeAnchor] = useState<MapPoint | null>(null);
+  const [address, setAddress] = useState("");
+  const [landmark, setLandmark] = useState("");
+  const [payoutProvider, setPayoutProvider] = useState("");
+  const [payoutAccountNumber, setPayoutAccountNumber] = useState("");
+  const [payoutAccountHolder, setPayoutAccountHolder] = useState("");
   const [rulesAccepted, setRulesAccepted] = useState(false);
-  const readyToActivate = homeAnchorConfirmed && payoutConfirmed && rulesAccepted;
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
+
+  function handlePickPin(point: MapPoint, resolvedAddress?: string) {
+    setHomeAnchor(point);
+    setLocalError(null);
+    if (resolvedAddress) {
+      setAddress(resolvedAddress);
+    } else if (!address.trim() || address.startsWith("Coordinates ")) {
+      setAddress(`Coordinates ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`);
+    }
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLocalError(null);
+    if (!homeAnchor) {
+      setLocalError("Drop your private Home Anchor pin on the map first.");
+      return;
+    }
+    const cleanAddress = address.trim();
+    if (!cleanAddress) {
+      setLocalError("Enter a location label or address for your Home Anchor.");
+      return;
+    }
+    if (!rulesAccepted) {
+      setLocalError("Accept Jualokal's listing and handover rules to activate selling.");
+      return;
+    }
+
+    void onActivated({
+      homeAnchor,
+      address: cleanAddress,
+      landmark: landmark.trim() || null,
+      payoutProvider: payoutProvider.trim(),
+      payoutAccountNumber: payoutAccountNumber.trim(),
+      payoutAccountHolder: payoutAccountHolder.trim(),
+      rulesAccepted: true,
+    });
+  }
+
+  const displayError = localError ?? error;
 
   return (
     <div className="dialog-backdrop">
@@ -52,103 +136,235 @@ function SellerActivationPanel({
         className="registration-panel seller-activation-panel"
         role="dialog"
       >
-        <button aria-label="Close Seller Activation" className="icon-button" onClick={onClose}>
+        <button
+          aria-label="Close Seller Activation"
+          className="icon-button"
+          onClick={onClose}
+          type="button"
+        >
           ×
         </button>
         <p className="eyebrow">Seller Activation</p>
         <h2 id="seller-activation-title">Seller Activation</h2>
         <p className="panel-lead">
-          This one-time step is separate from Identity Verification and activates selling
-          immediately after every requirement is confirmed.
+          One-time setup for Basic, Verified, and Trusted Members. Set your private Home Anchor,
+          add a private payout destination, and accept Jualokal's rules to start selling
+          immediately without manual approval.
         </p>
         <div className="registration-note">
           <span aria-hidden="true">◇</span>
           <p>
-            The exact Home Anchor is never shown to visitors, buyers, or other Sellers. No real
-            payout details or money are collected.
+            Your exact Home Anchor and full payout details are stored in a private server-only
+            record and are never exposed to visitors, buyers, or other Sellers.
           </p>
         </div>
 
-        <fieldset className="activation-requirements">
-          <legend>Confirm all three requirements</legend>
-          <label>
-            <input
-              checked={homeAnchorConfirmed}
-              onChange={(event) => setHomeAnchorConfirmed(event.target.checked)}
-              type="checkbox"
+        <form className="grid gap-5 mt-5" onSubmit={handleSubmit}>
+          <div className="grid gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong className="text-sm">1. Private Home Anchor pin</strong>
+              <button
+                className="button button-compact button-outline"
+                onClick={() => handlePickPin(DEFAULT_MAP_CENTER)}
+                type="button"
+              >
+                Place pin at map center
+              </button>
+            </div>
+            <SellerAnchorMap
+              homeAnchor={homeAnchor}
+              onPickLocation={(point) => handlePickPin(point)}
+              onSearchSelect={(point, label) => handlePickPin(point, label)}
             />
-            <span>
-              <strong>Use a protected Home Anchor</strong>
-              <small>Your exact pin stays private; buyers only see an approximate public area.</small>
-            </span>
-          </label>
-          <label>
-            <input
-              checked={payoutConfirmed}
-              onChange={(event) => setPayoutConfirmed(event.target.checked)}
-              type="checkbox"
-            />
-            <span>
-              <strong>Confirm payout readiness</strong>
-              <small>No account number, payment details, funds, or money are requested yet.</small>
-            </span>
-          </label>
-          <label>
-            <input
-              checked={rulesAccepted}
-              onChange={(event) => setRulesAccepted(event.target.checked)}
-              type="checkbox"
-            />
-            <span>
-              <strong>Accept Jualokal's selling and handover rules</strong>
-              <small>Listings and handovers must follow Jualokal's protected local rules.</small>
-            </span>
-          </label>
-        </fieldset>
+            <p className="text-xs text-muted-foreground">
+              {homeAnchor
+                ? `Private pin selected: ${homeAnchor.lat.toFixed(5)}, ${homeAnchor.lng.toFixed(5)} (buyers only see an approximate Seller Discovery Marker within 1 km).`
+                : "Click the map, search a place, or place the pin at map center to drop your Home Anchor."}
+            </p>
+            <div className="grid gap-2">
+              <label className="text-sm font-medium" htmlFor="activation-address">
+                Location label / address
+              </label>
+              <input
+                className="h-10 rounded-md border bg-background px-3 text-sm"
+                id="activation-address"
+                maxLength={400}
+                onChange={(event) => setAddress(event.target.value)}
+                placeholder="e.g. Jl. Dipatiukur No. 12, Coblong, Bandung"
+                required
+                type="text"
+                value={address}
+              />
+            </div>
+            <div className="grid gap-2">
+              <label className="text-sm font-medium" htmlFor="activation-landmark">
+                Landmark note (optional)
+              </label>
+              <input
+                className="h-10 rounded-md border bg-background px-3 text-sm"
+                id="activation-landmark"
+                maxLength={200}
+                onChange={(event) => setLandmark(event.target.value)}
+                placeholder="e.g. Near convenience store gate"
+                type="text"
+                value={landmark}
+              />
+            </div>
+          </div>
 
-        {error ? (
-          <p className="text-sm text-destructive" role="alert">
-            {error}
-          </p>
-        ) : null}
+          <div className="grid gap-3">
+            <strong className="text-sm">2. Private payout destination</strong>
+            <div className="grid gap-2">
+              <label className="text-sm font-medium" htmlFor="activation-payout-provider">
+                Bank or e-wallet
+              </label>
+              <input
+                className="h-10 rounded-md border bg-background px-3 text-sm"
+                id="activation-payout-provider"
+                list="activation-payout-providers"
+                maxLength={60}
+                minLength={2}
+                onChange={(event) => setPayoutProvider(event.target.value)}
+                placeholder="e.g. BCA, Mandiri, GoPay, OVO"
+                required
+                type="text"
+                value={payoutProvider}
+              />
+              <datalist id="activation-payout-providers">
+                {PAYOUT_PROVIDERS.map((provider) => (
+                  <option key={provider} value={provider} />
+                ))}
+              </datalist>
+            </div>
+            <div className="grid gap-2">
+              <label className="text-sm font-medium" htmlFor="activation-payout-number">
+                Account or e-wallet number
+              </label>
+              <input
+                autoComplete="off"
+                className="h-10 rounded-md border bg-background px-3 text-sm"
+                id="activation-payout-number"
+                inputMode="numeric"
+                maxLength={32}
+                minLength={6}
+                onChange={(event) => setPayoutAccountNumber(event.target.value)}
+                placeholder="Enter full account or e-wallet number"
+                required
+                type="text"
+                value={payoutAccountNumber}
+              />
+              <p className="text-xs text-muted-foreground">
+                Only the last 4 digits are displayed back to you after saving.
+              </p>
+            </div>
+            <div className="grid gap-2">
+              <label className="text-sm font-medium" htmlFor="activation-payout-holder">
+                Account holder name
+              </label>
+              <input
+                className="h-10 rounded-md border bg-background px-3 text-sm"
+                id="activation-payout-holder"
+                maxLength={100}
+                minLength={2}
+                onChange={(event) => setPayoutAccountHolder(event.target.value)}
+                placeholder="Full name on the bank or e-wallet account"
+                required
+                type="text"
+                value={payoutAccountHolder}
+              />
+            </div>
+          </div>
 
-        <button
-          className="button button-primary"
-          disabled={!readyToActivate || submitting}
-          onClick={onActivated}
-        >
-          {submitting ? "Activating Seller…" : "Complete Seller Activation"}
-        </button>
-        <button className="text-button" disabled={submitting} onClick={onClose}>
-          Keep buyer-only membership
-        </button>
+          <fieldset className="activation-requirements">
+            <legend>3. Selling and handover rules</legend>
+            <label htmlFor="activation-rules">
+              <input
+                checked={rulesAccepted}
+                id="activation-rules"
+                onChange={(event) => setRulesAccepted(event.target.checked)}
+                required
+                type="checkbox"
+              />
+              <span>
+                <strong>I accept Jualokal's listing, privacy, and in-person handover rules</strong>
+                <small>
+                  Listings must be portable local items with honest condition notes, and handovers
+                  must stay within your 2 km Seller Convenience Zone.
+                </small>
+              </span>
+            </label>
+          </fieldset>
+
+          {displayError ? (
+            <p className="text-sm text-destructive" role="alert">
+              {displayError}
+            </p>
+          ) : null}
+
+          <button
+            className="button button-primary"
+            disabled={!hydrated || submitting}
+            type="submit"
+          >
+            {submitting ? "Activating Seller…" : "Complete Seller Activation"}
+          </button>
+          <button className="text-button" disabled={submitting} onClick={onClose} type="button">
+            Keep buyer-only membership
+          </button>
+        </form>
       </section>
     </div>
   );
 }
 
 function VerifiedMemberExperience({
-  buyerTier,
-  needsOnboarding,
-  showInbox,
+  activeStrikeCount,
+  needsOnboarding = false,
+  showInbox = false,
   differentPartnerCount,
+  hasTierBlocker,
+  identityVerified,
   initialListings,
   initialMode,
   initialOrders,
   initialSeller,
   initialSellerActivationOpen = false,
+  initialVerificationRequest = null,
+  isAdmin,
+  memberTier,
   onExit,
   profilePictureAdded,
   publicIdentity,
+  qualifyingPartnerCount,
   successfulHandoverCount,
 }: VerifiedMemberExperienceProps) {
+  const [currentMemberTier, setCurrentMemberTier] = useState<MemberTier>(memberTier);
+  const [currentIdentityVerified, setCurrentIdentityVerified] = useState(identityVerified);
+  const [currentHandoverCount, setCurrentHandoverCount] = useState(successfulHandoverCount);
+  const [currentPartnerCount, setCurrentPartnerCount] = useState(differentPartnerCount);
+  const [currentQualifyingPartners, setCurrentQualifyingPartners] = useState(qualifyingPartnerCount);
+  const [currentStrikes, setCurrentStrikes] = useState(activeStrikeCount);
+  const [currentBlocker, setCurrentBlocker] = useState(hasTierBlocker);
+  const [verificationRequest, setVerificationRequest] =
+    useState<MemberVerificationRequestSummary | null>(initialVerificationRequest);
+  const [verifyName, setVerifyName] = useState(
+    initialVerificationRequest?.nameConfirmation ?? publicIdentity,
+  );
+  const [verifyContact, setVerifyContact] = useState(
+    initialVerificationRequest?.contactReference ?? "",
+  );
+  const [verifyNote, setVerifyNote] = useState(initialVerificationRequest?.note ?? "");
+  const [verifySubmitting, setVerifySubmitting] = useState(false);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+  const { activePurchases: currentPurchaseLimit, activeListings: currentListingLimit } =
+    MEMBER_TIER_LIMITS[currentMemberTier];
   const [sellerState, setSellerState] = useState<SellerProfileState>(initialSeller);
   const [sellerListings, setSellerListings] = useState<SellerListingItem[]>(initialListings);
   const [orders, setOrders] = useState<MarketplaceOrderItem[]>(initialOrders);
   const [activeView, setActiveView] = useState<"buyer" | "seller" | "orders" | "member">(() => {
     if (initialMode === "buy") return "buyer";
-    if (initialSeller.sellerActivated) return "seller";
-    return "buyer";
+    if (initialMode === "sell" && initialSeller.sellerActivated) return "seller";
+    return "member";
   });
   const browsingLocation = useBrowsingLocation(!showInbox && activeView === "buyer");
   const [activationOpen, setActivationOpen] = useState(
@@ -160,6 +376,10 @@ function VerifiedMemberExperience({
   const [signingOut, setSigningOut] = useState(false);
   const sellerActivated = sellerState.sellerActivated;
   const activeOrderCount = orders.filter((order) => isActiveOrderStatus(order.status)).length;
+  const activeSellerOrderCount = orders.filter(
+    (order) => order.role === "seller" && isActiveOrderStatus(order.status),
+  ).length;
+  const tierLabel = formatMemberTierLabel(currentMemberTier);
   const initials = publicIdentity
     .split(/\s+/)
     .filter(Boolean)
@@ -178,11 +398,39 @@ function VerifiedMemberExperience({
     }
   }
 
-  async function handleCompleteSellerActivation() {
+  async function handleSubmitVerification(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setVerifyError(null);
+    setVerifySubmitting(true);
+    try {
+      const result = await submitVerificationRequest({
+        data: {
+          nameConfirmation: verifyName,
+          contactReference: verifyContact,
+          note: verifyNote.trim() || null,
+        },
+      });
+      if (!result.ok) {
+        setVerifyError(result.message);
+        return;
+      }
+      setVerificationRequest(result.request);
+    } catch (error) {
+      setVerifyError(
+        error instanceof Error
+          ? error.message
+          : "Could not submit verification request. Try again.",
+      );
+    } finally {
+      setVerifySubmitting(false);
+    }
+  }
+
+  async function handleCompleteSellerActivation(payload: SellerActivationPayload) {
     setActivationError(null);
     setActivatingSeller(true);
     try {
-      const result = await completeSellerActivation();
+      const result = await completeSellerActivation({ data: payload });
       if (!result.ok) {
         setActivationError(result.message);
         return;
@@ -192,8 +440,12 @@ function VerifiedMemberExperience({
       setSellerListings(existingListings);
       setActivationOpen(false);
       setActiveView("seller");
-    } catch {
-      setActivationError("Could not activate selling. Try again.");
+    } catch (error) {
+      setActivationError(
+        error instanceof Error
+          ? error.message
+          : "Seller Activation could not be completed. Try again.",
+      );
     } finally {
       setActivatingSeller(false);
     }
@@ -212,7 +464,16 @@ function VerifiedMemberExperience({
       getSellerListings().catch(() => null),
       getMyOrders().catch(() => null),
     ]);
-    if (freshMember) setSellerState(freshMember.seller);
+    if (freshMember) {
+      setSellerState(freshMember.seller);
+      setCurrentMemberTier(freshMember.memberTier);
+      setCurrentIdentityVerified(freshMember.identityVerified);
+      setCurrentHandoverCount(freshMember.successfulHandoverCount);
+      setCurrentPartnerCount(freshMember.transactionPartnerCount);
+      setCurrentQualifyingPartners(freshMember.qualifyingPartnerCount);
+      setCurrentStrikes(freshMember.activeStrikeCount);
+      setCurrentBlocker(freshMember.hasTierBlocker);
+    }
     if (freshListings) setSellerListings(freshListings);
     if (freshOrders) setOrders(freshOrders);
   }
@@ -223,7 +484,10 @@ function VerifiedMemberExperience({
     return (
       <SellerWorkspace
         activeOrderCount={activeOrderCount}
+        activeSellerOrderCount={activeSellerOrderCount}
+        differentPartnerCount={currentPartnerCount}
         initialListings={sellerListings}
+        memberTier={currentMemberTier}
         onOpenBuyerMode={() => setActiveView("buyer")}
         onOpenBuyerView={() => setActiveView("member")}
         onOpenOrders={() => void openOrdersView()}
@@ -244,13 +508,6 @@ function VerifiedMemberExperience({
         onOpenProfile={() => setActiveView("member")}
         onOpenSellerMode={sellerActivated ? () => void openSellerView() : undefined}
         onOrdersChange={setOrders}
-        onSellerTierProgressUpdate={(nextTier, satisfiedCount) =>
-          setSellerState((current) => ({
-            ...current,
-            sellerTier: nextTier,
-            satisfiedTransactionsCount: satisfiedCount,
-          }))
-        }
         onSignOut={handleSignOut}
         orders={orders}
         publicIdentity={publicIdentity}
@@ -304,6 +561,11 @@ function VerifiedMemberExperience({
         </div>
         <div className="member-header-actions">
           <MessagesLink />
+          {isAdmin ? (
+            <a className="button button-compact button-outline" href="/admin">
+              Admin Console
+            </a>
+          ) : null}
           {signOutError ? <p role="alert">{signOutError}</p> : null}
           <button
             className="button button-compact button-outline"
@@ -315,17 +577,19 @@ function VerifiedMemberExperience({
         </div>
       </header>
 
-      <main aria-label="Verified Member marketplace" className="member-main">
+      <main aria-label="Member marketplace dashboard" className="member-main">
         <section className="member-hero">
           <div>
             <p className="eyebrow">
-              {sellerActivated ? "Verified Seller & Member" : "Admission complete · Simulation"}
+              {sellerActivated ? `${tierLabel} · Seller active` : `${tierLabel} · Active`}
             </p>
-            <h1>{sellerActivated ? "Seller Account Active" : "Verified Member"}</h1>
+            <h1>{tierLabel}</h1>
             <p>
-              {sellerActivated
-                ? "Your Seller workspace is active. Manage your private Home Anchor and active listings from Seller Map Workspace."
-                : "Simulated Identity Verification is complete. You can browse and buy as an accountable member without becoming a Seller."}
+              {currentMemberTier === "basic"
+                ? "Your Public Identity is saved. You can browse and participate immediately as a Basic Member under starter limits, and verify your identity anytime to unlock higher limits."
+                : sellerActivated
+                  ? "Your member account and Seller workspace are active. Manage your private Home Anchor, active listings, and nearby handovers here."
+                  : "Your account is active. Browse nearby listings, purchase with escrow protection, or complete Seller Activation when you are ready to sell."}
             </p>
           </div>
           <div className="member-hero-actions">
@@ -334,7 +598,7 @@ function VerifiedMemberExperience({
               onClick={() => setActiveView("buyer")}
               type="button"
             >
-              Buka Peta Buyer (10 km)
+              Browse nearby listings (10 km)
             </button>
             {sellerActivated ? (
               <button
@@ -342,69 +606,72 @@ function VerifiedMemberExperience({
                 onClick={() => void openSellerView()}
                 type="button"
               >
-                My Listings
+                Open Seller workspace
               </button>
             ) : null}
+            <button
+              className="button button-outline"
+              onClick={() => void openOrdersView()}
+              type="button"
+            >
+              Orders{activeOrderCount > 0 ? ` (${activeOrderCount})` : ""}
+            </button>
           </div>
         </section>
 
-        <section aria-label="Marketplace next steps" className="member-next-steps">
-          <div className="member-next-steps-heading">
-            <p className="eyebrow">Your marketplace path</p>
-            <h2>Ready for the next local exchange.</h2>
-            <p>
-              Membership unlocks buying now. Seller Activation remains a separate choice when
-              you are ready to list an item.
-            </p>
-          </div>
-          <div className="member-next-steps-grid">
-            <article>
-              <span>01</span>
-              <h3>Discover nearby</h3>
-              <p>Browse private local inventory using a current Browsing Location.</p>
-            </article>
-            <article>
-              <span>02</span>
-              <h3>Purchase with confidence</h3>
-              <p>Review the full listing before a protected Checkout Hold and handover.</p>
-            </article>
-            <article>
-              <span>03</span>
-              <h3>Sell when ready</h3>
-              <p>Complete Seller Activation separately without publishing a Home Anchor.</p>
-            </article>
-          </div>
-        </section>
-
-        <section aria-label="Marketplace access" className="member-card">
+        <section aria-label="Tier Progress" className="member-card">
           <div className="member-card-heading">
             <div>
-              <p className="eyebrow">Normal marketplace access</p>
-              <h2>Membership permissions</h2>
+              <p className="eyebrow">Private to your account</p>
+              <h2>Tier Progress</h2>
             </div>
-            <span className="status-pill status-success">Unlocked</span>
+            <span className="status-pill status-success">{tierLabel}</span>
           </div>
           <div className="access-status-grid">
             <article>
-              <small>Marketplace</small>
-              <strong>Browse enabled</strong>
-              <p>Listings can appear here when normal inventory is available.</p>
+              <small>Active purchases</small>
+              <strong>
+                {currentPurchaseLimit} active Purchase{" "}
+                {currentPurchaseLimit === 1 ? "Commitment" : "Commitments"}
+              </strong>
+              <p>Every tier allows 1 active 5-minute Checkout Hold at a time.</p>
             </article>
             <article>
-              <small>Buyer access</small>
-              <strong>Buy enabled</strong>
-              <p>Buyer eligibility is active; no checkout is included in this preview.</p>
-            </article>
-            <article>
-              <small>Seller access</small>
-              <strong>{sellerActivated ? "Selling enabled" : "Selling locked"}</strong>
+              <small>Active listings</small>
+              <strong>{currentListingLimit} active listings</strong>
               <p>
                 {sellerActivated
                   ? "Seller Activation is complete."
-                  : "Seller Activation is a separate one-time step."}
+                  : "Available immediately after one-time Seller Activation."}
+              </p>
+            </article>
+            <article>
+              <small>Trusted Member progress</small>
+              <strong>
+                {currentQualifyingPartners} of {TRUSTED_MEMBER_PARTNER_TARGET} different partners
+              </strong>
+              <p>
+                {currentMemberTier === "trusted"
+                  ? "Public Handover Points and optional front-gate handovers before 18:00."
+                  : currentMemberTier === "basic"
+                    ? "Public Handover Points only. Clean handovers while Basic count toward Trusted once verified."
+                    : `Public Handover Points only. Complete ${TRUSTED_MEMBER_PARTNER_TARGET} clean handovers with ${TRUSTED_MEMBER_PARTNER_TARGET} different partners for Trusted Member.`}
               </p>
             </article>
           </div>
+          {currentStrikes > 0 || currentBlocker ? (
+            <div className="privacy-note" role="status">
+              <span aria-hidden="true">◇</span>
+              <p>
+                {currentStrikes > 0
+                  ? `${currentStrikes} active Reliability ${currentStrikes === 1 ? "Strike" : "Strikes"} on your account. `
+                  : ""}
+                {currentBlocker
+                  ? "An active dispute or trust blocker currently pauses Trusted Member eligibility."
+                  : ""}
+              </p>
+            </div>
+          ) : null}
         </section>
 
         <section aria-label="Public Identity" className="member-card public-identity-card">
@@ -413,44 +680,189 @@ function VerifiedMemberExperience({
               {initials}
             </div>
             <div>
-              <p className="eyebrow">Visible to other Verified Members</p>
+              <p className="eyebrow">Visible to other members</p>
               <h2>{publicIdentity}</h2>
               <p className="profile-picture-status">
-                Profile picture <strong>{profilePictureAdded ? "Optional · Added" : "Optional · Not added"}</strong>
+                Profile picture{" "}
+                <strong>{profilePictureAdded ? "Optional · Added" : "Optional · Not added"}</strong>
               </p>
             </div>
           </div>
           <p>
-            Public Identity uses only a verified first name and last initial. A member with a
+            Public Identity uses only your first name and optional last initial. A member with a
             single name appears using that single name.
           </p>
 
           <section aria-label="Trust Summary" className="trust-summary">
             <article>
               <small>Identity Verification</small>
-              <strong>Simulated as verified</strong>
+              <strong>{currentIdentityVerified ? "Verified" : "Not verified"}</strong>
             </article>
             <article>
               <small>Handovers</small>
-              <strong>{successfulHandoverCount} successful handovers</strong>
+              <strong>{currentHandoverCount} successful handovers</strong>
             </article>
             <article>
               <small>Transaction partners</small>
-              <strong>{differentPartnerCount} different partners</strong>
+              <strong>{currentPartnerCount} different partners</strong>
             </article>
             <article>
-              <small>Buyer Tier</small>
-              <strong>{buyerTier}</strong>
+              <small>Member Tier</small>
+              <strong>{tierLabel}</strong>
             </article>
           </section>
 
           <div className="privacy-note">
             <span aria-hidden="true">◇</span>
             <p>
-              Full legal identity, verification evidence, private contacts, detailed Trust
-              Records, and private locations remain hidden.
+              Your email, full legal name, private Home Anchor, Tier Progress, and enforcement
+              details remain hidden from other members.
             </p>
           </div>
+        </section>
+
+        <section aria-label="Identity Verification" className="member-card">
+          <div className="member-card-heading">
+            <div>
+              <p className="eyebrow">Private to your account</p>
+              <h2>Identity Verification</h2>
+            </div>
+            <span
+              className={
+                currentIdentityVerified ? "status-pill status-success" : "status-pill"
+              }
+            >
+              {currentIdentityVerified
+                ? "Verified"
+                : verificationRequest?.status === "pending"
+                  ? "Verification pending review"
+                  : verificationRequest?.status === "rejected"
+                    ? "Action needed"
+                    : "Optional upgrade"}
+            </span>
+          </div>
+
+          {currentIdentityVerified ? (
+            <p>
+              Your identity is verified. You hold {tierLabel} limits ({currentPurchaseLimit} active
+              Purchase Commitments and {currentListingLimit} active listings after Seller
+              Activation).
+            </p>
+          ) : verificationRequest?.status === "pending" ? (
+            <div className="grid gap-3">
+              <p>
+                <strong>Verification pending review.</strong> An Admin will review your submission.
+                You can continue browsing, buying, and selling as a Basic Member while you wait.
+              </p>
+              <div className="privacy-note">
+                <span aria-hidden="true">◇</span>
+                <p>
+                  Submitted: <strong>{verificationRequest.nameConfirmation}</strong> ·{" "}
+                  {verificationRequest.contactReference}
+                  {verificationRequest.note ? ` · ${verificationRequest.note}` : ""}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="grid gap-4">
+              {verificationRequest?.status === "rejected" && verificationRequest.rejectionReason ? (
+                <div
+                  className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm"
+                  role="status"
+                >
+                  <p className="font-semibold text-destructive">Verification not approved</p>
+                  <p className="mt-1 text-foreground">
+                    Private feedback: {verificationRequest.rejectionReason}
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Only you can see this feedback. Edit your details below and resubmit.
+                  </p>
+                </div>
+              ) : null}
+
+              <p>
+                Upgrade from Basic Member to Verified Member (
+                {MEMBER_TIER_LIMITS.verified.activePurchases} active Purchase Commitments and{" "}
+                {MEMBER_TIER_LIMITS.verified.activeListings} active listings) with a lightweight
+                Admin check.
+              </p>
+
+              <div className="privacy-note">
+                <span aria-hidden="true">◇</span>
+                <p>
+                  Lightweight MVP check only: never upload real government ID cards (KTP), selfies,
+                  or biometric data here.
+                </p>
+              </div>
+
+              <form className="grid gap-4" onSubmit={handleSubmitVerification}>
+                <div className="grid gap-2">
+                  <label className="text-sm font-medium" htmlFor="verify-name">
+                    Name confirmation
+                  </label>
+                  <input
+                    className="h-10 rounded-md border bg-background px-3 text-sm"
+                    id="verify-name"
+                    maxLength={100}
+                    minLength={2}
+                    onChange={(event) => setVerifyName(event.target.value)}
+                    placeholder="Confirm your full name"
+                    required
+                    type="text"
+                    value={verifyName}
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <label className="text-sm font-medium" htmlFor="verify-contact">
+                    Phone number or campus/student email
+                  </label>
+                  <input
+                    className="h-10 rounded-md border bg-background px-3 text-sm"
+                    id="verify-contact"
+                    maxLength={120}
+                    minLength={5}
+                    onChange={(event) => setVerifyContact(event.target.value)}
+                    placeholder="e.g. +62 812-xxxx-xxxx or you@campus.ac.id"
+                    required
+                    type="text"
+                    value={verifyContact}
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <label className="text-sm font-medium" htmlFor="verify-note">
+                    Short note (optional)
+                  </label>
+                  <textarea
+                    className="rounded-md border bg-background p-3 text-sm"
+                    id="verify-note"
+                    maxLength={300}
+                    onChange={(event) => setVerifyNote(event.target.value)}
+                    placeholder="e.g. Campus affiliation or local community note (no ID numbers)"
+                    rows={2}
+                    value={verifyNote}
+                  />
+                </div>
+                {verifyError ? (
+                  <p className="text-sm text-destructive" role="alert">
+                    {verifyError}
+                  </p>
+                ) : null}
+                <div>
+                  <button
+                    className="button button-primary"
+                    disabled={verifySubmitting}
+                    type="submit"
+                  >
+                    {verifySubmitting
+                      ? "Submitting…"
+                      : verificationRequest?.status === "rejected"
+                        ? "Resubmit verification request"
+                        : "Submit verification request"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </section>
 
         {sellerActivated ? null : (
@@ -459,8 +871,8 @@ function VerifiedMemberExperience({
               <p className="eyebrow">Separate from membership</p>
               <h2>Seller Activation</h2>
               <p>
-                Your Verified Member access is active. Selling remains unavailable until this
-                separate simulated step is complete.
+                Your {tierLabel} access is active for browsing and buying. Complete one-time Seller
+                Activation to list up to {currentListingLimit} active items nearby.
               </p>
             </div>
             <div className="seller-activation-action">

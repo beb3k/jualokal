@@ -83,8 +83,8 @@ const principles: Principle[] = [
   {
     id: "access",
     number: "01",
-    lines: ["Verified", "access"],
-    copy: "You register first. Listings open after we verify your account.",
+    lines: ["Accountable", "access"],
+    copy: "Register and set your Public Identity to browse right away as a Basic Member. Verify anytime to unlock higher limits.",
     pieces: ["browsing"],
   },
   {

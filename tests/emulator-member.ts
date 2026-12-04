@@ -26,23 +26,33 @@ export async function signIn(
   const cookie = await getAuth(app).createSessionCookie(idToken, { expiresIn: 600000 });
   await context.addCookies([{ name: "__session", value: cookie, domain: "localhost", path: "/" }]);
   const point = { lat: -6.9, lng: 107.61 };
-  await getFirestore(app)
+  const tier = profile.member_tier ?? "verified";
+  const db = getFirestore(app);
+  await db
     .collection("member_profiles")
     .doc(localId)
     .set({
       member_id: localId,
-      identity_verification_status: "simulated_verified",
+      identity_verification_status: tier === "basic" ? "unverified" : "verified",
       public_first_name: "Photo",
       public_last_initial: "S",
       seller_activated: true,
       is_restricted: false,
-      buyer_tier: "verified_buyer",
+      member_tier: tier,
       successful_handover_count: 0,
       transaction_partner_count: 0,
       profile_picture_path: null,
       public_location: { lat: point.lat, lng: point.lng + 0.004 },
-      home_anchor: point,
       ...profile,
     });
-  return { uid: localId as string, db: getFirestore(app), idToken: idToken as string };
+  await db.collection("seller_private_profiles").doc(localId).set({
+    member_id: localId,
+    home_anchor: point,
+    home_anchor_address: "Fictional Test Street, Bandung",
+    home_anchor_landmark: null,
+    payout_provider: "BCA",
+    payout_account_number: "0000001234",
+    payout_account_holder: "Photo S",
+  });
+  return { uid: localId as string, db, idToken: idToken as string };
 }

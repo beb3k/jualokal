@@ -8,17 +8,22 @@ import { FieldValue } from "firebase-admin/firestore";
 import {
   getAdminAuth,
   getAdminFirestore,
+  isMemberSuspended,
   marketplaceOrdersCollection,
   memberProfileRef,
+  resolveMemberTier,
   sellerListingsCollection,
+  sellerPrivateProfileRef,
   type MarketplaceOrderDocument,
   type MemberProfile,
   type SellerListingDocument,
+  type SellerPrivateProfileDocument,
 } from "./firebase.server";
 import {
   nearbyDistanceBand,
   compareNearbyListings,
   haversineDistanceKm,
+  isActiveOrderStatus,
   isValidPaymentMethod,
   normalizeOrderStatus,
   type EscrowStatus,
@@ -32,10 +37,10 @@ import {
   listingPhotos,
   isValidListingPhotoDataUrl,
   isValidMapPoint,
-  normalizeSellerTier,
   type SellerListingCategory,
   type SellerListingCondition,
 } from "@/seller-domain";
+import { MEMBER_TIER_LIMITS, formatMemberTierLabel } from "@/trust";
 
 const SESSION_COOKIE = "__session";
 
@@ -53,7 +58,7 @@ async function getSessionUser() {
 }
 
 function formatPublicIdentity(profile: MemberProfile | undefined): string {
-  if (!profile || !profile.public_first_name) return "Verified Member";
+  if (!profile || !profile.public_first_name) return "Member";
   return [profile.public_first_name, profile.public_last_initial]
     .filter((part): part is string => typeof part === "string" && part.length > 0)
     .join(" ");
@@ -123,6 +128,23 @@ async function fetchProfilesByIds(ids: Iterable<string>): Promise<Map<string, Me
   return map;
 }
 
+async function fetchPrivateSellersByIds(
+  ids: Iterable<string>,
+): Promise<Map<string, Partial<SellerPrivateProfileDocument>>> {
+  const uniqueIds = Array.from(new Set(ids)).filter((id) => id.length > 0);
+  const map = new Map<string, Partial<SellerPrivateProfileDocument>>();
+  if (uniqueIds.length === 0) return map;
+
+  const refs = uniqueIds.map((id) => sellerPrivateProfileRef(id));
+  const snapshots = await getAdminFirestore().getAll(...refs);
+  for (const snap of snapshots) {
+    if (!snap.exists) continue;
+    const data = snap.data() as Partial<SellerPrivateProfileDocument> | undefined;
+    if (data) map.set(snap.id, data);
+  }
+  return map;
+}
+
 export const getNearbyActiveListings = createServerFn({ method: "POST" })
   .validator(parseNearbyListingsInput)
   .handler(async ({ data }): Promise<NearbyListingItem[]> => {
@@ -131,7 +153,14 @@ export const getNearbyActiveListings = createServerFn({ method: "POST" })
 
     const requesterSnap = await memberProfileRef(user.id).get();
     const requester = requesterSnap.data() as MemberProfile | undefined;
-    if (!requester || requester.is_restricted) return [];
+    if (
+      !requester ||
+      !requester.public_first_name ||
+      requester.is_restricted ||
+      isMemberSuspended(requester)
+    ) {
+      return [];
+    }
 
     const baseQuery = sellerListingsCollection().where("status", "==", "active");
     const snapshot =
@@ -161,8 +190,9 @@ export const getNearbyActiveListings = createServerFn({ method: "POST" })
     if (activeDocs.length === 0) return [];
 
     const sellerIds = activeDocs.map(entry => entry.raw.seller_id);
-    const [sellerProfiles, blocked] = await Promise.all([
+    const [sellerProfiles, sellerPrivateProfiles, blocked] = await Promise.all([
       fetchProfilesByIds(sellerIds),
+      fetchPrivateSellersByIds(sellerIds),
       blockedMemberIds(user.id, sellerIds),
     ]);
     const results: NearbyListingItem[] = [];
@@ -170,9 +200,20 @@ export const getNearbyActiveListings = createServerFn({ method: "POST" })
     for (const { id, raw } of activeDocs) {
       if (blocked.has(raw.seller_id)) continue;
       const sellerProfile = sellerProfiles.get(raw.seller_id);
-      const anchor = sellerProfile?.home_anchor;
-      const marker = sellerProfile?.public_location ?? raw.public_location;
-      if (sellerProfile?.is_restricted || !isValidMapPoint(anchor) || !isValidMapPoint(marker)) continue;
+      const privateSeller = sellerPrivateProfiles.get(raw.seller_id);
+      if (sellerProfile?.is_restricted || isMemberSuspended(sellerProfile)) continue;
+      const legacyAnchor = (sellerProfile as Record<string, unknown> | undefined)?.home_anchor;
+      const anchor = isValidMapPoint(privateSeller?.home_anchor)
+        ? privateSeller.home_anchor
+        : isValidMapPoint(legacyAnchor)
+          ? legacyAnchor
+          : null;
+      const marker = isValidMapPoint(sellerProfile?.public_location)
+        ? sellerProfile.public_location
+        : isValidMapPoint(raw.public_location)
+          ? raw.public_location
+          : null;
+      if (!anchor || !marker) continue;
       // Older records can have the private point copied into the public marker.
       if (marker.lat === anchor.lat && marker.lng === anchor.lng) continue;
       const distanceBand = nearbyDistanceBand(haversineDistanceKm(origin, anchor));
@@ -183,7 +224,8 @@ export const getNearbyActiveListings = createServerFn({ method: "POST" })
         id,
         sellerId: raw.seller_id,
         sellerPublicIdentity: formatPublicIdentity(sellerProfile),
-        sellerTier: normalizeSellerTier(sellerProfile?.member_tier),
+        sellerMemberTier: resolveMemberTier(sellerProfile),
+        isOwnListing: raw.seller_id === user.id,
         title: raw.title,
         category: raw.category as SellerListingCategory,
         condition: raw.condition as SellerListingCondition,
@@ -222,7 +264,7 @@ export const startListingHold = createServerFn({ method: "POST" })
       const [item, member] = await tx.getAll(ref, buyerRef);
       const listing = item.data() as SellerListingDocument | undefined;
       const buyer = member.data() as MemberProfile | undefined;
-      if (!buyer || buyer.is_restricted || buyer.identity_verification_status !== "simulated_verified") throw new Error("Checkout unavailable.");
+      if (!buyer || !buyer.public_first_name || buyer.is_restricted || isMemberSuspended(buyer)) throw new Error("Checkout unavailable.");
       if (!listing || listing.status !== "active" || listing.seller_id === user.id) throw new Error("This listing is unavailable.");
       const seller = (await tx.get(memberProfileRef(listing.seller_id))).data();
       if (!seller || seller.is_restricted || (seller.trade_suspended_until_ms ?? 0) > Date.now()) throw new Error("This listing is unavailable.");
@@ -292,10 +334,26 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
           const buyer = buyerSnap.data() as MemberProfile | undefined;
           if (
             !buyer ||
-            buyer.identity_verification_status !== "simulated_verified" ||
-            buyer.is_restricted
+            !buyer.public_first_name ||
+            buyer.is_restricted ||
+            isMemberSuspended(buyer)
           ) {
             throw new Error("Akun Anda belum memenuhi syarat untuk membuat pesanan.");
+          }
+
+          const buyerTier = resolveMemberTier(buyer);
+          const maxActivePurchases = MEMBER_TIER_LIMITS[buyerTier].activePurchases;
+          const buyerOrdersSnap = await transaction.get(
+            ordersCol.where("buyer_id", "==", user.id),
+          );
+          const activeBuyerOrders = buyerOrdersSnap.docs.filter((doc) => {
+            const rawOrder = doc.data() as Partial<MarketplaceOrderDocument>;
+            return isActiveOrderStatus(normalizeOrderStatus(rawOrder.status));
+          }).length;
+          if (activeBuyerOrders >= maxActivePurchases) {
+            throw new Error(
+              `${formatMemberTierLabel(buyerTier)} active Purchase Commitment limit (${maxActivePurchases}) reached.`,
+            );
           }
 
           if (!listingSnap.exists) {
@@ -333,7 +391,7 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
             const commitments = await transaction.get(ordersCol.where("buyer_id", "==", user.id).where("escrow_status", "==", "held").limit(1));
             if (!commitments.empty) throw new Error("Your current buyer tier permits one active purchase.");
           }
-          if (sellerProfile?.is_restricted || (sellerProfile?.trade_suspended_until_ms ?? 0) > Date.now()) {
+          if (sellerProfile?.is_restricted || isMemberSuspended(sellerProfile) || (sellerProfile?.trade_suspended_until_ms ?? 0) > Date.now()) {
             throw new Error("Barang ini sedang tidak tersedia.");
           }
 

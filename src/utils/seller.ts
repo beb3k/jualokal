@@ -6,11 +6,18 @@ import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import {
   getAdminAuth,
   getAdminFirestore,
+  isMemberSuspended,
+  marketplaceOrdersCollection,
   memberProfileRef,
+  resolveMemberTier,
   sellerListingsCollection,
+  sellerPrivateProfileRef,
+  type MarketplaceOrderDocument,
   type MemberProfile,
   type SellerListingDocument,
+  type SellerPrivateProfileDocument,
 } from "./firebase.server";
+import { isActiveOrderStatus, normalizeOrderStatus } from "@/buyer-domain";
 import type { MapPoint } from "@/map-points";
 import {
   computePublicLocationOffset,
@@ -19,7 +26,7 @@ import {
   LISTING_SLOT_STATUSES,
   listingPhotos,
   isValidMapPoint,
-  normalizeSellerTier,
+  maskPayoutAccountNumber,
   SELLER_LISTING_CATEGORIES,
   SELLER_LISTING_CONDITIONS,
   type SellerListingCategory,
@@ -43,29 +50,53 @@ async function getSessionUser() {
   }
 }
 
-function toSellerProfileState(profile: MemberProfile): SellerProfileState {
+function toSellerProfileState(
+  profile: MemberProfile,
+  privateSeller: Partial<SellerPrivateProfileDocument> | undefined,
+): SellerProfileState {
+  const payoutSummary =
+    typeof privateSeller?.payout_provider === "string" &&
+    typeof privateSeller?.payout_account_number === "string" &&
+    typeof privateSeller?.payout_account_holder === "string"
+      ? {
+          provider: privateSeller.payout_provider,
+          maskedAccountNumber: maskPayoutAccountNumber(privateSeller.payout_account_number),
+          accountHolderName: privateSeller.payout_account_holder,
+        }
+      : null;
+
   return {
     sellerActivated: Boolean(profile.seller_activated),
-    sellerTier: normalizeSellerTier(profile.member_tier),
-    satisfiedTransactionsCount:
-      typeof profile.satisfied_transactions_count === "number" &&
-      Number.isFinite(profile.satisfied_transactions_count)
-        ? profile.satisfied_transactions_count
-        : 0,
-    homeAnchor: isValidMapPoint(profile.home_anchor) ? profile.home_anchor : null,
+    homeAnchor: isValidMapPoint(privateSeller?.home_anchor) ? privateSeller.home_anchor : null,
     publicLocation: isValidMapPoint(profile.public_location) ? profile.public_location : null,
     homeAnchorAddress:
-      typeof profile.home_anchor_address === "string" ? profile.home_anchor_address : null,
+      typeof privateSeller?.home_anchor_address === "string"
+        ? privateSeller.home_anchor_address
+        : null,
     homeAnchorLandmark:
-      typeof profile.home_anchor_landmark === "string" ? profile.home_anchor_landmark : null,
+      typeof privateSeller?.home_anchor_landmark === "string"
+        ? privateSeller.home_anchor_landmark
+        : null,
+    payoutSummary,
   };
 }
+
+type PayoutDestinationInput = {
+  provider: string;
+  accountNumber: string;
+  accountHolderName: string;
+};
 
 type SaveHomeAnchorInput = {
   homeAnchor: MapPoint;
   address: string;
   landmark: string | null;
 };
+
+type CompleteSellerActivationInput = SaveHomeAnchorInput &
+  PayoutDestinationInput & {
+    rulesAccepted: boolean;
+  };
 
 type CreateSellerListingInput = {
   title: string;
@@ -78,21 +109,47 @@ type CreateSellerListingInput = {
   specifications: string;
 };
 
+function parsePayoutDestinationInput(input: unknown): PayoutDestinationInput {
+  if (typeof input !== "object" || input === null) {
+    throw new Error("Payout destination details are required.");
+  }
+  const data = input as Record<string, unknown>;
+  const provider = typeof data.provider === "string" ? data.provider.trim() : "";
+  if (provider.length < 2 || provider.length > 60) {
+    throw new Error("Enter a valid bank or e-wallet name (2 to 60 characters).");
+  }
+
+  const accountNumberRaw =
+    typeof data.accountNumber === "string" ? data.accountNumber.trim() : "";
+  const accountNumber = accountNumberRaw.replace(/\s+/g, "");
+  if (accountNumber.length < 6 || accountNumber.length > 32) {
+    throw new Error("Enter a valid account or e-wallet number (6 to 32 characters).");
+  }
+
+  const accountHolderName =
+    typeof data.accountHolderName === "string" ? data.accountHolderName.trim() : "";
+  if (accountHolderName.length < 2 || accountHolderName.length > 100) {
+    throw new Error("Enter the account holder name (2 to 100 characters).");
+  }
+
+  return { provider, accountNumber, accountHolderName };
+}
+
 function parseSaveHomeAnchorInput(input: unknown): SaveHomeAnchorInput {
   if (typeof input !== "object" || input === null) {
-    throw new Error("Invalid Home Anchor.");
+    throw new Error("Home Anchor location is invalid.");
   }
   const data = input as Record<string, unknown>;
   if (!isValidMapPoint(data.homeAnchor)) {
-    throw new Error("Invalid map coordinates.");
+    throw new Error("Pick a valid Home Anchor pin on the map.");
   }
   const address = typeof data.address === "string" ? data.address.trim() : "";
   if (address.length === 0 || address.length > 400) {
-    throw new Error("Enter an address of up to 400 characters.");
+    throw new Error("Enter a location label or address for your Home Anchor.");
   }
   const landmarkRaw = typeof data.landmark === "string" ? data.landmark.trim() : "";
   if (landmarkRaw.length > 200) {
-    throw new Error("Use up to 200 characters for the landmark.");
+    throw new Error("Landmark note must be 200 characters or fewer.");
   }
 
   return {
@@ -102,6 +159,29 @@ function parseSaveHomeAnchorInput(input: unknown): SaveHomeAnchorInput {
     },
     address,
     landmark: landmarkRaw.length > 0 ? landmarkRaw : null,
+  };
+}
+
+function parseCompleteSellerActivationInput(input: unknown): CompleteSellerActivationInput {
+  if (typeof input !== "object" || input === null) {
+    throw new Error("Seller Activation details are required.");
+  }
+  const data = input as Record<string, unknown>;
+  if (data.rulesAccepted !== true) {
+    throw new Error("Accept Jualokal's listing and handover rules to activate selling.");
+  }
+
+  const anchor = parseSaveHomeAnchorInput(data);
+  const payout = parsePayoutDestinationInput({
+    provider: data.payoutProvider,
+    accountNumber: data.payoutAccountNumber,
+    accountHolderName: data.payoutAccountHolder,
+  });
+
+  return {
+    ...anchor,
+    ...payout,
+    rulesAccepted: true,
   };
 }
 
@@ -157,55 +237,85 @@ function parseCreateSellerListingInput(input: unknown, allowLegacy = false): Cre
   };
 }
 
-export const completeSellerActivation = createServerFn({ method: "POST" }).handler(
-  async (): Promise<
-    { ok: true; seller: SellerProfileState } | { ok: false; message: string }
-  > => {
-    const user = await getSessionUser();
-    if (user === null) {
-      return { ok: false, message: "Your session expired. Sign in again." };
-    }
-
-    const ref = memberProfileRef(user.id);
-    try {
-      await getAdminFirestore().runTransaction(async (transaction) => {
-        const snapshot = await transaction.get(ref);
-        const profile = snapshot.data() as MemberProfile | undefined;
-        if (!profile || profile.identity_verification_status !== "simulated_verified") {
-          throw new Error("Complete identity verification before Seller Activation.");
-        }
-        if (profile.is_restricted) {
-          throw new Error("This account is restricted.");
-        }
-
-        transaction.update(ref, {
-          seller_activated: true,
-          seller_tier: normalizeSellerTier(profile.seller_tier),
-          satisfied_transactions_count:
-            typeof profile.satisfied_transactions_count === "number"
-              ? profile.satisfied_transactions_count
-              : 0,
-          updated_at: FieldValue.serverTimestamp(),
-        });
-      });
-
-      const updatedSnapshot = await ref.get();
-      const updated = updatedSnapshot.data() as MemberProfile | undefined;
-      if (!updated) {
-        return { ok: false, message: "Seller profile unavailable." };
+export const completeSellerActivation = createServerFn({ method: "POST" })
+  .validator(parseCompleteSellerActivationInput)
+  .handler(
+    async ({
+      data,
+    }): Promise<
+      { ok: true; seller: SellerProfileState } | { ok: false; message: string }
+    > => {
+      const user = await getSessionUser();
+      if (user === null) {
+        return { ok: false, message: "Your session expired. Sign in again." };
       }
-      return { ok: true, seller: toSellerProfileState(updated) };
-    } catch (error) {
-      return {
-        ok: false,
-        message:
-          error instanceof Error
-            ? error.message
-            : "Could not activate selling. Try again.",
-      };
-    }
-  },
-);
+
+      const profileRef = memberProfileRef(user.id);
+      const privateRef = sellerPrivateProfileRef(user.id);
+
+      try {
+        await getAdminFirestore().runTransaction(async (transaction) => {
+          const profileSnap = await transaction.get(profileRef);
+          const profile = profileSnap.data() as MemberProfile | undefined;
+          if (!profile || !profile.public_first_name) {
+            throw new Error("Complete your Public Identity before activating selling.");
+          }
+          if (profile.seller_activated) {
+            throw new Error(
+              "Seller Activation is already complete. Manage your Home Anchor and payout destination in Seller Workspace.",
+            );
+          }
+          if (profile.is_restricted || isMemberSuspended(profile)) {
+            throw new Error("This account cannot activate selling right now.");
+          }
+
+          const nextPublicLocation = computePublicLocationOffset(data.homeAnchor);
+
+          // Store exact Home Anchor and full payout details ONLY in the
+          // server-only `seller_private_profiles` record (denied to all client reads/writes).
+          transaction.set(privateRef, {
+            member_id: user.id,
+            home_anchor: data.homeAnchor,
+            home_anchor_address: data.address,
+            home_anchor_landmark: data.landmark,
+            payout_provider: data.provider,
+            payout_account_number: data.accountNumber,
+            payout_account_holder: data.accountHolderName,
+            rules_accepted_at: FieldValue.serverTimestamp(),
+            activated_at: FieldValue.serverTimestamp(),
+            updated_at: FieldValue.serverTimestamp(),
+          });
+
+          transaction.update(profileRef, {
+            seller_activated: true,
+            public_location: nextPublicLocation,
+            updated_at: FieldValue.serverTimestamp(),
+          });
+        });
+
+        const [updatedProfileSnap, updatedPrivateSnap] = await Promise.all([
+          profileRef.get(),
+          privateRef.get(),
+        ]);
+        const updatedProfile = updatedProfileSnap.data() as MemberProfile | undefined;
+        const updatedPrivate = updatedPrivateSnap.data() as
+          | Partial<SellerPrivateProfileDocument>
+          | undefined;
+        if (!updatedProfile) {
+          return { ok: false, message: "Seller profile not found." };
+        }
+        return { ok: true, seller: toSellerProfileState(updatedProfile, updatedPrivate) };
+      } catch (error) {
+        return {
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Seller Activation could not be saved. Try again.",
+        };
+      }
+    },
+  );
 
 export const saveSellerHomeAnchor = createServerFn({ method: "POST" })
   .validator(parseSaveHomeAnchorInput)
@@ -220,25 +330,44 @@ export const saveSellerHomeAnchor = createServerFn({ method: "POST" })
         return { ok: false, message: "Your session expired. Sign in again." };
       }
 
-      const ref = memberProfileRef(user.id);
+      const profileRef = memberProfileRef(user.id);
+      const privateRef = sellerPrivateProfileRef(user.id);
       const listingsCol = sellerListingsCollection();
+      const ordersCol = marketplaceOrdersCollection();
 
       try {
         await getAdminFirestore().runTransaction(async (transaction) => {
-          const snapshot = await transaction.get(ref);
-          const profile = snapshot.data() as MemberProfile | undefined;
-          if (!profile || profile.identity_verification_status !== "simulated_verified") {
-            throw new Error("Complete identity verification first.");
+          const [profileSnap, privateSnap, sellerOrdersSnap] = await Promise.all([
+            transaction.get(profileRef),
+            transaction.get(privateRef),
+            transaction.get(ordersCol.where("seller_id", "==", user.id)),
+          ]);
+          const profile = profileSnap.data() as MemberProfile | undefined;
+          if (!profile || !profile.public_first_name) {
+            throw new Error("Public Identity is incomplete.");
           }
           if (!profile.seller_activated) {
             throw new Error("Complete Seller Activation first.");
           }
-          if (profile.is_restricted) {
-            throw new Error("This account is restricted.");
+          if (profile.is_restricted || isMemberSuspended(profile)) {
+            throw new Error("This account cannot update Seller settings right now.");
           }
 
-          const existingAnchor = isValidMapPoint(profile.home_anchor)
-            ? profile.home_anchor
+          const hasActivePaidOrder = sellerOrdersSnap.docs.some((doc) => {
+            const rawOrder = doc.data() as Partial<MarketplaceOrderDocument>;
+            return isActiveOrderStatus(normalizeOrderStatus(rawOrder.status));
+          });
+          if (hasActivePaidOrder) {
+            throw new Error(
+              "You cannot update your Home Anchor while you have an active paid order. Complete or resolve active orders first.",
+            );
+          }
+
+          const existingPrivate = privateSnap.data() as
+            | Partial<SellerPrivateProfileDocument>
+            | undefined;
+          const existingAnchor = isValidMapPoint(existingPrivate?.home_anchor)
+            ? existingPrivate.home_anchor
             : null;
           const anchorUnchanged =
             existingAnchor !== null &&
@@ -259,11 +388,20 @@ export const saveSellerHomeAnchor = createServerFn({ method: "POST" })
             ? await transaction.get(activeListingsQuery)
             : null;
 
-          transaction.update(ref, {
-            home_anchor: data.homeAnchor,
+          transaction.set(
+            privateRef,
+            {
+              member_id: user.id,
+              home_anchor: data.homeAnchor,
+              home_anchor_address: data.address,
+              home_anchor_landmark: data.landmark,
+              updated_at: FieldValue.serverTimestamp(),
+            },
+            { merge: true },
+          );
+
+          transaction.update(profileRef, {
             public_location: nextPublicLocation,
-            home_anchor_address: data.address,
-            home_anchor_landmark: data.landmark,
             updated_at: FieldValue.serverTimestamp(),
           });
 
@@ -277,19 +415,93 @@ export const saveSellerHomeAnchor = createServerFn({ method: "POST" })
           }
         });
 
-        const updatedSnapshot = await ref.get();
-        const updated = updatedSnapshot.data() as MemberProfile | undefined;
-        if (!updated) {
-          return { ok: false, message: "Seller profile unavailable." };
+        const [updatedProfileSnap, updatedPrivateSnap] = await Promise.all([
+          profileRef.get(),
+          privateRef.get(),
+        ]);
+        const updatedProfile = updatedProfileSnap.data() as MemberProfile | undefined;
+        const updatedPrivate = updatedPrivateSnap.data() as
+          | Partial<SellerPrivateProfileDocument>
+          | undefined;
+        if (!updatedProfile) {
+          return { ok: false, message: "Seller profile not found." };
         }
-        return { ok: true, seller: toSellerProfileState(updated) };
+        return { ok: true, seller: toSellerProfileState(updatedProfile, updatedPrivate) };
       } catch (error) {
         return {
           ok: false,
           message:
             error instanceof Error
               ? error.message
-              : "Could not save the Home Anchor. Try again.",
+              : "Could not save Home Anchor. Try again.",
+        };
+      }
+    },
+  );
+
+export const updateSellerPayoutDestination = createServerFn({ method: "POST" })
+  .validator(parsePayoutDestinationInput)
+  .handler(
+    async ({
+      data,
+    }): Promise<
+      { ok: true; seller: SellerProfileState } | { ok: false; message: string }
+    > => {
+      const user = await getSessionUser();
+      if (user === null) {
+        return { ok: false, message: "Your session expired. Sign in again." };
+      }
+
+      const profileRef = memberProfileRef(user.id);
+      const privateRef = sellerPrivateProfileRef(user.id);
+
+      try {
+        await getAdminFirestore().runTransaction(async (transaction) => {
+          const profileSnap = await transaction.get(profileRef);
+          const profile = profileSnap.data() as MemberProfile | undefined;
+          if (!profile || !profile.public_first_name) {
+            throw new Error("Public Identity is incomplete.");
+          }
+          if (!profile.seller_activated) {
+            throw new Error("Complete Seller Activation first.");
+          }
+          if (profile.is_restricted || isMemberSuspended(profile)) {
+            throw new Error("This account cannot update payout settings right now.");
+          }
+
+          // Sellers may update their payout destination anytime (even with active orders).
+          transaction.set(
+            privateRef,
+            {
+              member_id: user.id,
+              payout_provider: data.provider,
+              payout_account_number: data.accountNumber,
+              payout_account_holder: data.accountHolderName,
+              updated_at: FieldValue.serverTimestamp(),
+            },
+            { merge: true },
+          );
+        });
+
+        const [updatedProfileSnap, updatedPrivateSnap] = await Promise.all([
+          profileRef.get(),
+          privateRef.get(),
+        ]);
+        const updatedProfile = updatedProfileSnap.data() as MemberProfile | undefined;
+        const updatedPrivate = updatedPrivateSnap.data() as
+          | Partial<SellerPrivateProfileDocument>
+          | undefined;
+        if (!updatedProfile) {
+          return { ok: false, message: "Seller profile not found." };
+        }
+        return { ok: true, seller: toSellerProfileState(updatedProfile, updatedPrivate) };
+      } catch (error) {
+        return {
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not update payout destination. Try again.",
         };
       }
     },
@@ -351,10 +563,10 @@ async function changeListing(change: ListingChange): Promise<ListingResult> {
   try {
     const listing = await db.runTransaction(async tx => {
       const profile = (await tx.get(profileRef)).data() as MemberProfile | undefined;
-      if (!profile?.seller_activated || profile.identity_verification_status !== "simulated_verified") {
+      if (!profile || !profile.public_first_name || !profile.seller_activated) {
         throw new Error("Complete Seller Activation before publishing a listing.");
       }
-      if (profile.is_restricted) throw new Error("This account is restricted.");
+      if (profile.is_restricted || isMemberSuspended(profile)) throw new Error("This account is restricted.");
       if ((profile.trade_suspended_until_ms ?? 0) > Date.now() && ["create", "reactivate"].includes(change.action)) throw new Error("Selling is temporarily suspended.");
       const previous = change.action === "create" ? undefined : (await tx.get(ref)).data() as SellerListingDocument | undefined;
       if (change.action !== "create") {
@@ -373,7 +585,7 @@ async function changeListing(change: ListingChange): Promise<ListingResult> {
       if (!isValidMapPoint(location)) throw new Error("Save your Home Anchor before publishing.");
       const takesSlot = change.action === "create" || change.action === "reactivate";
       if (takesSlot) {
-        const tier = normalizeSellerTier(profile.member_tier);
+        const tier = resolveMemberTier(profile);
         const active = await tx.get(listings.where("seller_id", "==", user.id).where("status", "in", LISTING_SLOT_STATUSES).select());
         if (active.size >= getSellerListingQuota(tier)) throw new Error(formatQuotaFullMessage(tier));
       }

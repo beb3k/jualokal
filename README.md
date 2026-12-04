@@ -52,13 +52,28 @@ Local development needs no Firebase project, account, or secrets. It runs on the
 npm run emulators
 ```
 
-In a second terminal:
+In a second terminal, optionally seed the four fictional local starter accounts (safe to re-run anytime):
+
+```bash
+npm run seed:local
+```
+
+Then start the web app:
 
 ```bash
 npm run dev
 ```
 
-Open [http://localhost:5173/register](http://localhost:5173/register). In development the app connects to the Auth (port 9099) and Firestore (port 8080) emulators automatically, using the demo project `demo-jualokal`. The Emulator UI at [http://127.0.0.1:4000](http://127.0.0.1:4000) shows the created accounts and profiles; emulator data is cleared when the emulators stop. "Continue with Google" opens the emulator's fake Google account picker.
+Open [http://localhost:5173/login](http://localhost:5173/login) to sign in with any starter account (or [http://localhost:5173/register](http://localhost:5173/register) to create a new account). All starter emails, names, sample Home Anchor coordinates, and payout numbers are fictional and emulator-only (shared local password: `jualokal-local-123`):
+
+| Role | Email | Expected view |
+| --- | --- | --- |
+| Basic Member | `basic@jualokal.test` | Dashboard as Basic Member (1 active Purchase Commitment, 2 active listings) |
+| Verified Member | `verified@jualokal.test` | Dashboard as Verified Member (3 active Purchase Commitments, 5 active listings) |
+| Trusted Member (Seller) | `trusted-seller@jualokal.test` | Dashboard + active Seller Workspace with fictional sample Home Anchor & masked payout (`•••• 4242`) |
+| Admin | `admin@jualokal.test` | Dashboard + Admin Console (`/admin` verification review queue) |
+
+In development the app connects to the Auth (port 9099) and Firestore (port 8080) emulators automatically, using the demo project `demo-jualokal`. The Emulator UI at [http://127.0.0.1:4000](http://127.0.0.1:4000) shows the created accounts and profiles; emulator data is cleared when the emulators stop. "Continue with Google" opens the emulator's fake Google account picker.
 
 The browser signs in with the Firebase client SDK, then the server exchanges the ID token for an httpOnly session cookie and does every privileged read and write with the Firebase Admin SDK. [`firestore.rules`](firestore.rules) let a signed-in member read only their own profile, give anonymous visitors nothing, and block all client writes. See [`.env.example`](.env.example) for the optional settings, including those for a real Firebase project, and [ADR 0021](docs/adr/0021-use-firebase-with-the-emulator-suite.md) for why Jualokal moved from Supabase to Firebase.
 

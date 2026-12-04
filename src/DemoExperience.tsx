@@ -92,11 +92,13 @@ import {
   clearOverturnedPermanentTierBlock,
   permanentlyBlockHigherTiers,
   createInitialTrustState,
+  formatMemberTierLabel,
   getCheckoutAllowance,
   getPrivateTierProgress,
   getPublicTrustSummary,
   getTradingAvailability,
   recordSuccessfulHandover,
+  setIdentityVerified,
   type TrustState,
 } from "./trust";
 import {
@@ -517,8 +519,8 @@ function createInitialTrustStates(): Record<string, TrustState> {
   const buyerStates = demoBuyers.map((buyer) => [
     buyer.id,
     createInitialTrustState({
-      identityVerified: true,
-      successfulSellerIds: demoSellers
+      identityVerified: buyer.identityVerified,
+      successfulPartnerIds: demoSellers
         .slice(0, buyer.differentPartners)
         .map((seller) => seller.id),
     }),
@@ -529,10 +531,6 @@ function createInitialTrustStates(): Record<string, TrustState> {
   ] as const);
 
   return Object.fromEntries([...buyerStates, ...sellerStates]);
-}
-
-function buyerTierLabel(tier: "Verified" | "Reliable" | "Trusted") {
-  return `${tier} Buyer` as const;
 }
 const initialPublishedListing: PublishedListing = {
   title: demoListing.title,
@@ -957,7 +955,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
     ? getPrivateTierProgress(visibleBuyerTrustState, clockNowMs).tier
     : undefined;
   const visibleHandoverState = storedVisibleHandoverState && visibleBuyerTier
-    ? Object.freeze({ ...storedVisibleHandoverState, buyerTier: buyerTierLabel(visibleBuyerTier) })
+    ? Object.freeze({ ...storedVisibleHandoverState, buyerTier: formatMemberTierLabel(visibleBuyerTier) })
     : storedVisibleHandoverState;
   const visibleSafetyState = visibleHandoverCommitment
     ? safetyStates[visibleHandoverCommitment.id]
@@ -1037,7 +1035,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
   const selectedAccountName =
     (selectedBuyer ?? selectedSeller)?.publicName ?? "No simulated account";
   const selectedBuyerTierLabel = selectedBuyer
-    ? buyerTierLabel(selectedTierProgress?.tier ?? "Verified")
+    ? formatMemberTierLabel(selectedTierProgress?.tier ?? "basic")
     : null;
   const selectedBuyerPurchaseLimit = selectedBuyer
     ? selectedTierProgress?.activePurchaseLimit ?? selectedBuyer.activePurchaseLimit
@@ -1046,7 +1044,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
     ...demoBuyers.map((buyer) => ({
       id: buyer.id,
       group: "buyer" as const,
-      label: `${buyer.publicName} - ${buyerTierLabel(getPublicTrustSummary(trustStates[buyer.id], clockNowMs).tier)} - simulated`,
+      label: `${buyer.publicName} - ${formatMemberTierLabel(getPublicTrustSummary(trustStates[buyer.id], clockNowMs).tier)} - simulated`,
     })),
     ...demoSellers.map((seller) => ({
       id: seller.id,
@@ -1159,7 +1157,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
     groups: demoSellerMarkerGroups,
     expandedGroupId,
   });
-  const discoveryMarkerViews: DiscoverySellerMarker[] = sellerMapMarkers.flatMap(
+  const discoveryMarkerViews: DiscoverySellerMarker[] = sellerMapMarkers.flatMap<DiscoverySellerMarker>(
     (mapMarker) => {
       const representedSellerIds = mapMarker.kind === "group"
         ? mapMarker.sellerIds
@@ -1402,12 +1400,14 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
             heldByOther: Boolean(selectedListingHold),
             currentHoldTitle: currentBuyerHold?.listingTitle ?? null,
             blockedReason:
-              selectedCheckoutAllowance?.reason === "account-suspended"
-                ? "account-suspended"
-                : selectedCheckoutAllowance?.reason === "purchase-capacity-reached"
-                  ? "purchase-capacity-reached"
-                  : null,
-            tierLabel: buyerTierLabel(selectedTierProgress?.tier ?? "Verified"),
+              selectedCheckoutAllowance?.reason === "account-restricted"
+                ? "account-restricted"
+                : selectedCheckoutAllowance?.reason === "account-suspended"
+                  ? "account-suspended"
+                  : selectedCheckoutAllowance?.reason === "purchase-capacity-reached"
+                    ? "purchase-capacity-reached"
+                    : null,
+            tierLabel: formatMemberTierLabel(selectedTierProgress?.tier ?? "basic"),
             activePurchaseLimit: selectedTierProgress?.activePurchaseLimit ?? 1,
             onStart: startSelectedCheckoutHold,
           }
@@ -1968,7 +1968,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
           sellerId: createdCommitment.sellerId,
           listingId: createdCommitment.listingId,
           committedAtMs: createdCommitment.createdAtMs,
-          buyerTier: buyerTierLabel(selectedTierProgress?.tier ?? "Verified"),
+          buyerTier: formatMemberTierLabel(selectedTierProgress?.tier ?? "basic"),
         }),
       }));
       setSafetyStates((current) => ({
@@ -2185,10 +2185,14 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
     const nowMs = currentActionNowMs();
     updateSelectedBuyerTrust((state) =>
       recordSuccessfulHandover(state, {
-        sellerId: selectedQualifyingSellerId,
+        partnerId: selectedQualifyingSellerId,
         nowMs,
       }),
     );
+  }
+
+  function verifySelectedBuyerIdentity() {
+    updateSelectedBuyerTrust((state) => setIdentityVerified(state, true));
   }
 
   function addGuidedReliabilityStrike() {
@@ -2277,7 +2281,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
     if (successRecord && visibleHandoverCommitment) {
       updateBuyerTrust(completed.buyerId, (state) =>
         recordSuccessfulHandover(state, {
-          sellerId: completed.sellerId,
+          partnerId: completed.sellerId,
           nowMs: successRecord.completedAtMs,
         }),
       );
@@ -3098,7 +3102,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
         trustSummary={{
           successfulHandoverCount: previewTrustSummary.successfulHandoverCount,
           differentPartnerCount: previewTrustSummary.differentPartnerCount,
-          tierLabel: buyerTierLabel(previewTrustSummary.tier),
+          tierLabel: formatMemberTierLabel(previewTrustSummary.tier),
         }}
         listings={sellerPreviewListings}
         onViewItem={openPreviewListing}
@@ -4080,10 +4084,11 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
           </div>
           <section aria-label="Tier Progress" className="registration-panel">
             <p className="eyebrow">Private Tier Progress - Simulation</p>
-            <h2>{buyerTierLabel(selectedTierProgress.tier)}</h2>
+            <h2>{formatMemberTierLabel(selectedTierProgress.tier)}</h2>
             <p>
               {selectedTierProgress.activePurchaseLimit} active Purchase Commitment
-              {selectedTierProgress.activePurchaseLimit === 1 ? "" : "s"} permitted.
+              {selectedTierProgress.activePurchaseLimit === 1 ? "" : "s"} and{" "}
+              {selectedTierProgress.activeListingLimit} active listings permitted.
               Every tier permits one Checkout Hold.
             </p>
             <p>{selectedTrustState.successfulHandoverCount} successful handovers</p>
@@ -4122,7 +4127,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
           </section>
           <section aria-label="Trust Summary preview" className="registration-panel">
             <p className="eyebrow">Member-visible summary</p>
-            <h2>{buyerTierLabel(selectedPublicTrustSummary.tier)}</h2>
+            <h2>{formatMemberTierLabel(selectedPublicTrustSummary.tier)}</h2>
             <p>{selectedPublicTrustSummary.identityVerified ? "Simulated as verified" : "Not verified"}</p>
             <p>{selectedPublicTrustSummary.successfulHandoverCount} successful handovers</p>
             <p>{selectedPublicTrustSummary.differentPartnerCount} different partners</p>
@@ -4142,6 +4147,14 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
                 selectedSellerId={selectedQualifyingSellerId}
                 onSelect={setSelectedQualifyingSellerId}
               />
+              {!selectedTrustState.identityVerified ? (
+                <button
+                  className="button button-outline"
+                  onClick={verifySelectedBuyerIdentity}
+                >
+                  Approve Identity Verification
+                </button>
+              ) : null}
               <button className="button button-outline" onClick={recordGuidedSuccessfulHandover}>
                 Record successful handover
               </button>

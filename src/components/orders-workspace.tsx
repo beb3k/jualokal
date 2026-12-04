@@ -42,11 +42,10 @@ import { Label } from "@/components/ui/label";
 import { formatRupiah } from "@/format";
 import type { MapPoint } from "@/map-points";
 import {
-  getSellerTierLabel,
   isValidListingPhotoDataUrl,
   type SellerProfileState,
-  type SellerTier,
 } from "@/seller-domain";
+import { formatMemberTierLabel } from "@/trust";
 import { getMyOrders } from "@/utils/buyer";
 import {
   acceptOrderAndSetHandover,
@@ -190,7 +189,6 @@ type OrdersWorkspaceProps = {
   seller: SellerProfileState;
   orders: MarketplaceOrderItem[];
   onOrdersChange: (nextOrders: MarketplaceOrderItem[]) => void;
-  onSellerTierProgressUpdate?: (nextTier: SellerTier, satisfiedCount: number) => void;
   onOpenSellerMode?: () => void;
   onOpenBuyerMode: () => void;
   onOpenProfile: () => void;
@@ -204,7 +202,6 @@ export function OrdersWorkspace({
   seller,
   orders,
   onOrdersChange,
-  onSellerTierProgressUpdate,
   onOpenSellerMode,
   onOpenBuyerMode,
   onOpenProfile,
@@ -448,12 +445,9 @@ export function OrdersWorkspace({
         orders.map((item) => (item.id === result.order.id ? result.order : item)),
       );
       if (complainingOrderId === order.id) setComplainingOrderId(null);
-      if (order.sellerId === order.buyerId) {
-        onSellerTierProgressUpdate?.(result.sellerNextTier, result.sellerSatisfiedCount);
-      }
       setOrderNotice({
         kind: "success",
-        text: `Transaksi selesai! Dana Escrow dicairkan ke Seller ${result.order.counterpartyName} (Tier Seller saat ini: ${getSellerTierLabel(result.sellerNextTier)}, ${result.sellerSatisfiedCount} transaksi puas).`,
+        text: `Transaksi selesai! Dana Escrow dicairkan ke Seller ${result.order.counterpartyName} (Member Tier: ${formatMemberTierLabel(result.sellerNextTier)}, ${result.sellerHandoverCount} serah-terima berhasil).`,
       });
     } catch {
       setOrderNotice({

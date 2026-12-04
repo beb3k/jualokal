@@ -5,15 +5,27 @@ import { FieldValue } from "firebase-admin/firestore";
 import {
   getAdminAuth,
   getAdminFirestore,
+  hasProfileTierBlocker,
+  isIdentityVerifiedStatus,
+  isMemberSuspended,
   loadOrCreateMemberProfile,
   memberProfileRef,
+  resolveMemberTier,
+  sellerPrivateProfileRef,
 } from "./firebase.server";
-import type { BuyerTier, MemberProfile } from "./firebase.server";
+import type { MemberProfile, SellerPrivateProfileDocument } from "./firebase.server";
 import {
   isValidMapPoint,
-  normalizeSellerTier,
+  maskPayoutAccountNumber,
   type SellerProfileState,
 } from "@/seller-domain";
+import {
+  MEMBER_TIER_LIMITS,
+  TRUSTED_MEMBER_PARTNER_TARGET,
+  projectPublicMemberProfile,
+  type MemberTier,
+  type PublicMemberProfile,
+} from "@/trust";
 
 import { contactBlockRef } from "./contact-block.server";
 import { getSessionUser, SESSION_COOKIE } from "./session.server";
@@ -23,7 +35,7 @@ const RECENT_SIGN_IN_SECONDS = 5 * 60;
 
 type SessionInput = { idToken: string };
 
-type VerificationInput = {
+type PublicIdentityInput = {
   publicFirstName: string;
   publicLastName: string | null;
 };
@@ -32,42 +44,38 @@ type PublicProfileInput = { memberId: string };
 
 type ProfilePictureInput = { path: string | null };
 
-type VerificationResult =
-  | { status: "verified" }
+type SavePublicIdentityResult =
+  | { status: "saved" }
   | { status: "authentication-required" }
   | { status: "error" };
-
-type PublicMemberProfile = {
-  memberId: string;
-  publicFirstName: string;
-  publicLastInitial: string | null;
-  profilePicturePath: string | null;
-  identityVerified: boolean;
-  successfulHandoverCount: number;
-  transactionPartnerCount: number;
-  buyerTier: BuyerTier;
-  available: boolean;
-};
 
 type CurrentMemberBase = {
   id: string;
   email: string;
   profilePicturePath: string | null;
+  identityVerified: boolean;
   successfulHandoverCount: number;
   transactionPartnerCount: number;
-  buyerTier: BuyerTier;
+  qualifyingPartnerCount: number;
+  activeStrikeCount: number;
+  hasTierBlocker: boolean;
+  memberTier: MemberTier;
+  activePurchaseLimit: 1 | 3 | 5;
+  activeListingLimit: 2 | 5 | 10;
+  isAdmin: boolean;
   restricted: boolean;
+  suspendedUntilMs: number | null;
   seller: SellerProfileState;
 };
 
 type CurrentMember =
   | (CurrentMemberBase & {
-      identityVerified: false;
+      publicIdentityComplete: false;
       publicFirstName: null;
       publicLastInitial: null;
     })
   | (CurrentMemberBase & {
-      identityVerified: true;
+      publicIdentityComplete: true;
       publicFirstName: string;
       publicLastInitial: string | null;
     });
@@ -87,14 +95,14 @@ function parseSessionInput(input: unknown): SessionInput {
   return { idToken: input.idToken };
 }
 
-function parseVerificationInput(input: unknown): VerificationInput {
+function parsePublicIdentityInput(input: unknown): PublicIdentityInput {
   if (
     typeof input !== "object" ||
     input === null ||
     !("publicFirstName" in input) ||
     typeof input.publicFirstName !== "string"
   ) {
-    throw new Error("Public first name is required.");
+    throw new Error("First name is required.");
   }
 
   const publicFirstName = input.publicFirstName.trim();
@@ -179,48 +187,78 @@ export const getCurrentMember = createServerFn({ method: "GET" }).handler(
     if (user === null) return null;
 
     const profile = await loadOrCreateMemberProfile(user.id);
+    const privateSellerSnap = profile.seller_activated
+      ? await sellerPrivateProfileRef(user.id).get()
+      : null;
+    const privateSeller = privateSellerSnap?.exists
+      ? (privateSellerSnap.data() as Partial<SellerPrivateProfileDocument>)
+      : undefined;
+    const memberTier = resolveMemberTier(profile);
+    const limits = MEMBER_TIER_LIMITS[memberTier];
+    const identityVerified = isIdentityVerifiedStatus(profile.identity_verification_status);
+    const qualifyingPartnerCount = Math.min(
+      Array.isArray(profile.qualifying_partner_ids) ? profile.qualifying_partner_ids.length : 0,
+      TRUSTED_MEMBER_PARTNER_TARGET,
+    );
+    const payoutSummary =
+      typeof privateSeller?.payout_provider === "string" &&
+      typeof privateSeller?.payout_account_number === "string" &&
+      typeof privateSeller?.payout_account_holder === "string"
+        ? {
+            provider: privateSeller.payout_provider,
+            maskedAccountNumber: maskPayoutAccountNumber(privateSeller.payout_account_number),
+            accountHolderName: privateSeller.payout_account_holder,
+          }
+        : null;
 
-    const currentMember = {
+    const currentMember: CurrentMemberBase = {
       id: user.id,
       email: user.email,
       profilePicturePath: profile.profile_picture_path,
+      identityVerified,
       successfulHandoverCount: profile.successful_handover_count,
       transactionPartnerCount: profile.transaction_partner_count,
-      buyerTier: profile.buyer_tier,
+      qualifyingPartnerCount,
+      activeStrikeCount:
+        typeof profile.active_strike_count === "number" &&
+        Number.isFinite(profile.active_strike_count)
+          ? profile.active_strike_count
+          : 0,
+      hasTierBlocker: hasProfileTierBlocker(profile),
+      memberTier,
+      activePurchaseLimit: limits.activePurchases,
+      activeListingLimit: limits.activeListings,
+      isAdmin: Boolean(profile.is_admin),
       restricted: profile.is_restricted,
+      suspendedUntilMs: isMemberSuspended(profile) ? (profile.suspended_until_ms ?? null) : null,
       seller: {
         sellerActivated: Boolean(profile.seller_activated),
-        sellerTier: normalizeSellerTier(profile.member_tier),
-        satisfiedTransactionsCount:
-          typeof profile.satisfied_transactions_count === "number" &&
-          Number.isFinite(profile.satisfied_transactions_count)
-            ? profile.satisfied_transactions_count
-            : 0,
-        homeAnchor: isValidMapPoint(profile.home_anchor) ? profile.home_anchor : null,
+        homeAnchor: isValidMapPoint(privateSeller?.home_anchor) ? privateSeller.home_anchor : null,
         publicLocation: isValidMapPoint(profile.public_location) ? profile.public_location : null,
         homeAnchorAddress:
-          typeof profile.home_anchor_address === "string" ? profile.home_anchor_address : null,
+          typeof privateSeller?.home_anchor_address === "string"
+            ? privateSeller.home_anchor_address
+            : null,
         homeAnchorLandmark:
-          typeof profile.home_anchor_landmark === "string" ? profile.home_anchor_landmark : null,
+          typeof privateSeller?.home_anchor_landmark === "string"
+            ? privateSeller.home_anchor_landmark
+            : null,
+        payoutSummary,
       },
     };
 
-    if (profile.identity_verification_status === "unverified") {
+    if (profile.public_first_name === null || profile.public_first_name.trim() === "") {
       return {
         ...currentMember,
-        identityVerified: false,
+        publicIdentityComplete: false,
         publicFirstName: null,
         publicLastInitial: null,
       };
     }
 
-    if (profile.public_first_name === null) {
-      throw new Error("Verified member Public Identity is incomplete.");
-    }
-
     return {
       ...currentMember,
-      identityVerified: true,
+      publicIdentityComplete: true,
       publicFirstName: profile.public_first_name,
       publicLastInitial: profile.public_last_initial,
     };
@@ -241,32 +279,38 @@ export const signOut = createServerFn({ method: "POST" }).handler(async () => {
   }
 });
 
-export const completeSimulatedIdentityVerification = createServerFn({ method: "POST" })
-  .validator(parseVerificationInput)
-  .handler(async ({ data }): Promise<VerificationResult> => {
+// One-step Public Identity setup right after sign-up or first Google sign-in.
+// Stores ONLY first name and optional last initial (discarding the full last
+// name immediately) and admits the account as a Basic Member without
+// self-approving Identity Verification.
+export const savePublicIdentity = createServerFn({ method: "POST" })
+  .validator(parsePublicIdentityInput)
+  .handler(async ({ data }): Promise<SavePublicIdentityResult> => {
     const user = await getSessionUser();
     if (user === null) return { status: "authentication-required" };
 
     const ref = memberProfileRef(user.id);
+    const lastInitial =
+      data.publicLastName === null ? null : data.publicLastName.charAt(0).toUpperCase();
+
     try {
       await getAdminFirestore().runTransaction(async (transaction) => {
         const snapshot = await transaction.get(ref);
         const profile = snapshot.data() as MemberProfile | undefined;
-        if (profile?.identity_verification_status !== "unverified") {
-          throw new Error("Unverified member profile not found.");
+        if (!profile || profile.is_restricted) {
+          throw new Error("Member profile is unavailable.");
+        }
+        if (profile.public_first_name !== null && profile.public_first_name.trim() !== "") {
+          throw new Error("Public Identity is already set.");
         }
 
         transaction.update(ref, {
           public_first_name: data.publicFirstName,
-          public_last_initial:
-            data.publicLastName === null ? null : data.publicLastName.charAt(0).toUpperCase(),
-          identity_verification_status: "simulated_verified",
-          identity_verified_at: FieldValue.serverTimestamp(),
-          verification_provider_reference: `simulation/${user.id}`,
+          public_last_initial: lastInitial,
           updated_at: FieldValue.serverTimestamp(),
         });
       });
-      return { status: "verified" };
+      return { status: "saved" };
     } catch {
       return { status: "error" };
     }
@@ -288,28 +332,25 @@ export const getPublicMemberProfile = createServerFn({ method: "GET" })
 
     if (
       block.get("active") === true ||
-      requester?.identity_verification_status !== "simulated_verified" ||
+      !requester ||
+      !requester.public_first_name ||
       requester.is_restricted ||
-      profile?.identity_verification_status !== "simulated_verified"
+      !profile
     ) {
       return null;
     }
 
-    if (profile.public_first_name === null) {
-      throw new Error("Public Identity is incomplete.");
-    }
-
-    return {
+    return projectPublicMemberProfile({
       memberId: profile.member_id,
       publicFirstName: profile.public_first_name,
       publicLastInitial: profile.public_last_initial,
       profilePicturePath: profile.profile_picture_path,
-      identityVerified: true,
+      identityVerified: isIdentityVerifiedStatus(profile.identity_verification_status),
       successfulHandoverCount: profile.successful_handover_count,
-      transactionPartnerCount: profile.transaction_partner_count,
-      buyerTier: profile.buyer_tier,
-      available: !profile.is_restricted,
-    };
+      differentPartnerCount: profile.transaction_partner_count,
+      memberTier: resolveMemberTier(profile),
+      restricted: profile.is_restricted || isMemberSuspended(profile),
+    });
   });
 
 export const updateCurrentProfilePicture = createServerFn({ method: "POST" })

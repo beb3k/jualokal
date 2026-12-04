@@ -101,7 +101,7 @@ test("only the activated owner can manage a listing, subject to the current tier
       },
     );
     expect(rules.status()).toBe(403);
-    await stranger.getByRole("button", { name: "Buyer mode" }).click();
+    await stranger.getByRole("button", { name: "Browse nearby listings (10 km)" }).click();
     await stranger.getByRole("button").filter({ hasText: first.title }).click();
     await stranger.getByRole("button", { name: "Buy now" }).click();
     await expect(stranger.getByRole("button", { name: "Cancel checkout" })).toBeVisible();
@@ -138,7 +138,7 @@ test("only the activated owner can manage a listing, subject to the current tier
         action: "reactivate",
       }),
     ).toMatchObject({ ok: false, message: /2 active/ });
-    await profile.update({ member_tier: "verified" });
+    await profile.update({ identity_verification_status: "verified", member_tier: "verified" });
     const active = await call(page, "changeSellerListingStatus", {
       listingId: id,
       revision: paused.listing.revision,

@@ -84,14 +84,14 @@ function App() {
                 Join Jualokal
                 <span aria-hidden="true">→</span>
               </a>
-              <button className="button button-outline" onClick={openDemo} type="button">
-                Open the demo
-                <span aria-hidden="true">↗</span>
-              </button>
-              <a className="button button-quiet" href="/login">
+              <a className="button button-outline" href="/login">
                 Log in
                 <span aria-hidden="true">→</span>
               </a>
+              <button className="button button-quiet" onClick={openDemo} type="button">
+                Open the demo
+                <span aria-hidden="true">↗</span>
+              </button>
             </div>
             <ul className="hero-terms">
               <li className="pond-term pond-term-1">

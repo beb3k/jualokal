@@ -23,7 +23,7 @@ function LoginPage() {
           <LoginForm />
         </div>
         <p className="text-center text-xs text-muted-foreground">
-          Marketplace access remains private to verified members.
+          Marketplace access remains private to registered members.
         </p>
       </section>
       <aside className="relative hidden overflow-hidden bg-primary p-12 text-primary-foreground lg:flex lg:flex-col lg:justify-between">

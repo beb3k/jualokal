@@ -63,7 +63,7 @@ function createPrivacyZoneGeoJson(center: MapPoint | null): FeatureCollection {
 function createHomeAnchorPinElement() {
   const el = document.createElement("div");
   el.className = "seller-anchor-pin seller-anchor-pin-home";
-  el.setAttribute("aria-label", "Pin Home Anchor privat");
+  el.setAttribute("aria-label", "Private Home Anchor pin");
   el.innerHTML = `<span class="seller-anchor-pin-dot"></span><span class="seller-anchor-pin-label">Home Anchor</span>`;
   return el;
 }
@@ -152,11 +152,11 @@ export function SellerAnchorMap({
         if (searchAbortRef.current !== controller) return;
         setSearchResults(results);
         setResultsOpen(true);
-        if (results.length === 0) setSearchError("Tempat tidak ditemukan. Coba kata kunci lain.");
+        if (results.length === 0) setSearchError("Place not found. Try a different search term.");
       } catch {
         if (searchAbortRef.current !== controller) return;
         setSearchResults([]);
-        setSearchError("Address search failed. Select a point on the map.");
+        setSearchError("Location search failed. Click directly on the map instead.");
         setResultsOpen(true);
       } finally {
         window.clearTimeout(timeout);
@@ -268,7 +268,7 @@ export function SellerAnchorMap({
       } catch {
         if (!cancelled) {
           setMapError(
-            "The map could not load. Use the address search to select your Home Anchor.",
+            "Interactive map could not load in this browser. You can still place a pin or enter your location label below.",
           );
         }
       }
@@ -327,7 +327,7 @@ export function SellerAnchorMap({
 
   function useCurrentDeviceLocation() {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
-      setMapError("Device location is unavailable. Select a point on the map.");
+      setMapError("This browser does not support device geolocation. Click directly on the map.");
       return;
     }
     setLocating(true);
@@ -343,7 +343,7 @@ export function SellerAnchorMap({
         setLocating(false);
       },
       () => {
-        setMapError("Location permission is unavailable. Select a point on the map.");
+        setMapError("Device location permission is unavailable. Click directly on the map.");
         setLocating(false);
       },
       { enableHighAccuracy: false, timeout: 8000 },
@@ -351,7 +351,7 @@ export function SellerAnchorMap({
   }
 
   return (
-    <section aria-label="Seller Home Anchor map" className="seller-map-section">
+    <section aria-label="Seller Home Anchor Map" className="seller-map-section">
       <div className="seller-map-stage">
         <div className="seller-map-canvas" ref={containerRef} />
         <div className="seller-map-overlay-top">
@@ -361,19 +361,21 @@ export function SellerAnchorMap({
               aria-autocomplete="list"
               aria-controls="seller-map-search-results"
               aria-expanded={resultsOpen && (searchResults.length > 0 || searchError !== null)}
-              aria-label="Search for an address or place"
+              aria-label="Search street, area, or landmark"
               autoComplete="off"
               className="seller-map-search-input"
               onChange={(event) => setSearchQuery(event.target.value)}
               onFocus={() => setResultsOpen(true)}
               onKeyDown={(event) => {
                 if (event.key === "Escape") setResultsOpen(false);
-                if (event.key === "Enter" && searchResults[0]) {
+                if (event.key === "Enter") {
                   event.preventDefault();
-                  selectSearchResult(searchResults[0]);
+                  if (searchResults[0]) {
+                    selectSearchResult(searchResults[0]);
+                  }
                 }
               }}
-              placeholder="Search for a street or place…"
+              placeholder="Search street, place, or neighborhood…"
               role="combobox"
               type="search"
               value={searchQuery}
@@ -400,17 +402,17 @@ export function SellerAnchorMap({
             type="button"
           >
             <LocateFixed aria-hidden="true" className="seller-map-search-icon" />
-            {locating ? "Searching…" : "My location"}
+            {locating ? "Locating…" : "My location"}
           </button>
         </div>
         <span className="seller-map-hint">
           {homeAnchor
-            ? "Select a point or drag the pin to move your Home Anchor"
-            : "Search for an address or select your private Home Anchor on the map"}
+            ? "Click the map or drag the pin to move your private Home Anchor"
+            : "Search a place or click the map to drop your private Home Anchor pin"}
         </span>
         {!mapReady && !mapError ? (
           <div className="seller-map-loading" role="status">
-            Loading map…
+            Loading OpenStreetMap…
           </div>
         ) : null}
         {mapError ? (

@@ -1,7 +1,7 @@
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
-import type { Timestamp } from "firebase-admin/firestore";
+import type { Timestamp, Transaction } from "firebase-admin/firestore";
 
 import { firebaseEmulatorHosts, getFirebaseProjectId, useFirebaseEmulators } from "./firebase-config";
 import type { EscrowStatus, OrderStatus, PaymentMethod } from "@/buyer-domain";
@@ -9,15 +9,25 @@ import type { MapPoint } from "@/map-points";
 import type {
   SellerListingCategory,
   SellerListingCondition,
-  SellerTier,
 } from "@/seller-domain";
+import { deriveMemberTier, type MemberTier } from "@/trust";
 
-export type IdentityVerificationStatus = "unverified" | "simulated_verified";
-export type BuyerTier = "verified_buyer" | "reliable_buyer" | "trusted_buyer";
-export type { SellerTier };
+export type IdentityVerificationStatus =
+  | "unverified"
+  | "pending"
+  | "verified"
+  | "rejected"
+  | "simulated_verified";
+export type { MemberTier };
 
-// Firestore document `member_profiles/{memberId}`. Field names mirror the former
-// Postgres table so the privacy boundaries stay easy to compare.
+export function isIdentityVerifiedStatus(status: unknown): boolean {
+  return status === "verified" || status === "simulated_verified";
+}
+
+// Firestore document `member_profiles/{memberId}`.
+// Protected account fields (`member_tier`, `identity_verification_status`,
+// `is_admin`, handover counters, strikes, suspension, and restriction) are
+// server-only and blocked from client writes in `firestore.rules`.
 export type MemberProfile = {
   member_id: string;
   public_first_name: string | null;
@@ -28,23 +38,82 @@ export type MemberProfile = {
   verification_provider_reference: string | null;
   successful_handover_count: number;
   transaction_partner_count: number;
-  buyer_tier: BuyerTier;
+  successful_partner_ids?: string[];
+  qualifying_partner_ids?: string[];
+  member_tier?: MemberTier;
+  is_admin?: boolean;
+  active_strike_count?: number;
+  suspended_until_ms?: number | null;
+  has_tier_blocker?: boolean;
   buyer_strike_expires_ms?: number;
   trade_suspended_until_ms?: number;
-  is_restricted: boolean;
-  seller_activated?: boolean;
-  member_tier?: SellerTier;
-  seller_tier?: SellerTier;
   checkout_listing_id?: string;
   checkout_expires_ms?: number;
-  satisfied_transactions_count?: number;
-  home_anchor?: MapPoint | null;
+  is_restricted: boolean;
+  seller_activated?: boolean;
   public_location?: MapPoint | null;
-  home_anchor_address?: string | null;
-  home_anchor_landmark?: string | null;
   created_at: Timestamp;
   updated_at: Timestamp;
 };
+
+// Server-only private seller document `seller_private_profiles/{memberId}`.
+// Denied to ALL direct client reads and writes in `firestore.rules`. Holds exact
+// Home Anchor coordinates/details, full payout destination, and rules acceptance.
+export type SellerPrivateProfileDocument = {
+  member_id: string;
+  home_anchor: MapPoint;
+  home_anchor_address: string;
+  home_anchor_landmark: string | null;
+  payout_provider: string;
+  payout_account_number: string;
+  payout_account_holder: string;
+  rules_accepted_at: Timestamp;
+  activated_at: Timestamp;
+  updated_at: Timestamp;
+};
+
+export function isMemberSuspended(
+  profile: Partial<MemberProfile> | undefined,
+  nowMs = Date.now(),
+): boolean {
+  return (
+    typeof profile?.suspended_until_ms === "number" &&
+    Number.isFinite(profile.suspended_until_ms) &&
+    profile.suspended_until_ms > nowMs
+  );
+}
+
+export function hasProfileTierBlocker(
+  profile: Partial<MemberProfile> | undefined,
+): boolean {
+  return Boolean(
+    profile?.has_tier_blocker ||
+      (typeof profile?.active_strike_count === "number" &&
+        profile.active_strike_count > 0),
+  );
+}
+
+export function resolveMemberTier(
+  profile: Partial<MemberProfile> | undefined,
+): MemberTier {
+  if (!profile) return "basic";
+  const identityVerified = isIdentityVerifiedStatus(
+    profile.identity_verification_status,
+  );
+  if (!identityVerified) return "basic";
+
+  if (hasProfileTierBlocker(profile)) return "verified";
+
+  if (Array.isArray(profile.qualifying_partner_ids)) {
+    return deriveMemberTier({
+      identityVerified: true,
+      qualifyingPartnerCount: profile.qualifying_partner_ids.length,
+      hasBlocker: false,
+    });
+  }
+
+  return profile.member_tier === "trusted" ? "trusted" : "verified";
+}
 
 export type SellerListingDocument = {
   seller_id: string;
@@ -110,10 +179,29 @@ export type OrderMessageDocument = {
   created_at: Timestamp;
 };
 
+export type VerificationRequestStatus = "pending" | "approved" | "rejected";
+
+export type VerificationRequestDocument = {
+  member_id: string;
+  name_confirmation: string;
+  contact_reference: string;
+  note: string | null;
+  status: VerificationRequestStatus;
+  provider: string;
+  provider_reference: string;
+  rejection_reason: string | null;
+  reviewed_by: string | null;
+  submitted_at: Timestamp;
+  reviewed_at: Timestamp | null;
+  updated_at: Timestamp;
+};
+
 export const MEMBER_PROFILES = "member_profiles";
+export const SELLER_PRIVATE_PROFILES = "seller_private_profiles";
 export const SELLER_LISTINGS = "listings";
 export const MARKETPLACE_ORDERS = "orders";
 export const ORDER_MESSAGES_SUBCOLLECTION = "messages";
+export const VERIFICATION_REQUESTS = "verification_requests";
 
 function getAdminApp() {
   if (useFirebaseEmulators) {
@@ -136,6 +224,10 @@ export function memberProfileRef(memberId: string) {
   return getAdminFirestore().collection(MEMBER_PROFILES).doc(memberId);
 }
 
+export function sellerPrivateProfileRef(memberId: string) {
+  return getAdminFirestore().collection(SELLER_PRIVATE_PROFILES).doc(memberId);
+}
+
 export function sellerListingsCollection() {
   return getAdminFirestore().collection(SELLER_LISTINGS);
 }
@@ -148,8 +240,54 @@ export function orderMessagesCollection(orderId: string) {
   return marketplaceOrdersCollection().doc(orderId).collection(ORDER_MESSAGES_SUBCOLLECTION);
 }
 
+export function verificationRequestsCollection() {
+  return getAdminFirestore().collection(VERIFICATION_REQUESTS);
+}
+
+export function verificationRequestRef(memberId: string) {
+  return verificationRequestsCollection().doc(memberId);
+}
+
+// Canonical server-only verification-provider transition boundary.
+// In the MVP, Admin review drives transitions through this function; at full
+// launch, an exchange-grade KYC provider webhook calls this same boundary with
+// only the verified/rejected outcome and provider reference (never raw IDs or biometrics).
+export function applyVerificationOutcome(
+  transaction: Transaction,
+  input: Readonly<{
+    memberId: string;
+    profile: MemberProfile;
+    outcome: "pending" | "verified" | "rejected";
+    providerReference?: string;
+  }>,
+): MemberTier {
+  const ref = memberProfileRef(input.memberId);
+
+  if (input.outcome === "verified") {
+    const nextTier = resolveMemberTier({
+      ...input.profile,
+      identity_verification_status: "verified",
+    });
+    transaction.update(ref, {
+      identity_verification_status: "verified",
+      identity_verified_at: FieldValue.serverTimestamp(),
+      verification_provider_reference: input.providerReference ?? null,
+      member_tier: nextTier,
+      updated_at: FieldValue.serverTimestamp(),
+    });
+    return nextTier;
+  }
+
+  transaction.update(ref, {
+    identity_verification_status: input.outcome,
+    member_tier: "basic",
+    updated_at: FieldValue.serverTimestamp(),
+  });
+  return "basic";
+}
+
 // Replaces the former `create_member_profile` signup trigger: every
-// authenticated member gets an unverified profile on first use.
+// authenticated member gets a Basic Member profile on first use.
 export async function loadOrCreateMemberProfile(memberId: string): Promise<MemberProfile> {
   const ref = memberProfileRef(memberId);
   await getAdminFirestore().runTransaction(async (transaction) => {
@@ -165,15 +303,16 @@ export async function loadOrCreateMemberProfile(memberId: string): Promise<Membe
       verification_provider_reference: null,
       successful_handover_count: 0,
       transaction_partner_count: 0,
-      buyer_tier: "verified_buyer",
+      successful_partner_ids: [],
+      qualifying_partner_ids: [],
+      member_tier: "basic",
+      is_admin: false,
+      active_strike_count: 0,
+      suspended_until_ms: null,
+      has_tier_blocker: false,
       is_restricted: false,
       seller_activated: false,
-      seller_tier: "basic",
-      satisfied_transactions_count: 0,
-      home_anchor: null,
       public_location: null,
-      home_anchor_address: null,
-      home_anchor_landmark: null,
       created_at: FieldValue.serverTimestamp(),
       updated_at: FieldValue.serverTimestamp(),
     });

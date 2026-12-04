@@ -1,8 +1,7 @@
 import { isPhotoId, photoUrl } from "./photo-domain";
 import { APPROVED_DISCOVERY_CATEGORIES, type ApprovedDiscoveryCategory } from "./discovery";
 import { offsetPoint, type MapPoint } from "./map-points";
-
-export type SellerTier = "basic" | "verified" | "trusted";
+import { formatMemberTierLabel, MEMBER_TIER_LIMITS, type MemberTier } from "./trust";
 
 export const SELLER_LISTING_CONDITIONS = [
   "Like New",
@@ -18,25 +17,41 @@ export type SellerListingCategory = ApprovedDiscoveryCategory;
 
 export const SELLER_LISTING_CATEGORIES = APPROVED_DISCOVERY_CATEGORIES;
 
-export const SELLER_TIER_CONFIG = {
-  basic: { label: "Basic Member", maxActiveListings: 2 },
-  verified: { label: "Verified Member", maxActiveListings: 5 },
-  trusted: { label: "Trusted Member", maxActiveListings: 10 },
-} as const;
-
 export type ListingStatus = "active" | "paused" | "reserved" | "hold" | "sold" | "removed";
 
 export const LISTING_SLOT_STATUSES: readonly ListingStatus[] = ["active", "hold", "reserved"];
 
+export const PAYOUT_PROVIDERS = [
+  "BCA",
+  "Mandiri",
+  "BNI",
+  "BRI",
+  "GoPay",
+  "OVO",
+  "DANA",
+  "ShopeePay",
+] as const;
+
+export type SellerPayoutSummary = {
+  provider: string;
+  maskedAccountNumber: string;
+  accountHolderName: string;
+};
+
 export type SellerProfileState = {
   sellerActivated: boolean;
-  sellerTier: SellerTier;
-  satisfiedTransactionsCount: number;
   homeAnchor: MapPoint | null;
   publicLocation: MapPoint | null;
   homeAnchorAddress: string | null;
   homeAnchorLandmark: string | null;
+  payoutSummary: SellerPayoutSummary | null;
 };
+
+export function maskPayoutAccountNumber(accountNumber: string): string {
+  const compact = accountNumber.replace(/\s+/g, "");
+  if (compact.length <= 4) return "••••";
+  return `•••• ${compact.slice(-4)}`;
+}
 
 export type SellerListingItem = {
   id: string;
@@ -76,21 +91,27 @@ export function listingPhotos(record: { photo_ids?: string[]; photo_data_url?: s
   return record.photo_ids.flatMap(id => id === "legacy" && legacy ? [legacy] : isPhotoId(id) ? [photoUrl(id)] : []);
 }
 
-export function normalizeSellerTier(value: unknown): SellerTier {
+export function normalizeSellerTier(value: unknown): MemberTier {
   if (value === "verified" || value === "trusted") return value;
   return "basic";
 }
 
-export function getSellerListingQuota(tier: SellerTier): number {
-  return SELLER_TIER_CONFIG[tier].maxActiveListings;
+export function getSellerTierLabel(tier: MemberTier): string {
+  return formatMemberTierLabel(tier);
 }
 
-export function getSellerTierLabel(tier: SellerTier): string {
-  return SELLER_TIER_CONFIG[tier].label;
+export function getSellerListingQuota(tier: MemberTier): number {
+  return MEMBER_TIER_LIMITS[tier].activeListings;
 }
 
-export function formatQuotaFullMessage(tier: SellerTier): string {
-  return `${getSellerTierLabel(tier)} accounts can have ${getSellerListingQuota(tier)} active listings. Pause a listing to make room.`;
+export function formatQuotaFullMessage(tier: MemberTier): string {
+  if (tier === "basic") {
+    return "Basic Member active listing limit (2 active listings) reached. Pause a listing to make room or complete Identity Verification to become a Verified Member (up to 5 active listings).";
+  }
+  if (tier === "verified") {
+    return "Verified Member active listing limit (5 active listings) reached. Pause a listing to make room or complete 5 clean handovers with 5 different partners to become a Trusted Member (up to 10 active listings).";
+  }
+  return "Trusted Member active listing limit (10 active listings) reached. Pause a listing to make room.";
 }
 
 /**
