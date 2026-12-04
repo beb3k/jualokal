@@ -1,0 +1,270 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ADJUSTMENT_CUTOFF_MS, chatPrompts, REPLY_LIMIT, type ChatTarget, type ChatView } from "@/chat";
+import { blockChatContact, getChat, getListingQuestions, sendChat } from "@/utils/chat";
+import { Button } from "./ui/button";
+
+export function ChatPanel({ target, label }: { target: ChatTarget; label: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="order-chat-wrapper">
+      <button
+        className="order-chat-toggle-btn"
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {label}
+      </button>
+      {open && <Conversation key={JSON.stringify(target)} target={target} />}
+    </div>
+  );
+}
+
+function Conversation({ target }: { target: ChatTarget }) {
+  const [chat, setChat] = useState<ChatView | null>(null);
+  const [draft, setDraft] = useState("");
+  const draftLength = Array.from(draft.trim()).length;
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [reporting, setReporting] = useState(false);
+  const [category, setCategory] = useState("threat-or-harassment");
+  const [description, setDescription] = useState("");
+  const [now, setNow] = useState(Date.now);
+  const request = useRef(0);
+  const { kind, id, buyerId } = target;
+  const refresh = useCallback(async () => {
+    const current = ++request.current;
+    try {
+      const response = await getChat({ data: { kind, id, buyerId } });
+      if (current !== request.current) return;
+      if (!response.ok) throw new Error(response.message);
+      setChat(response.value);
+      setNow(Date.now());
+    } catch (err) {
+      if (current !== request.current) return;
+      setChat(null);
+      setError(err instanceof Error ? err.message : "Could not load the conversation.");
+    }
+  }, [kind, id, buyerId]);
+  useEffect(() => {
+    void refresh();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void refresh();
+    }, 5000);
+    return () => {
+      request.current++;
+      window.clearInterval(timer);
+    };
+  }, [refresh]);
+  const cutoff = chat?.handoverAt == null ? null : chat.handoverAt - ADJUSTMENT_CUTOFF_MS;
+  useEffect(() => {
+    if (cutoff === null || cutoff <= Date.now()) return;
+    const timer = window.setTimeout(
+      () => setNow(Date.now()),
+      Math.min(cutoff - Date.now() + 1, 2147483647),
+    );
+    return () => window.clearTimeout(timer);
+  }, [cutoff]);
+
+  async function submit(action: "prompt" | "reply" | "block" | "report", promptId?: string) {
+    if (busy) return;
+    setBusy(true);
+    setNotice("");
+    setError("");
+    try {
+      const response =
+        action === "prompt" || action === "reply"
+          ? await sendChat({
+              data: action === "prompt" ? { target, promptId } : { target, text: draft },
+            })
+          : await blockChatContact({
+              data: action === "block" ? { target } : { target, report: { category, description } },
+            });
+      if (!response.ok) throw new Error(response.message);
+      if (action === "reply") setDraft("");
+      if (action === "report") {
+        setReporting(false);
+        setDescription("");
+        setNotice("Safety Report submitted.");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save your change. Please try again.");
+    } finally {
+      await refresh();
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="order-chat-box">
+      {error && (
+        <p role="alert" className="seller-feedback-error">
+          {error}
+        </p>
+      )}
+      {notice && <p role="status">{notice}</p>}
+      {!chat && !error && <p role="status">Loading conversation…</p>}
+      {chat && (
+        <>
+          <div className="order-chat-messages" role="log" aria-label="Message history">
+            {chat.messages.length === 0 && <p className="order-chat-empty">No messages yet.</p>}
+            {chat.messages.map((message) => (
+              <div
+                key={message.id}
+                className={"order-chat-bubble " + (message.role === chat.role ? "is-mine" : "is-theirs")}
+              >
+                <div className="order-chat-bubble-meta">
+                  <strong>{message.role === chat.role ? "You" : message.senderName}</strong>
+                  <time dateTime={new Date(message.sentAt).toISOString()}>
+                    {new Date(message.sentAt).toLocaleString("en-GB")}
+                  </time>
+                </div>
+                <p>{message.text}</p>
+              </div>
+            ))}
+          </div>
+          {chat.readOnly ? (
+            <p className="order-chat-archive-note">This conversation is read-only.</p>
+          ) : chat.role === "buyer" ? (
+            <div className="order-chat-predefined" role="group" aria-label="Preset messages">
+              {chatPrompts(kind, chat.handoverAt, Math.max(now, Date.now())).map((prompt) => (
+                <button
+                  type="button"
+                  className="order-chat-quick-btn"
+                  key={prompt.id}
+                  disabled={busy}
+                  onClick={() => void submit("prompt", prompt.id)}
+                >
+                  {prompt.text}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <form
+              className="order-chat-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submit("reply");
+              }}
+            >
+              <label>
+                Seller reply
+                <textarea
+                  className="seller-textarea"
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  required
+                />
+                <small>
+                  {draftLength}/{REPLY_LIMIT} characters
+                </small>
+                {draftLength > REPLY_LIMIT && (
+                  <span role="alert">Shorten your reply to 150 characters.</span>
+                )}
+              </label>
+              <Button disabled={busy || !draft.trim() || draftLength > REPLY_LIMIT} type="submit">
+                Send reply
+              </Button>
+            </form>
+          )}
+          {chat.opened && (
+            <div className="seller-form-actions">
+              {!chat.contactBlocked && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    if (window.confirm("Block contact in all conversations with this member?"))
+                      void submit("block");
+                  }}
+                >
+                  Block contact
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                aria-expanded={reporting}
+                onClick={() => setReporting(!reporting)}
+              >
+                Safety Report
+              </Button>
+            </div>
+          )}
+          {reporting && (
+            <form
+              className="seller-field-group"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submit("report");
+              }}
+            >
+              <label>
+                Report category{" "}
+                <select value={category} onChange={(event) => setCategory(event.target.value)}>
+                  <option value="threat-or-harassment">Threat or harassment</option>
+                  <option value="immediate-physical-danger">Immediate physical danger</option>
+                </select>
+              </label>
+              <label>
+                What happened?{" "}
+                <textarea
+                  required
+                  maxLength={1000}
+                  value={description}
+                  onChange={(event) => setDescription(event.target.value)}
+                />
+              </label>
+              <p>Your report is private. Submitting it blocks contact with this member.</p>
+              <Button disabled={busy || !description.trim()} type="submit">
+                Submit Safety Report
+              </Button>
+            </form>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+export function ListingQuestions({ listingId }: { listingId: string }) {
+  const [buyers, setBuyers] = useState<{ buyerId: string; name: string }[] | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  async function load() {
+    setLoading(true);
+    setError("");
+    try {
+      const response = await getListingQuestions({ data: listingId });
+      if (!response.ok) throw new Error(response.message);
+      setBuyers(response.value);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load buyer questions.");
+    } finally {
+      setLoading(false);
+    }
+  }
+  return (
+    <div className="order-chat-wrapper">
+      <button
+        type="button"
+        disabled={loading}
+        className="order-chat-toggle-btn"
+        onClick={() => void load()}
+      >
+        {buyers ? "Refresh buyer questions" : "Buyer questions"}
+      </button>
+      {error && <p role="alert">{error}</p>}
+      {buyers?.length === 0 && <p>No buyers have asked a question yet.</p>}
+      {buyers?.map((buyer) => (
+        <ChatPanel
+          key={buyer.buyerId}
+          label={"Conversation with " + buyer.name}
+          target={{ kind: "listing", id: listingId, buyerId: buyer.buyerId }}
+        />
+      ))}
+    </div>
+  );
+}

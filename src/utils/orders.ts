@@ -1,3 +1,4 @@
+import { legacyHandoverStart, wibDate } from "@/chat";
 import { createServerFn } from "@tanstack/react-start";
 import { deleteCookie, getCookie } from "@tanstack/react-start/server";
 import { FieldValue } from "firebase-admin/firestore";
@@ -7,16 +8,13 @@ import {
   getAdminFirestore,
   marketplaceOrdersCollection,
   memberProfileRef,
-  orderMessagesCollection,
   sellerListingsCollection,
   type MarketplaceOrderDocument,
   type MemberProfile,
-  type OrderMessageDocument,
 } from "./firebase.server";
 import {
   COD_HANDOVER_MAX_RADIUS_KM,
   haversineDistanceKm,
-  isOrderChatReadOnly,
   isValidDisputeReason,
   isValidHandoverTimeWib,
   isValidPaymentMethod,
@@ -24,7 +22,6 @@ import {
   type DisputeReason,
   type EscrowStatus,
   type MarketplaceOrderItem,
-  type OrderChatMessageItem,
   type OrderStatus,
 } from "@/buyer-domain";
 import type { MapPoint } from "@/map-points";
@@ -90,6 +87,7 @@ function mapOrderToItem(
       typeof order.handover_address === "string" ? order.handover_address : null,
     handoverLandmark:
       typeof order.handover_landmark === "string" ? order.handover_landmark : null,
+    handoverDate: order.handover_start_ms ? wibDate(order.handover_start_ms) : null,
     handoverTime: typeof order.handover_time === "string" ? order.handover_time : null,
     acceptedAtMs: order.accepted_at?.toMillis?.() ?? null,
     completedAtMs: order.completed_at?.toMillis?.() ?? null,
@@ -124,12 +122,7 @@ type AcceptOrderInput = {
   handoverAddress: string;
   handoverLandmark: string | null;
   handoverTime: string;
-};
-
-type SendOrderMessageInput = {
-  orderId: string;
-  text: string;
-  isPredefined: boolean;
+  handoverDate: string | null;
 };
 
 type SubmitComplaintInput = {
@@ -164,8 +157,15 @@ function parseAcceptOrderInput(input: unknown): AcceptOrderInput {
     );
   }
 
+  const date = data.handoverDate;
+  if (date !== undefined && (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      !Number.isFinite(Date.parse(date + "T00:00:00Z")) || new Date(date + "T00:00:00Z").toISOString().slice(0, 10) !== date)) {
+    throw new Error("Choose a valid handover date.");
+  }
+
   return {
     orderId,
+    handoverDate: typeof date === "string" ? date : null,
     handoverPoint: {
       lat: Number(data.handoverPoint.lat.toFixed(6)),
       lng: Number(data.handoverPoint.lng.toFixed(6)),
@@ -174,20 +174,6 @@ function parseAcceptOrderInput(input: unknown): AcceptOrderInput {
     handoverLandmark: landmarkRaw.length > 0 ? landmarkRaw : null,
     handoverTime: data.handoverTime.trim(),
   };
-}
-
-function parseSendOrderMessageInput(input: unknown): SendOrderMessageInput {
-  if (typeof input !== "object" || input === null) {
-    throw new Error("Pesan tidak valid.");
-  }
-  const data = input as Record<string, unknown>;
-  const { orderId } = parseOrderIdOnly(data);
-  const text = typeof data.text === "string" ? data.text.trim() : "";
-  if (text.length === 0 || text.length > 500) {
-    throw new Error("Tulis pesan antara 1 hingga 500 karakter.");
-  }
-  const isPredefined = Boolean(data.isPredefined);
-  return { orderId, text, isPredefined };
 }
 
 function parseSubmitComplaintInput(input: unknown): SubmitComplaintInput {
@@ -271,7 +257,13 @@ export const acceptOrderAndSetHandover = createServerFn({ method: "POST" })
           const buyer = buyerSnap.data() as MemberProfile | undefined;
           const nowMs = Date.now();
 
+          const handoverStart = data.handoverDate
+            ? Date.parse(data.handoverDate + "T" + data.handoverTime + ":00+07:00")
+            : legacyHandoverStart(data.handoverTime, nowMs);
+          if (handoverStart <= nowMs) throw new Error("Choose a handover time in the future.");
+
           transaction.update(orderRef, {
+            handover_start_ms: handoverStart,
             status: "handover_scheduled",
             handover_point: data.handoverPoint,
             handover_address: data.handoverAddress,
@@ -286,6 +278,7 @@ export const acceptOrderAndSetHandover = createServerFn({ method: "POST" })
             handoverPoint: data.handoverPoint,
             handoverAddress: data.handoverAddress,
             handoverLandmark: data.handoverLandmark,
+            handoverDate: wibDate(handoverStart),
             handoverTime: data.handoverTime,
             acceptedAtMs: nowMs,
           });
@@ -412,124 +405,6 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
               : "Konfirmasi penerimaan barang gagal diproses. Coba lagi.",
         };
       }
-    },
-  );
-
-export const getOrderMessages = createServerFn({ method: "GET" })
-  .validator(parseOrderIdOnly)
-  .handler(
-    async ({
-      data,
-    }): Promise<
-      { ok: true; messages: OrderChatMessageItem[] } | { ok: false; message: string }
-    > => {
-      const user = await getSessionUser();
-      if (user === null) {
-        return { ok: false, message: "Sesi login berakhir." };
-      }
-
-      const orderSnap = await marketplaceOrdersCollection().doc(data.orderId).get();
-      if (!orderSnap.exists) {
-        return { ok: false, message: "Pesanan tidak ditemukan." };
-      }
-      const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
-      if (order.buyer_id !== user.id && order.seller_id !== user.id) {
-        return { ok: false, message: "Anda tidak memiliki akses ke chat pesanan ini." };
-      }
-
-      const snap = await orderMessagesCollection(data.orderId)
-        .orderBy("created_at", "asc")
-        .get();
-
-      const messages: OrderChatMessageItem[] = [];
-      for (const doc of snap.docs) {
-        const raw = doc.data() as Partial<OrderMessageDocument>;
-        if (typeof raw.text !== "string" || typeof raw.sender_id !== "string") continue;
-        messages.push({
-          id: doc.id,
-          orderId: data.orderId,
-          senderId: raw.sender_id,
-          senderName: typeof raw.sender_name === "string" ? raw.sender_name : "Member",
-          senderRole: raw.sender_role === "seller" ? "seller" : "buyer",
-          text: raw.text,
-          isPredefined: Boolean(raw.is_predefined),
-          createdAtMs: raw.created_at?.toMillis?.() ?? Date.now(),
-        });
-      }
-
-      return { ok: true, messages };
-    },
-  );
-
-export const sendOrderMessage = createServerFn({ method: "POST" })
-  .validator(parseSendOrderMessageInput)
-  .handler(
-    async ({
-      data,
-    }): Promise<
-      { ok: true; message: OrderChatMessageItem } | { ok: false; message: string }
-    > => {
-      const user = await getSessionUser();
-      if (user === null) {
-        return { ok: false, message: "Sesi login berakhir. Silakan masuk kembali." };
-      }
-
-      const orderRef = marketplaceOrdersCollection().doc(data.orderId);
-      const [orderSnap, senderSnap] = await Promise.all([
-        orderRef.get(),
-        memberProfileRef(user.id).get(),
-      ]);
-
-      if (!orderSnap.exists) {
-        return { ok: false, message: "Pesanan tidak ditemukan." };
-      }
-      const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
-      if (order.buyer_id !== user.id && order.seller_id !== user.id) {
-        return { ok: false, message: "Anda tidak memiliki akses ke chat pesanan ini." };
-      }
-
-      const status = normalizeOrderStatus(order.status);
-      if (isOrderChatReadOnly(status)) {
-        return {
-          ok: false,
-          message: "Pesanan sudah selesai/refund. Chat hanya dapat dibaca sebagai arsip.",
-        };
-      }
-
-      const senderProfile = senderSnap.data() as MemberProfile | undefined;
-      if (senderProfile?.is_restricted) {
-        return { ok: false, message: "Akun sedang dibatasi." };
-      }
-
-      const senderRole: "buyer" | "seller" =
-        order.seller_id === user.id ? "seller" : "buyer";
-      const senderName = formatPublicIdentity(senderProfile);
-      const msgRef = orderMessagesCollection(data.orderId).doc();
-      const nowMs = Date.now();
-
-      await msgRef.set({
-        order_id: data.orderId,
-        sender_id: user.id,
-        sender_name: senderName,
-        sender_role: senderRole,
-        text: data.text,
-        is_predefined: data.isPredefined,
-        created_at: FieldValue.serverTimestamp(),
-      });
-
-      return {
-        ok: true,
-        message: {
-          id: msgRef.id,
-          orderId: data.orderId,
-          senderId: user.id,
-          senderName,
-          senderRole,
-          text: data.text,
-          isPredefined: data.isPredefined,
-          createdAtMs: nowMs,
-        },
-      };
     },
   );
 

@@ -32,7 +32,8 @@ import {
   type OrderStatus,
 } from "@/buyer-domain";
 import { HandoverLocationMap } from "@/components/handover-location-map";
-import { OrderChatPanel } from "@/components/order-chat-panel";
+import { ChatPanel } from "@/components/chat-panel";
+import { wibDate } from "@/chat";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -218,6 +219,7 @@ export function OrdersWorkspace({
   const [codPoint, setCodPoint] = useState<MapPoint | null>(null);
   const [codAddress, setCodAddress] = useState("");
   const [codLandmark, setCodLandmark] = useState("");
+  const [codDate, setCodDate] = useState(() => wibDate(Date.now()));
   const [codTime, setCodTime] = useState<string>("16:00");
   const [geocoding, setGeocoding] = useState(false);
   const [geocodeFallbackNotice, setGeocodeFallbackNotice] = useState<string | null>(null);
@@ -383,6 +385,7 @@ export function OrdersWorkspace({
           handoverPoint: codPoint,
           handoverAddress: effectiveAddress,
           handoverLandmark: codLandmark.trim() || null,
+          handoverDate: codDate,
           handoverTime: codTime,
         },
       });
@@ -734,6 +737,8 @@ export function OrdersWorkspace({
                 </div>
 
                 <div className="seller-field-group">
+                  <Label htmlFor="cod-date">Handover date (Bandung)</Label>
+                  <Input id="cod-date" type="date" min={wibDate(Date.now())} value={codDate} required onChange={event => setCodDate(event.target.value)} />
                   <Label htmlFor="cod-time">
                     <Clock aria-hidden="true" className="seller-inline-icon" /> Jam Ketemuan (WIB)
                   </Label>
@@ -1001,7 +1006,7 @@ export function OrdersWorkspace({
                         {order.handoverTime ? (
                           <p className="order-handover-time">
                             <Clock aria-hidden="true" className="seller-inline-icon" /> Jadwal:{" "}
-                            <strong>{order.handoverTime} WIB</strong>
+                            <strong>{order.handoverDate} {order.handoverTime} WIB</strong>
                           </p>
                         ) : null}
 
@@ -1288,12 +1293,7 @@ export function OrdersWorkspace({
                     </div>
                   ) : null}
 
-                  {/* In-Order Chat (Predefined + Free Chat; Read-Only Archive if completed/refunded) */}
-                  <OrderChatPanel
-                    currentUserRole={order.role}
-                    orderId={order.id}
-                    status={order.status}
-                  />
+                  <ChatPanel target={{ kind: "order", id: order.id }} label="Order chat" />
                 </li>
               ))}
             </ul>

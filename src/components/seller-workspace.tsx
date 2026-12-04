@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Check, Copy, ImageIcon, MapPin, Package, ShieldCheck, ShoppingBag } from "lucide-react";
 
+import { ListingQuestions } from "@/components/chat-panel";
 import { PhotoUploader } from "@/components/photo-uploader";
 import { SellerAnchorMap } from "@/components/seller-anchor-map";
 import { Badge } from "@/components/ui/badge";
@@ -702,6 +703,7 @@ export function SellerWorkspace({
                       <p className="seller-listing-price">{formatRupiah(item.priceIdr)}</p>
                       <p className="seller-listing-desc">{item.description}</p>
                       <p>{item.status === "reserved" ? "Paid order" : item.status === "hold" || item.holdUntil > Date.now() ? "Checkout hold" : item.status === "active" ? "Active" : item.status === "paused" ? "Paused" : "Sold"}</p>
+                      <ListingQuestions listingId={item.id} />
                       <p>First published <time dateTime={new Date(item.createdAtMs).toISOString()}>{new Date(item.createdAtMs).toLocaleDateString("en-GB")}</time></p>
                       {(item.status === "active" || item.status === "paused") && item.holdUntil <= Date.now() ? (
                         <div className="seller-form-actions">

@@ -1,3 +1,4 @@
+import { wibDate } from "@/chat";
 import { CHECKOUT_HOLD_MS } from "@/checkout";
 import { createServerFn } from "@tanstack/react-start";
 import { deleteCookie, getCookie } from "@tanstack/react-start/server";
@@ -334,6 +335,10 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
           });
 
           transaction.update(buyerRef, { checkout_listing_id: FieldValue.delete(), checkout_expires_ms: FieldValue.delete() });
+          transaction.create(getAdminFirestore().collection("chat_threads").doc("order_" + orderRef.id), {
+            kind: "order", subject_id: orderRef.id, title: listing.title, buyer_id: user.id, seller_id: listing.seller_id,
+            updated_at: FieldValue.serverTimestamp(),
+          });
           transaction.create(orderRef, {
             listing_id: listingRef.id,
             buyer_id: user.id,
@@ -481,6 +486,7 @@ export const getMyOrders = createServerFn({ method: "GET" }).handler(
         typeof raw.handover_address === "string" ? raw.handover_address : null,
       handoverLandmark:
         typeof raw.handover_landmark === "string" ? raw.handover_landmark : null,
+      handoverDate: raw.handover_start_ms ? wibDate(raw.handover_start_ms) : null,
       handoverTime: typeof raw.handover_time === "string" ? raw.handover_time : null,
       acceptedAtMs: raw.accepted_at?.toMillis?.() ?? null,
       completedAtMs: raw.completed_at?.toMillis?.() ?? null,

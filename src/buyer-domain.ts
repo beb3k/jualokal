@@ -51,13 +51,6 @@ export const HANDOVER_TIME_SLOTS = [
   "18:00",
 ] as const;
 
-export const PREDEFINED_ORDER_CHAT_MESSAGES = [
-  "Saya sedang OTW",
-  "Sudah sampai di titik temu",
-  "Tunggu 5 menit ya",
-  "Posisi saya di depan...",
-] as const;
-
 export const DISPUTE_REASONS = [
   "Barang tidak sesuai",
   "Seller tidak datang",
@@ -147,6 +140,7 @@ export type MarketplaceOrderItem = {
   handoverAddress: string | null;
   handoverLandmark: string | null;
   handoverTime: string | null;
+  handoverDate?: string | null;
   acceptedAtMs: number | null;
   completedAtMs: number | null;
   buyerSatisfied: boolean;
@@ -155,17 +149,6 @@ export type MarketplaceOrderItem = {
   disputePhotoUrl: string | null;
   disputedAtMs: number | null;
   resolvedAtMs: number | null;
-  createdAtMs: number;
-};
-
-export type OrderChatMessageItem = {
-  id: string;
-  orderId: string;
-  senderId: string;
-  senderName: string;
-  senderRole: "buyer" | "seller";
-  text: string;
-  isPredefined: boolean;
   createdAtMs: number;
 };
 

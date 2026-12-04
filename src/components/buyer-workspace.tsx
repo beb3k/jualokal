@@ -22,6 +22,7 @@ import {
   type NearbyListingItem,
   type PaymentMethod,
 } from "@/buyer-domain";
+import { ChatPanel } from "@/components/chat-panel";
 import { BuyerDiscoveryMap } from "@/components/buyer-discovery-map";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -515,6 +516,7 @@ export function BuyerWorkspace({
                 </p>
               </div>
 
+              <ChatPanel key={selectedListing.id} target={{ kind: "listing", id: selectedListing.id }} label="Ask the seller" />
               {checkoutError && <p className="seller-feedback-error" role="alert">{checkoutError}</p>}
               <Button
                 className="w-full"
