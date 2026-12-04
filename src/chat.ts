@@ -18,6 +18,17 @@ export const ORDER_PROMPTS = [
 export const REPLY_LIMIT = 150;
 export const ADJUSTMENT_CUTOFF_MS = 12 * 60 * 60 * 1000;
 export type ChatTarget = { kind: "listing" | "order"; id: string; buyerId?: string };
+export type InboxThread = {
+  id: string;
+  target: ChatTarget;
+  title: string;
+  memberName: string;
+  memberTier: string;
+  buyerTier: string | null;
+  preview: string | null;
+  timestamp: number;
+  unread: boolean;
+};
 export type ChatMessage = {
   id: string;
   senderName: string;

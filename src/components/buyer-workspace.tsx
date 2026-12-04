@@ -1,3 +1,4 @@
+import { MessagesLink } from "./messages-link";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
@@ -211,6 +212,7 @@ export function BuyerWorkspace({
         </div>
 
         <div className="seller-ws-header-end">
+          <MessagesLink />
           <button
             className="button button-compact button-outline buyer-header-orders"
             onClick={onOpenOrders}

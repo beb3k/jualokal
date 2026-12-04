@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { countUnreadConversations, loadInbox } from "./inbox.server";
 import type { ChatTarget } from "@/chat";
 import { readChat, writeChat, listingQuestions, stopContact, recoverBlockedOrder } from "./chat.server";
 
@@ -43,6 +44,10 @@ async function result<T>(operation: Promise<T>) {
     };
   }
 }
+
+export const getInboxUnreadCount = createServerFn({ method: "POST" }).handler(() => result(countUnreadConversations()));
+
+export const getInbox = createServerFn({ method: "POST" }).handler(() => result(loadInbox()));
 
 export const getChat = createServerFn({ method: "POST" })
   .validator(target)

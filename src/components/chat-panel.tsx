@@ -20,7 +20,7 @@ export function ChatPanel({ target, label }: { target: ChatTarget; label: string
   );
 }
 
-function Conversation({ target }: { target: ChatTarget }) {
+export function Conversation({ target }: { target: ChatTarget }) {
   const [chat, setChat] = useState<ChatView | null>(null);
   const [draft, setDraft] = useState("");
   const draftLength = Array.from(draft.trim()).length;
@@ -48,13 +48,16 @@ function Conversation({ target }: { target: ChatTarget }) {
     }
   }, [kind, id, buyerId]);
   useEffect(() => {
-    void refresh();
-    const timer = window.setInterval(() => {
+    function refreshWhenVisible() {
       if (!document.hidden) void refresh();
-    }, 5000);
+    }
+    refreshWhenVisible();
+    const timer = window.setInterval(refreshWhenVisible, 5000);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
     return () => {
       request.current++;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
   }, [refresh]);
   const cutoff = chat?.handoverAt == null ? null : chat.handoverAt - ADJUSTMENT_CUTOFF_MS;

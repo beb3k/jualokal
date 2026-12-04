@@ -760,6 +760,16 @@ New handovers record a date and time in Bandung. For an older order that saved o
 
 The owner requested manual testing for this ticket. No automated test suite was run. Browser acceptance is pending.
 
+## 2026-12-04 - Member Messages inbox
+
+Work began from `b362fe6`. The signed-in dashboard now links to a Messages inbox for active listing conversations and paid orders. Each row includes the other participant's public name and member tier, the item title, the latest message and its time. Orders without messages appear after conversations that have messages. [Issue #74](https://github.com/beb3k/jualokal/issues/74)
+
+The Messages button shows the number of active conversations with unread messages. Verified sellers can see the verified buyer's current Buyer Tier in the inbox row and the open conversation.
+
+The message write stores the preview and marks the recipient's conversation unread in the same transaction. Reading the conversation clears that member's unread flag. Older threads use their stored messages for previews. The open conversation refreshes every five seconds while visible.
+
+The owner confirmed that #74 passed manual testing. Type checking still reports the existing error in `DemoExperience.tsx`.
+
 ## Supporting session template
 
 Copy this section for every meaningful supporting Codex task.

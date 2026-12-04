@@ -6,6 +6,17 @@ import type {
   SellerTier,
 } from "./seller-domain";
 
+const buyerTierLabels = {
+  verified_buyer: "Verified Buyer",
+  reliable_buyer: "Reliable Buyer",
+  trusted_buyer: "Trusted Buyer",
+} as const;
+
+export function getBuyerTierLabel(tier: unknown) {
+  if (tier === "trusted_buyer" || tier === "reliable_buyer") return buyerTierLabels[tier];
+  return buyerTierLabels.verified_buyer;
+}
+
 export const BUYER_DISCOVERY_RADIUS_KM = 10;
 const NEARBY_DISTANCE_BANDS = ["Under 1 km", "1-3 km", "3-5 km", "5-10 km"] as const;
 type NearbyDistanceBand = (typeof NEARBY_DISTANCE_BANDS)[number];

@@ -1,3 +1,4 @@
+import { MessagesLink } from "./messages-link";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Check, Copy, ImageIcon, MapPin, Package, ShieldCheck, ShoppingBag } from "lucide-react";
@@ -314,6 +315,7 @@ export function SellerWorkspace({
           <span className="seller-ws-badge">Seller Workspace</span>
         </div>
         <div className="seller-ws-header-end">
+          <MessagesLink />
           <button type="button" className="button button-compact button-outline"
             disabled={photoProcessing || submittingListing || savingLocation} onClick={() => setShowLocation(!showLocation)}>
             {showLocation ? "My Listings" : "Home Anchor"}

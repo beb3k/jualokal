@@ -9504,3 +9504,31 @@ textarea:focus-visible,
   font-size: 0.78rem;
   font-weight: 600;
 }
+
+.messages-main { max-width: 760px; }
+.messages-list { list-style: none; margin: 0; padding: 0; }
+.messages-list li + li { border-top: 1px solid rgba(23, 60, 43, .16); }
+.messages-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: .35rem .75rem;
+  padding: .9rem .4rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.messages-row:hover { background: rgba(23, 60, 43, .04); }
+.messages-row time, .messages-context, .messages-member, .messages-preview { font-size: .85rem; }
+.messages-row time { text-align: right; }
+.messages-row strong { grid-column: 1; }
+.messages-member, .messages-preview { grid-column: 1 / -1; }
+.messages-preview { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.messages-unread {
+  justify-self: end;
+  border-radius: 1rem;
+  background: #173c2b;
+  color: white;
+  padding: .1rem .55rem;
+  font-size: .75rem;
+}

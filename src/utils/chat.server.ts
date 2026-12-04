@@ -78,6 +78,7 @@ async function resolveChat(tx: Transaction, target: ChatTarget, uid: string) {
     "Member";
   return {
     role: role as "buyer" | "seller",
+    unread: threadDoc.get(role + "_unread") as boolean | undefined,
     thread,
     block,
     opened,
@@ -100,6 +101,16 @@ export async function readChat(target: ChatTarget): Promise<ChatView> {
   return getAdminFirestore().runTransaction(async (tx) => {
     const chat = await resolveChat(tx, target, uid);
     const rows = chat.opened ? (await tx.get(chat.messages.orderBy("created_at"))).docs : [];
+    const latest = rows.at(-1);
+    if (latest && (chat.unread === true || (chat.unread === undefined && latest.get("sender_id") !== uid))) {
+      // The message read and receipt share a transaction so a later delivery stays unread.
+      tx.set(chat.thread, {
+        kind: target.kind, subject_id: target.id, title: chat.title ?? "Listing",
+        buyer_id: chat.buyerId, seller_id: chat.sellerId,
+        last_message_text: latest.get("text"), last_sender_id: latest.get("sender_id"),
+        updated_at: latest.get("created_at"), [chat.role + "_unread"]: false,
+      }, { merge: true });
+    }
     return {
       opened: chat.opened,
       role: chat.role,
@@ -144,6 +155,9 @@ export async function writeChat(target: ChatTarget, message: { promptId: string 
         title: chat.title ?? "Listing",
         buyer_id: chat.buyerId,
         seller_id: chat.sellerId,
+        last_message_text: text,
+        last_sender_id: uid,
+        [chat.role === "buyer" ? "seller_unread" : "buyer_unread"]: true,
         updated_at: stamp,
       },
       { merge: true },

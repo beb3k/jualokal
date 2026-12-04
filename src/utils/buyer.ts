@@ -346,6 +346,7 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
           transaction.update(buyerRef, { checkout_listing_id: FieldValue.delete(), checkout_expires_ms: FieldValue.delete() });
           transaction.create(getAdminFirestore().collection("chat_threads").doc("order_" + orderRef.id), {
             kind: "order", subject_id: orderRef.id, title: listing.title, buyer_id: user.id, seller_id: listing.seller_id,
+            last_message_text: null,
             updated_at: FieldValue.serverTimestamp(),
           });
           transaction.create(orderRef, {

@@ -1,3 +1,5 @@
+import { MessagesLink } from "@/components/messages-link";
+import { MessagesInbox } from "@/components/messages-inbox";
 import { useState } from "react";
 import { useBrowsingLocation } from "@/use-browsing-location";
 
@@ -13,6 +15,7 @@ import { completeSellerActivation, getSellerListings } from "@/utils/seller";
 type VerifiedMemberExperienceProps = {
   buyerTier: "Verified Buyer" | "Reliable Buyer" | "Trusted Buyer";
   needsOnboarding: boolean;
+  showInbox: boolean;
   differentPartnerCount: number;
   initialListings: SellerListingItem[];
   initialMode?: "buy" | "sell";
@@ -127,6 +130,7 @@ function SellerActivationPanel({
 function VerifiedMemberExperience({
   buyerTier,
   needsOnboarding,
+  showInbox,
   differentPartnerCount,
   initialListings,
   initialMode,
@@ -146,7 +150,7 @@ function VerifiedMemberExperience({
     if (initialSeller.sellerActivated) return "seller";
     return "buyer";
   });
-  const browsingLocation = useBrowsingLocation(activeView === "buyer");
+  const browsingLocation = useBrowsingLocation(!showInbox && activeView === "buyer");
   const [activationOpen, setActivationOpen] = useState(
     initialSellerActivationOpen && !initialSeller.sellerActivated,
   );
@@ -212,6 +216,8 @@ function VerifiedMemberExperience({
     if (freshListings) setSellerListings(freshListings);
     if (freshOrders) setOrders(freshOrders);
   }
+
+  if (showInbox) return <MessagesInbox backMode={activeView === "seller" ? "sell" : "buy"} />;
 
   if (sellerActivated && activeView === "seller") {
     return (
@@ -297,6 +303,7 @@ function VerifiedMemberExperience({
           <span>jualokal</span>
         </div>
         <div className="member-header-actions">
+          <MessagesLink />
           {signOutError ? <p role="alert">{signOutError}</p> : null}
           <button
             className="button button-compact button-outline"

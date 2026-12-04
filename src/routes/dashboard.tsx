@@ -2,6 +2,8 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 import { ChevronDown, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 
+import { getBuyerTierLabel } from "@/buyer-domain";
+import { MessagesLink } from "@/components/messages-link";
 import VerifiedMemberExperience from "@/VerifiedMemberExperience";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,8 +17,8 @@ import { getMyOrders } from "@/utils/buyer";
 import { getSellerListings } from "@/utils/seller";
 
 export const Route = createFileRoute("/dashboard")({
-  validateSearch: (search: Record<string, unknown>): { mode?: "buy" | "sell" } => ({
-    mode: search.mode === "sell" ? "sell" : search.mode === "buy" ? "buy" : undefined,
+  validateSearch: (search: Record<string, unknown>): { mode?: "buy" | "sell" | "messages" } => ({
+    mode: search.mode === "sell" || search.mode === "buy" || search.mode === "messages" ? search.mode : undefined,
   }),
   beforeLoad: async () => {
     const member = await getCurrentMember();
@@ -31,12 +33,6 @@ export const Route = createFileRoute("/dashboard")({
   },
   component: DashboardPage,
 });
-
-const buyerTierLabels = {
-  verified_buyer: "Verified Buyer",
-  reliable_buyer: "Reliable Buyer",
-  trusted_buyer: "Trusted Buyer",
-} as const;
 
 async function endAuthenticatedSession() {
   try {
@@ -54,7 +50,7 @@ function DashboardPage() {
   const { mode } = Route.useSearch();
 
   if (member.restricted) return <RestrictedMemberStage />;
-  if (!member.identityVerified && mode !== "buy") return <OnboardingStage mode={mode} />;
+  if (!member.identityVerified && mode !== "buy" && mode !== "messages") return <OnboardingStage mode={mode} />;
 
   const publicIdentity = [member.publicFirstName, member.publicLastInitial]
     .filter((namePart) => namePart !== null)
@@ -62,10 +58,11 @@ function DashboardPage() {
 
   return (
     <VerifiedMemberExperience
-      buyerTier={buyerTierLabels[member.buyerTier]}
+      buyerTier={getBuyerTierLabel(member.buyerTier)}
       differentPartnerCount={member.transactionPartnerCount}
       initialListings={initialListings}
-      initialMode={mode}
+      initialMode={mode === "messages" ? undefined : mode}
+      showInbox={mode === "messages"}
       needsOnboarding={!member.identityVerified}
       initialOrders={initialOrders}
       initialSeller={member.seller}
@@ -222,6 +219,7 @@ function OnboardingStage({ mode }: { mode?: "buy" | "sell" }) {
         </CardHeader>
         <CardContent className="grid gap-6">
           <a className="underline" href="/dashboard?mode=buy">Browse nearby listings</a>
+          <MessagesLink />
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-2">
               <label className="text-sm font-medium" htmlFor="public-first-name">

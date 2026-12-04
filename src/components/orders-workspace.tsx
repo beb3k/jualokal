@@ -1,3 +1,4 @@
+import { MessagesLink } from "./messages-link";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
@@ -582,6 +583,7 @@ export function OrdersWorkspace({
         </div>
 
         <div className="seller-ws-header-end">
+          <MessagesLink />
           {seller.sellerActivated && onOpenSellerMode ? (
             <button
               className="button button-compact button-outline"
