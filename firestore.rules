@@ -7,8 +7,10 @@ rules_version = '2';
 //   `member_tier`, `identity_verification_status`, `is_admin`, handover
 //   counters, partner lists, strikes, suspension, and restriction flags are
 //   strictly server-owned (written via Firebase Admin SDK only).
-// - All other collections are denied to direct client reads/writes; server
-//   functions project only public-safe fields.
+// - All other collections — including `seller_private_profiles` (exact Home
+//   Anchor coordinates/address and full payout destination),
+//   `verification_requests`, `listings`, and `orders` — are denied to ALL
+//   direct client reads and writes; server functions project only permitted fields.
 service cloud.firestore {
   match /databases/{database}/documents {
     match /member_profiles/{memberId} {

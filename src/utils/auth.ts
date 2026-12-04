@@ -11,10 +11,12 @@ import {
   loadOrCreateMemberProfile,
   memberProfileRef,
   resolveMemberTier,
+  sellerPrivateProfileRef,
 } from "./firebase.server";
-import type { MemberProfile } from "./firebase.server";
+import type { MemberProfile, SellerPrivateProfileDocument } from "./firebase.server";
 import {
   isValidMapPoint,
+  maskPayoutAccountNumber,
   type SellerProfileState,
 } from "@/seller-domain";
 import {
@@ -198,6 +200,12 @@ export const getCurrentMember = createServerFn({ method: "GET" }).handler(
     if (user === null) return null;
 
     const profile = await loadOrCreateMemberProfile(user.id);
+    const privateSellerSnap = profile.seller_activated
+      ? await sellerPrivateProfileRef(user.id).get()
+      : null;
+    const privateSeller = privateSellerSnap?.exists
+      ? (privateSellerSnap.data() as Partial<SellerPrivateProfileDocument>)
+      : undefined;
     const memberTier = resolveMemberTier(profile);
     const limits = MEMBER_TIER_LIMITS[memberTier];
     const identityVerified = isIdentityVerifiedStatus(profile.identity_verification_status);
@@ -205,6 +213,16 @@ export const getCurrentMember = createServerFn({ method: "GET" }).handler(
       Array.isArray(profile.qualifying_partner_ids) ? profile.qualifying_partner_ids.length : 0,
       TRUSTED_MEMBER_PARTNER_TARGET,
     );
+    const payoutSummary =
+      typeof privateSeller?.payout_provider === "string" &&
+      typeof privateSeller?.payout_account_number === "string" &&
+      typeof privateSeller?.payout_account_holder === "string"
+        ? {
+            provider: privateSeller.payout_provider,
+            maskedAccountNumber: maskPayoutAccountNumber(privateSeller.payout_account_number),
+            accountHolderName: privateSeller.payout_account_holder,
+          }
+        : null;
 
     const currentMember: CurrentMemberBase = {
       id: user.id,
@@ -228,12 +246,17 @@ export const getCurrentMember = createServerFn({ method: "GET" }).handler(
       suspendedUntilMs: isMemberSuspended(profile) ? (profile.suspended_until_ms ?? null) : null,
       seller: {
         sellerActivated: Boolean(profile.seller_activated),
-        homeAnchor: isValidMapPoint(profile.home_anchor) ? profile.home_anchor : null,
+        homeAnchor: isValidMapPoint(privateSeller?.home_anchor) ? privateSeller.home_anchor : null,
         publicLocation: isValidMapPoint(profile.public_location) ? profile.public_location : null,
         homeAnchorAddress:
-          typeof profile.home_anchor_address === "string" ? profile.home_anchor_address : null,
+          typeof privateSeller?.home_anchor_address === "string"
+            ? privateSeller.home_anchor_address
+            : null,
         homeAnchorLandmark:
-          typeof profile.home_anchor_landmark === "string" ? profile.home_anchor_landmark : null,
+          typeof privateSeller?.home_anchor_landmark === "string"
+            ? privateSeller.home_anchor_landmark
+            : null,
+        payoutSummary,
       },
     };
 

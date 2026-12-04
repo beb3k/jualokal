@@ -12,9 +12,11 @@ import {
   memberProfileRef,
   orderMessagesCollection,
   sellerListingsCollection,
+  sellerPrivateProfileRef,
   type MarketplaceOrderDocument,
   type MemberProfile,
   type OrderMessageDocument,
+  type SellerPrivateProfileDocument,
 } from "./firebase.server";
 import {
   COD_HANDOVER_MAX_RADIUS_KM,
@@ -271,12 +273,14 @@ export const acceptOrderAndSetHandover = createServerFn({ method: "POST" })
 
       const orderRef = marketplaceOrdersCollection().doc(data.orderId);
       const sellerRef = memberProfileRef(user.id);
+      const privateSellerRef = sellerPrivateProfileRef(user.id);
 
       try {
         const updatedOrder = await getAdminFirestore().runTransaction(async (transaction) => {
-          const [orderSnap, sellerSnap] = await Promise.all([
+          const [orderSnap, sellerSnap, privateSellerSnap] = await Promise.all([
             transaction.get(orderRef),
             transaction.get(sellerRef),
+            transaction.get(privateSellerRef),
           ]);
 
           if (!orderSnap.exists) {
@@ -294,16 +298,22 @@ export const acceptOrderAndSetHandover = createServerFn({ method: "POST" })
           }
 
           const seller = sellerSnap.data() as MemberProfile | undefined;
+          const privateSeller = privateSellerSnap.data() as
+            | Partial<SellerPrivateProfileDocument>
+            | undefined;
           if (!seller || seller.is_restricted || isMemberSuspended(seller)) {
             throw new Error("Akun Seller sedang dibatasi.");
           }
-          if (!isValidMapPoint(seller.home_anchor)) {
+          const homeAnchor = isValidMapPoint(privateSeller?.home_anchor)
+            ? privateSeller.home_anchor
+            : null;
+          if (!homeAnchor) {
             throw new Error(
-              "Home Anchor Seller belum tersimpan. Atur Home Anchor di Seller Map Workspace terlebih dahulu.",
+              "Seller Home Anchor is not saved. Set your Home Anchor in Seller Workspace first.",
             );
           }
 
-          const distanceKm = haversineDistanceKm(seller.home_anchor, data.handoverPoint);
+          const distanceKm = haversineDistanceKm(homeAnchor, data.handoverPoint);
           if (distanceKm > COD_HANDOVER_MAX_RADIUS_KM) {
             throw new Error(
               `Titik COD berjarak ${distanceKm.toFixed(1).replace(".", ",")} km dari Home Anchor Anda (maksimal ${COD_HANDOVER_MAX_RADIUS_KM} km).`,

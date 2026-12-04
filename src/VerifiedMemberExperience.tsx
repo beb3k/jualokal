@@ -1,11 +1,17 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 import { isActiveOrderStatus, type MarketplaceOrderItem } from "@/buyer-domain";
 import { BuyerWorkspace } from "@/components/buyer-workspace";
 import { OrdersWorkspace } from "@/components/orders-workspace";
+import { SellerAnchorMap } from "@/components/seller-anchor-map";
 import { SellerWorkspace } from "@/components/seller-workspace";
-import type { SellerListingItem, SellerProfileState } from "@/seller-domain";
+import type { MapPoint } from "@/map-points";
+import {
+  PAYOUT_PROVIDERS,
+  type SellerListingItem,
+  type SellerProfileState,
+} from "@/seller-domain";
 import {
   MEMBER_TIER_LIMITS,
   TRUSTED_MEMBER_PARTNER_TARGET,
@@ -40,6 +46,18 @@ type VerifiedMemberExperienceProps = {
   successfulHandoverCount: number;
 };
 
+type SellerActivationPayload = {
+  homeAnchor: MapPoint;
+  address: string;
+  landmark: string | null;
+  payoutProvider: string;
+  payoutAccountNumber: string;
+  payoutAccountHolder: string;
+  rulesAccepted: true;
+};
+
+const DEFAULT_MAP_CENTER: MapPoint = { lat: -6.9175, lng: 107.6191 };
+
 function SellerActivationPanel({
   error,
   onActivated,
@@ -47,14 +65,63 @@ function SellerActivationPanel({
   submitting,
 }: {
   error: string | null;
-  onActivated: () => void;
+  onActivated: (payload: SellerActivationPayload) => Promise<void>;
   onClose: () => void;
   submitting: boolean;
 }) {
-  const [homeAnchorConfirmed, setHomeAnchorConfirmed] = useState(false);
-  const [payoutConfirmed, setPayoutConfirmed] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
+  const [homeAnchor, setHomeAnchor] = useState<MapPoint | null>(null);
+  const [address, setAddress] = useState("");
+  const [landmark, setLandmark] = useState("");
+  const [payoutProvider, setPayoutProvider] = useState("");
+  const [payoutAccountNumber, setPayoutAccountNumber] = useState("");
+  const [payoutAccountHolder, setPayoutAccountHolder] = useState("");
   const [rulesAccepted, setRulesAccepted] = useState(false);
-  const readyToActivate = homeAnchorConfirmed && payoutConfirmed && rulesAccepted;
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
+
+  function handlePickPin(point: MapPoint, resolvedAddress?: string) {
+    setHomeAnchor(point);
+    setLocalError(null);
+    if (resolvedAddress) {
+      setAddress(resolvedAddress);
+    } else if (!address.trim() || address.startsWith("Coordinates ")) {
+      setAddress(`Coordinates ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`);
+    }
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLocalError(null);
+    if (!homeAnchor) {
+      setLocalError("Drop your private Home Anchor pin on the map first.");
+      return;
+    }
+    const cleanAddress = address.trim();
+    if (!cleanAddress) {
+      setLocalError("Enter a location label or address for your Home Anchor.");
+      return;
+    }
+    if (!rulesAccepted) {
+      setLocalError("Accept Jualokal's listing and handover rules to activate selling.");
+      return;
+    }
+
+    void onActivated({
+      homeAnchor,
+      address: cleanAddress,
+      landmark: landmark.trim() || null,
+      payoutProvider: payoutProvider.trim(),
+      payoutAccountNumber: payoutAccountNumber.trim(),
+      payoutAccountHolder: payoutAccountHolder.trim(),
+      rulesAccepted: true,
+    });
+  }
+
+  const displayError = localError ?? error;
 
   return (
     <div className="dialog-backdrop">
@@ -64,75 +131,182 @@ function SellerActivationPanel({
         className="registration-panel seller-activation-panel"
         role="dialog"
       >
-        <button aria-label="Close Seller Activation" className="icon-button" onClick={onClose}>
+        <button
+          aria-label="Close Seller Activation"
+          className="icon-button"
+          onClick={onClose}
+          type="button"
+        >
           ×
         </button>
         <p className="eyebrow">Seller Activation</p>
         <h2 id="seller-activation-title">Seller Activation</h2>
         <p className="panel-lead">
-          This one-time step is separate from Identity Verification and activates selling
-          immediately after every requirement is confirmed.
+          One-time setup for Basic, Verified, and Trusted Members. Set your private Home Anchor,
+          add a private payout destination, and accept Jualokal's rules to start selling
+          immediately without manual approval.
         </p>
         <div className="registration-note">
           <span aria-hidden="true">◇</span>
           <p>
-            Your exact Home Anchor is never shown to visitors, buyers, or other Sellers.
+            Your exact Home Anchor and full payout details are stored in a private server-only
+            record and are never exposed to visitors, buyers, or other Sellers.
           </p>
         </div>
 
-        <fieldset className="activation-requirements">
-          <legend>Confirm all three requirements</legend>
-          <label>
-            <input
-              checked={homeAnchorConfirmed}
-              onChange={(event) => setHomeAnchorConfirmed(event.target.checked)}
-              type="checkbox"
+        <form className="grid gap-5 mt-5" onSubmit={handleSubmit}>
+          <div className="grid gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong className="text-sm">1. Private Home Anchor pin</strong>
+              <button
+                className="button button-compact button-outline"
+                onClick={() => handlePickPin(DEFAULT_MAP_CENTER)}
+                type="button"
+              >
+                Place pin at map center
+              </button>
+            </div>
+            <SellerAnchorMap
+              homeAnchor={homeAnchor}
+              onPickLocation={(point) => handlePickPin(point)}
+              onSearchSelect={(point, label) => handlePickPin(point, label)}
             />
-            <span>
-              <strong>Use a protected Home Anchor</strong>
-              <small>Your exact pin stays private; buyers only see an approximate public area.</small>
-            </span>
-          </label>
-          <label>
-            <input
-              checked={payoutConfirmed}
-              onChange={(event) => setPayoutConfirmed(event.target.checked)}
-              type="checkbox"
-            />
-            <span>
-              <strong>Confirm payout readiness</strong>
-              <small>Your payout destination stays private and is never shown to buyers.</small>
-            </span>
-          </label>
-          <label>
-            <input
-              checked={rulesAccepted}
-              onChange={(event) => setRulesAccepted(event.target.checked)}
-              type="checkbox"
-            />
-            <span>
-              <strong>Accept Jualokal's selling and handover rules</strong>
-              <small>Listings and handovers must follow Jualokal's protected local rules.</small>
-            </span>
-          </label>
-        </fieldset>
+            <p className="text-xs text-muted-foreground">
+              {homeAnchor
+                ? `Private pin selected: ${homeAnchor.lat.toFixed(5)}, ${homeAnchor.lng.toFixed(5)} (buyers only see an approximate Seller Discovery Marker within 1 km).`
+                : "Click the map, search a place, or place the pin at map center to drop your Home Anchor."}
+            </p>
+            <div className="grid gap-2">
+              <label className="text-sm font-medium" htmlFor="activation-address">
+                Location label / address
+              </label>
+              <input
+                className="h-10 rounded-md border bg-background px-3 text-sm"
+                id="activation-address"
+                maxLength={400}
+                onChange={(event) => setAddress(event.target.value)}
+                placeholder="e.g. Jl. Dipatiukur No. 12, Coblong, Bandung"
+                required
+                type="text"
+                value={address}
+              />
+            </div>
+            <div className="grid gap-2">
+              <label className="text-sm font-medium" htmlFor="activation-landmark">
+                Landmark note (optional)
+              </label>
+              <input
+                className="h-10 rounded-md border bg-background px-3 text-sm"
+                id="activation-landmark"
+                maxLength={200}
+                onChange={(event) => setLandmark(event.target.value)}
+                placeholder="e.g. Near convenience store gate"
+                type="text"
+                value={landmark}
+              />
+            </div>
+          </div>
 
-        {error ? (
-          <p className="text-sm text-destructive" role="alert">
-            {error}
-          </p>
-        ) : null}
+          <div className="grid gap-3">
+            <strong className="text-sm">2. Private payout destination</strong>
+            <div className="grid gap-2">
+              <label className="text-sm font-medium" htmlFor="activation-payout-provider">
+                Bank or e-wallet
+              </label>
+              <input
+                className="h-10 rounded-md border bg-background px-3 text-sm"
+                id="activation-payout-provider"
+                list="activation-payout-providers"
+                maxLength={60}
+                minLength={2}
+                onChange={(event) => setPayoutProvider(event.target.value)}
+                placeholder="e.g. BCA, Mandiri, GoPay, OVO"
+                required
+                type="text"
+                value={payoutProvider}
+              />
+              <datalist id="activation-payout-providers">
+                {PAYOUT_PROVIDERS.map((provider) => (
+                  <option key={provider} value={provider} />
+                ))}
+              </datalist>
+            </div>
+            <div className="grid gap-2">
+              <label className="text-sm font-medium" htmlFor="activation-payout-number">
+                Account or e-wallet number
+              </label>
+              <input
+                autoComplete="off"
+                className="h-10 rounded-md border bg-background px-3 text-sm"
+                id="activation-payout-number"
+                inputMode="numeric"
+                maxLength={32}
+                minLength={6}
+                onChange={(event) => setPayoutAccountNumber(event.target.value)}
+                placeholder="Enter full account or e-wallet number"
+                required
+                type="text"
+                value={payoutAccountNumber}
+              />
+              <p className="text-xs text-muted-foreground">
+                Only the last 4 digits are displayed back to you after saving.
+              </p>
+            </div>
+            <div className="grid gap-2">
+              <label className="text-sm font-medium" htmlFor="activation-payout-holder">
+                Account holder name
+              </label>
+              <input
+                className="h-10 rounded-md border bg-background px-3 text-sm"
+                id="activation-payout-holder"
+                maxLength={100}
+                minLength={2}
+                onChange={(event) => setPayoutAccountHolder(event.target.value)}
+                placeholder="Full name on the bank or e-wallet account"
+                required
+                type="text"
+                value={payoutAccountHolder}
+              />
+            </div>
+          </div>
 
-        <button
-          className="button button-primary"
-          disabled={!readyToActivate || submitting}
-          onClick={onActivated}
-        >
-          {submitting ? "Activating Seller…" : "Complete Seller Activation"}
-        </button>
-        <button className="text-button" disabled={submitting} onClick={onClose}>
-          Keep buyer-only membership
-        </button>
+          <fieldset className="activation-requirements">
+            <legend>3. Selling and handover rules</legend>
+            <label htmlFor="activation-rules">
+              <input
+                checked={rulesAccepted}
+                id="activation-rules"
+                onChange={(event) => setRulesAccepted(event.target.checked)}
+                required
+                type="checkbox"
+              />
+              <span>
+                <strong>I accept Jualokal's listing, privacy, and in-person handover rules</strong>
+                <small>
+                  Listings must be portable local items with honest condition notes, and handovers
+                  must stay within your 2 km Seller Convenience Zone.
+                </small>
+              </span>
+            </label>
+          </fieldset>
+
+          {displayError ? (
+            <p className="text-sm text-destructive" role="alert">
+              {displayError}
+            </p>
+          ) : null}
+
+          <button
+            className="button button-primary"
+            disabled={!hydrated || submitting}
+            type="submit"
+          >
+            {submitting ? "Activating Seller…" : "Complete Seller Activation"}
+          </button>
+          <button className="text-button" disabled={submitting} onClick={onClose} type="button">
+            Keep buyer-only membership
+          </button>
+        </form>
       </section>
     </div>
   );
@@ -194,6 +368,9 @@ function VerifiedMemberExperience({
   const [signingOut, setSigningOut] = useState(false);
   const sellerActivated = sellerState.sellerActivated;
   const activeOrderCount = orders.filter((order) => isActiveOrderStatus(order.status)).length;
+  const activeSellerOrderCount = orders.filter(
+    (order) => order.role === "seller" && isActiveOrderStatus(order.status),
+  ).length;
   const tierLabel = formatMemberTierLabel(currentMemberTier);
   const initials = publicIdentity
     .split(/\s+/)
@@ -241,11 +418,11 @@ function VerifiedMemberExperience({
     }
   }
 
-  async function handleCompleteSellerActivation() {
+  async function handleCompleteSellerActivation(payload: SellerActivationPayload) {
     setActivationError(null);
     setActivatingSeller(true);
     try {
-      const result = await completeSellerActivation();
+      const result = await completeSellerActivation({ data: payload });
       if (!result.ok) {
         setActivationError(result.message);
         return;
@@ -255,8 +432,12 @@ function VerifiedMemberExperience({
       setSellerListings(existingListings);
       setActivationOpen(false);
       setActiveView("seller");
-    } catch {
-      setActivationError("Seller Activation could not be completed. Try again.");
+    } catch (error) {
+      setActivationError(
+        error instanceof Error
+          ? error.message
+          : "Seller Activation could not be completed. Try again.",
+      );
     } finally {
       setActivatingSeller(false);
     }
@@ -293,6 +474,7 @@ function VerifiedMemberExperience({
     return (
       <SellerWorkspace
         activeOrderCount={activeOrderCount}
+        activeSellerOrderCount={activeSellerOrderCount}
         differentPartnerCount={currentPartnerCount}
         initialListings={sellerListings}
         memberTier={currentMemberTier}

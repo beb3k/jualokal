@@ -47,11 +47,24 @@ export type MemberProfile = {
   has_tier_blocker?: boolean;
   is_restricted: boolean;
   seller_activated?: boolean;
-  home_anchor?: MapPoint | null;
   public_location?: MapPoint | null;
-  home_anchor_address?: string | null;
-  home_anchor_landmark?: string | null;
   created_at: Timestamp;
+  updated_at: Timestamp;
+};
+
+// Server-only private seller document `seller_private_profiles/{memberId}`.
+// Denied to ALL direct client reads and writes in `firestore.rules`. Holds exact
+// Home Anchor coordinates/details, full payout destination, and rules acceptance.
+export type SellerPrivateProfileDocument = {
+  member_id: string;
+  home_anchor: MapPoint;
+  home_anchor_address: string;
+  home_anchor_landmark: string | null;
+  payout_provider: string;
+  payout_account_number: string;
+  payout_account_holder: string;
+  rules_accepted_at: Timestamp;
+  activated_at: Timestamp;
   updated_at: Timestamp;
 };
 
@@ -170,6 +183,7 @@ export type VerificationRequestDocument = {
 };
 
 export const MEMBER_PROFILES = "member_profiles";
+export const SELLER_PRIVATE_PROFILES = "seller_private_profiles";
 export const SELLER_LISTINGS = "listings";
 export const MARKETPLACE_ORDERS = "orders";
 export const ORDER_MESSAGES_SUBCOLLECTION = "messages";
@@ -194,6 +208,10 @@ export function getAdminFirestore() {
 
 export function memberProfileRef(memberId: string) {
   return getAdminFirestore().collection(MEMBER_PROFILES).doc(memberId);
+}
+
+export function sellerPrivateProfileRef(memberId: string) {
+  return getAdminFirestore().collection(SELLER_PRIVATE_PROFILES).doc(memberId);
 }
 
 export function sellerListingsCollection() {
@@ -280,10 +298,7 @@ export async function loadOrCreateMemberProfile(memberId: string): Promise<Membe
       has_tier_blocker: false,
       is_restricted: false,
       seller_activated: false,
-      home_anchor: null,
       public_location: null,
-      home_anchor_address: null,
-      home_anchor_landmark: null,
       created_at: FieldValue.serverTimestamp(),
       updated_at: FieldValue.serverTimestamp(),
     });

@@ -823,7 +823,18 @@ footer nav a:hover {
 }
 
 .seller-activation-panel {
-  width: min(660px, 100%);
+  width: min(680px, 100%);
+}
+
+.seller-activation-panel .seller-map-section {
+  position: static;
+  height: auto;
+}
+
+.seller-activation-panel .seller-map-stage {
+  height: 240px;
+  border: 1px solid rgba(23, 60, 43, 0.14);
+  border-radius: 16px;
 }
 
 .activation-requirements {

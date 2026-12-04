@@ -15,13 +15,37 @@ export type SellerListingCategory = ApprovedDiscoveryCategory;
 
 export const SELLER_LISTING_CATEGORIES = APPROVED_DISCOVERY_CATEGORIES;
 
+export const PAYOUT_PROVIDERS = [
+  "BCA",
+  "Mandiri",
+  "BNI",
+  "BRI",
+  "GoPay",
+  "OVO",
+  "DANA",
+  "ShopeePay",
+] as const;
+
+export type SellerPayoutSummary = {
+  provider: string;
+  maskedAccountNumber: string;
+  accountHolderName: string;
+};
+
 export type SellerProfileState = {
   sellerActivated: boolean;
   homeAnchor: MapPoint | null;
   publicLocation: MapPoint | null;
   homeAnchorAddress: string | null;
   homeAnchorLandmark: string | null;
+  payoutSummary: SellerPayoutSummary | null;
 };
+
+export function maskPayoutAccountNumber(accountNumber: string): string {
+  const compact = accountNumber.replace(/\s+/g, "");
+  if (compact.length <= 4) return "••••";
+  return `•••• ${compact.slice(-4)}`;
+}
 
 export type SellerListingItem = {
   id: string;
