@@ -44,9 +44,9 @@ npm run build
 
 ## Real account foundation
 
-The current persisted portion covers registration, login (email and password, or Google), protected member pages, sign-out, and member profiles. It runs on Firebase: Firebase Auth for accounts and Firestore for `member_profiles`. Identity Verification remains simulated.
+Firebase Auth handles registration and sign-in. Firestore stores Public Identity, Admin verification decisions, and Seller Activation. The class demo uses an Admin to review verification requests.
 
-Local development needs no Firebase project, account, or secrets. It runs on the [Firebase Emulator Suite](https://firebase.google.com/docs/emulator-suite), which needs Java 11 or newer. In one terminal:
+Local development needs Node.js 24.12 or newer and JDK 21 or newer on your path. It uses the [Firebase Emulator Suite](https://firebase.google.com/docs/emulator-suite) without a Firebase account or credentials. In one terminal:
 
 ```bash
 npm run emulators
@@ -77,7 +77,31 @@ In development the app connects to the Auth (port 9099) and Firestore (port 8080
 
 The browser signs in with the Firebase client SDK, then the server exchanges the ID token for an httpOnly session cookie and does every privileged read and write with the Firebase Admin SDK. [`firestore.rules`](firestore.rules) let a signed-in member read only their own profile, give anonymous visitors nothing, and block all client writes. See [`.env.example`](.env.example) for the optional settings, including those for a real Firebase project, and [ADR 0021](docs/adr/0021-use-firebase-with-the-emulator-suite.md) for why Jualokal moved from Supabase to Firebase.
 
-The full marketplace is not yet persisted. Real Seller Activation, private listing photos, protected location services, transactions, handovers, and trust/safety records remain future work beyond this hackathon prototype.
+### Connect the shared class demo
+
+1. In the intended Firebase project, register a **Web app**, enable **Email/Password** in Authentication, and create the **(default)** Cloud Firestore database in production mode. If using Google sign-in, also enable Google and add the demo hostname to Authentication’s authorized domains.
+2. Run `Copy-Item .env.example .env.production.local` in PowerShell. In that file set `VITE_FIREBASE_USE_EMULATORS=false` and copy the web app’s project ID, API key, auth domain and app ID into the matching fields. Use this same project for every step. Vite includes these public settings at build time.
+3. From the repository root, sign in to the Firebase CLI and publish the checked-in rules to the selected project. Replace `YOUR_PROJECT_ID` below with the ID from step 2. The deploy changes the active rules for the default database. In **Firestore Database → Rules**, compare the published source to [firestore.rules](firestore.rules) before using the app.
+
+   ```powershell
+   npx firebase login
+   npx firebase deploy --only firestore:rules --project YOUR_PROJECT_ID
+   ```
+
+4. Give the **Node server** a service account for the same project with Firebase Authentication Admin and Cloud Datastore User access. Use the host’s attached service account where available. For a local server, point `GOOGLE_APPLICATION_CREDENTIALS` at a private file outside the checkout in the shell that starts the server. Start with both `FIREBASE_AUTH_EMULATOR_HOST` and `FIRESTORE_EMULATOR_HOST` unset. Keep private credentials out of all `VITE_` variables. [Firebase Admin SDK setup](https://firebase.google.com/docs/admin/setup)
+5. Build and start the app. Serve the running Node app at one HTTPS address reachable by the phone and laptop. Both devices open that address. Rebuild and restart after changing web settings. For local emulator development, use the two local commands above (`npm run emulators` and `npm run dev`). They do not load `.env.production.local`.
+
+   ```powershell
+   npm run build
+   npm start
+   ```
+
+**Check the live account flow**
+
+1. On the laptop, register a dedicated demo Admin account at `/register` and complete Public Identity. The project owner can now match its UID in Firebase Authentication to `member_profiles/{uid}` in Firestore and set the existing Boolean `is_admin` to `true` on that profile. Refresh the dashboard to see **Admin Console**. The local seed accounts apply only to the emulators.
+2. On the phone, register a separate member at the same address and complete Public Identity. Check that the dashboard shows **Basic Member**. Submit a verification request with fictional details.
+3. On the laptop, open the Admin Console at `/admin` and approve that request. Reload the phone dashboard and check for **Verified Member**.
+4. On the phone, choose **Activate selling**, place a fictional Home Anchor, enter fictional payout details, and accept the rules. On the laptop, use a separate browser profile to sign in as that member. Confirm that Seller Workspace persists, the payout number is masked, and the public profile contains neither the exact Home Anchor nor payout details.
 
 ## Privacy boundaries
 

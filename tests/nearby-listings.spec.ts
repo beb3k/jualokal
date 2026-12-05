@@ -112,7 +112,7 @@ test("Basic Members discover listings by private anchor with one location reques
       }),
     );
     await page.goto("/dashboard");
-    await page.getByRole("link", { name: "Browse nearby listings" }).click();
+    await page.getByRole("button", { name: "Browse nearby listings (10 km)" }).click();
     await expect(
       page.getByRole("alert").filter({ hasText: "Location permission was denied" }),
     ).toBeVisible();

@@ -57,7 +57,6 @@ Verify completed work with the lowest-cost checks that genuinely prove the reque
 
 ## Code, commits, and repository hygiene
 
-- Use the `karpathy-guidelines` skill when writing, reviewing, or refactoring code.
 - Create commits only when the user or active workflow authorizes them. Keep each commit narrow and specifically named.
 - Do not create a commit for an issue implementation until the project owner completes manual acceptance testing and explicitly authorizes the commit. This overrides any skill or workflow instruction that says to commit automatically.
 - For rollback safety during ticket work, use local Git checkpoint commits and separate ticket commits instead of creating full sibling baseline directories. Keep any necessary checkpoint local unless publication is approved. Do not commit secrets or unrelated work (remember that Git-ignored files are not protected by commits). Use `git revert` for undoing published ticket commits rather than destructive history rewriting.

@@ -12,8 +12,8 @@
     "preview": "vite preview",
     "start": "node .output/server/index.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "firebase emulators:exec --only auth,firestore \"playwright test\"",
-    "emulators": "firebase emulators:start --only auth,firestore",
+    "test": "firebase emulators:exec --project demo-jualokal --only auth,firestore \"playwright test\"",
+    "emulators": "firebase emulators:start --project demo-jualokal --only auth,firestore",
     "seed:local": "node scripts/seed-local.mjs"
   },
   "dependencies": {

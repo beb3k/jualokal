@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 async function openDemo(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "Explore Demo Mode" }).click();
+  await page.getByRole("button", { name: "Open the demo" }).click();
 }
 
 async function openDemoControls(page: Page) {
@@ -181,7 +181,7 @@ test("Map and List use one filtered result while only explicit view preference p
 
   drawer = await openDemoControls(page);
   await drawer.getByRole("button", { name: /Exit demo/ }).click();
-  await page.getByRole("button", { name: "Explore Demo Mode" }).click();
+  await page.getByRole("button", { name: "Open the demo" }).click();
   await expect(page.getByRole("region", { name: "Demo marketplace listings" })).toBeVisible();
   await expect(page.getByLabel("Category Filter")).toHaveValue("All");
   drawer = await openDemoControls(page);

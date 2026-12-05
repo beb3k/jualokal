@@ -19,7 +19,14 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   webServer: {
-    env: { CLOUDINARY_URL: "", JUALOKAL_PHOTO_DIRECTORY: join(tmpdir(), `jualokal-photo-test-${randomUUID()}`) },
+    env: {
+      VITE_FIREBASE_USE_EMULATORS: "true",
+      VITE_FIREBASE_PROJECT_ID: "demo-jualokal",
+      VITE_FIREBASE_AUTH_EMULATOR_HOST: "127.0.0.1:9099",
+      VITE_FIREBASE_FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080",
+      CLOUDINARY_URL: "",
+      JUALOKAL_PHOTO_DIRECTORY: join(tmpdir(), `jualokal-photo-test-${randomUUID()}`),
+    },
     command: `npm run dev -- --host 127.0.0.1 --port ${port} --strictPort`,
     url: `http://127.0.0.1:${port}`,
     reuseExistingServer: false,
