@@ -151,6 +151,7 @@ export type MarketplaceOrderDocument = {
   escrow_status: EscrowStatus;
   status: OrderStatus;
   handover_point: MapPoint | null;
+  handover_point_source?: "osm_directory" | "custom_pin" | null;
   handover_address: string | null;
   handover_landmark: string | null;
   handover_time: string | null;

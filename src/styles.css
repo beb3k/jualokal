@@ -8611,21 +8611,34 @@ textarea:focus-visible,
 }
 
 .buyer-center-pin {
-  width: 22px;
-  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 7px;
   border-radius: 999px;
-  background: rgba(23, 60, 43, 0.2);
-  display: grid;
-  place-items: center;
+  background: #1e5575;
+  color: #ffffff;
+  border: 2px solid #ffffff;
+  font-size: 0.74rem;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  box-shadow: 0 6px 18px rgba(17, 50, 70, 0.35);
+  pointer-events: none;
+  white-space: nowrap;
 }
 
 .buyer-center-pin-dot {
-  width: 12px;
-  height: 12px;
+  width: 9px;
+  height: 9px;
   border-radius: 999px;
-  background: #173c2b;
-  border: 2.5px solid #ffffff;
-  box-shadow: 0 2px 8px rgba(10, 27, 19, 0.35);
+  background: #7dd3fc;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.45);
+  flex-shrink: 0;
+}
+
+.buyer-center-pin-label {
+  color: #ffffff;
 }
 
 .buyer-listing-pin {
@@ -8966,6 +8979,194 @@ textarea:focus-visible,
   color: #ffffff;
   border: 2px solid #ffffff;
   cursor: grab;
+}
+
+.handover-place-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 190px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1.5px solid #173c2b;
+  background: #fffdf8;
+  color: #173c2b;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  box-shadow: 0 6px 16px rgba(15, 36, 26, 0.2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.handover-place-pin-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #d97706;
+  flex-shrink: 0;
+}
+
+.handover-place-pin-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.handover-place-pin.is-selected {
+  background: #173c2b;
+  color: #fffdf8;
+  border-color: #ffffff;
+  box-shadow: 0 8px 22px rgba(15, 36, 26, 0.35);
+  z-index: 5;
+}
+
+.handover-place-pin.is-selected .handover-place-pin-dot {
+  background: #34d399;
+}
+
+.handover-places-section {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #faf7f0;
+  border: 1px solid rgba(23, 60, 43, 0.14);
+}
+
+.handover-places-header {
+  display: grid;
+  gap: 8px;
+}
+
+.handover-places-title {
+  margin: 0 0 2px;
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: #17251e;
+}
+
+.handover-places-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.seller-copy-btn.is-active {
+  background: #173c2b;
+  color: #fffdf8;
+  border-color: #173c2b;
+}
+
+.handover-places-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  max-height: 230px;
+  overflow-y: auto;
+}
+
+.handover-place-option {
+  width: 100%;
+  text-align: left;
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(23, 60, 43, 0.16);
+  background: #ffffff;
+  color: #17251e;
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.handover-place-option:hover {
+  border-color: #173c2b;
+  background: #f5f9f6;
+}
+
+.handover-place-option.is-selected {
+  border-color: #173c2b;
+  background: #ecfdf5;
+  box-shadow: inset 0 0 0 1px #173c2b;
+}
+
+.handover-place-option-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.85rem;
+}
+
+.handover-place-distance {
+  flex-shrink: 0;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #173c2b;
+  background: #e5f2ea;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.handover-place-meta {
+  font-size: 0.76rem;
+  color: #52645a;
+  line-height: 1.35;
+}
+
+.handover-places-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #78350f;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.handover-places-notice.is-error {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #991b1b;
+}
+
+.handover-places-notice p {
+  margin: 0;
+  flex: 1 1 200px;
+}
+
+.handover-custom-picker-box {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f3f7f4;
+  border: 1px dashed rgba(23, 60, 43, 0.32);
+}
+
+.handover-custom-picker-title {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: #173c2b;
+}
+
+.handover-custom-picker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.handover-map-stage .seller-map-hint {
+  pointer-events: none;
 }
 
 .handover-map-stage {
@@ -9542,4 +9743,84 @@ textarea:focus-visible,
   color: white;
   padding: .1rem .55rem;
   font-size: .75rem;
+}
+
+.photo-uploader-fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.photo-uploader-legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #17251e;
+}
+
+.photo-uploader-box {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1.5px dashed rgba(23, 60, 43, 0.28);
+  background: #ffffff;
+}
+
+.photo-uploader-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.photo-uploader-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #173c2b;
+  cursor: pointer;
+}
+
+.photo-uploader-count {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #173c2b;
+  background: #e5f2ea;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.photo-uploader-input {
+  width: 100%;
+  font-size: 0.82rem;
+  color: #495b51;
+  cursor: pointer;
+}
+
+.photo-uploader-input::file-selector-button {
+  margin-right: 10px;
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid #173c2b;
+  background: #173c2b;
+  color: #fffdf8;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.photo-uploader-input::file-selector-button:hover:not(:disabled) {
+  background: #22543d;
+}
+
+.photo-uploader-input:disabled,
+.photo-uploader-input:disabled::file-selector-button {
+  opacity: 0.55;
+  cursor: not-allowed;
 }

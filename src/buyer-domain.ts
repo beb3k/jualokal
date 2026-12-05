@@ -183,8 +183,8 @@ export function haversineDistanceKm(a: MapPoint, b: MapPoint): number {
 }
 
 export function formatDistanceKm(distanceKm: number): string {
-  if (distanceKm < 0.1) return "< 0,1 km";
-  return `${distanceKm.toFixed(1).replace(".", ",")} km`;
+  if (distanceKm < 0.1) return "< 0.1 km";
+  return `${distanceKm.toFixed(1)} km`;
 }
 
 export function groupListingsBySeller(listings: NearbyListingItem[]): SellerMapGroup[] {
@@ -248,19 +248,19 @@ export function formatPaymentMethodLabel(method: PaymentMethod): string {
 }
 
 export function formatOrderStatusLabel(status: OrderStatus): string {
-  if (status === "awaiting_seller") return "Menunggu Seller";
-  if (status === "handover_scheduled") return "Titik COD Dijadwalkan";
-  if (status === "completed") return "Selesai";
-  if (status === "disputed") return "Komplain Diajukan";
-  if (status === "refunded") return "Refund Selesai";
-  if (status === "under_review") return "Menunggu Mediasi Admin";
-  return "Dibatalkan";
+  if (status === "awaiting_seller") return "Awaiting Seller";
+  if (status === "handover_scheduled") return "Handover Scheduled";
+  if (status === "completed") return "Completed";
+  if (status === "disputed") return "Dispute Opened";
+  if (status === "refunded") return "Refunded";
+  if (status === "under_review") return "Under Admin Review";
+  return "Cancelled";
 }
 
 export function formatEscrowStatusLabel(status: EscrowStatus): string {
-  if (status === "held") return "Escrow Ditahan Aman";
-  if (status === "released") return "Dana Dicairkan ke Seller";
-  return "Dana Dikembalikan ke Buyer";
+  if (status === "held") return "Simulated Escrow Held";
+  if (status === "released") return "Simulated Escrow Released";
+  return "Simulated Escrow Refunded";
 }
 
 export function isActiveOrderStatus(status: OrderStatus): boolean {

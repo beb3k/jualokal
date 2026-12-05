@@ -10,7 +10,8 @@ import type {
 } from "maplibre-gl";
 import type { FeatureCollection } from "geojson";
 
-import { COD_HANDOVER_MAX_RADIUS_KM } from "@/buyer-domain";
+import { COD_HANDOVER_MAX_RADIUS_KM, formatDistanceKm } from "@/buyer-domain";
+import type { PublicHandoverPlace } from "@/handover-places";
 import { circleRing, type MapPoint } from "@/map-points";
 
 const COD_RADIUS_SOURCE_ID = "seller-cod-radius-2km";
@@ -47,7 +48,7 @@ async function searchNominatim(query: string, signal: AbortSignal): Promise<Sear
   url.searchParams.set("format", "jsonv2");
   url.searchParams.set("countrycodes", "id");
   url.searchParams.set("limit", "6");
-  url.searchParams.set("accept-language", "id,en");
+  url.searchParams.set("accept-language", "en,id");
   url.searchParams.set("q", query);
 
   const response = await fetch(url.toString(), {
@@ -98,19 +99,56 @@ function createCodRadiusGeoJson(center: MapPoint | null): FeatureCollection {
 
 function createPinElement(kind: "home" | "cod-valid" | "cod-invalid" | "cod-readonly") {
   const el = document.createElement("div");
+  const dot = document.createElement("span");
+  dot.className = "seller-anchor-pin-dot";
+  const label = document.createElement("span");
+
   if (kind === "home") {
     el.className = "seller-anchor-pin seller-anchor-pin-public";
-    el.innerHTML = `<span class="seller-anchor-pin-dot"></span><span>Home Anchor (Anda)</span>`;
-    return el;
-  }
-  if (kind === "cod-invalid") {
+    label.textContent = "Home Anchor (private)";
+  } else if (kind === "cod-invalid") {
     el.className = "seller-anchor-pin handover-pin-invalid";
-    el.innerHTML = `<span class="seller-anchor-pin-dot"></span><span>Di luar ${COD_HANDOVER_MAX_RADIUS_KM} km</span>`;
-    return el;
+    label.textContent = `Outside ${COD_HANDOVER_MAX_RADIUS_KM} km limit`;
+  } else if (kind === "cod-valid") {
+    el.className = "seller-anchor-pin seller-anchor-pin-home";
+    label.textContent = "Custom Handover Point";
+  } else {
+    el.className = "seller-anchor-pin seller-anchor-pin-home";
+    label.textContent = "Handover Point";
   }
-  el.className = "seller-anchor-pin seller-anchor-pin-home";
-  el.innerHTML = `<span class="seller-anchor-pin-dot"></span><span>Titik COD</span>`;
+
+  el.append(dot, label);
   return el;
+}
+
+function createPublicPlaceMarkerElement(
+  place: PublicHandoverPlace,
+  isSelected: boolean,
+  onSelect: () => void,
+) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = isSelected ? "handover-place-pin is-selected" : "handover-place-pin";
+  button.dataset.placeId = place.id;
+  button.setAttribute("aria-pressed", String(isSelected));
+  button.setAttribute(
+    "aria-label",
+    `Map place: ${place.name} (${place.categoryLabel}, ${formatDistanceKm(place.distanceKm)})`,
+  );
+
+  const dot = document.createElement("span");
+  dot.className = "handover-place-pin-dot";
+
+  const label = document.createElement("span");
+  label.className = "handover-place-pin-label";
+  label.textContent = isSelected ? `Selected: ${place.name}` : place.name;
+
+  button.append(dot, label);
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    onSelect();
+  });
+  return button;
 }
 
 type HandoverLocationMapProps =
@@ -119,6 +157,9 @@ type HandoverLocationMapProps =
       homeAnchor: MapPoint;
       handoverPoint: MapPoint | null;
       outOfBounds: boolean;
+      publicPlaces?: PublicHandoverPlace[];
+      selectedPlaceId?: string | null;
+      onSelectPublicPlace?: (place: PublicHandoverPlace) => void;
       onPickPoint: (point: MapPoint) => void;
       onSearchSelect: (point: MapPoint, address: string) => void;
     }
@@ -133,15 +174,21 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
   const homeAnchor = isPicker ? props.homeAnchor : null;
   const handoverPoint = props.handoverPoint;
   const outOfBounds = isPicker ? props.outOfBounds : false;
+  const publicPlaces = isPicker ? (props.publicPlaces ?? []) : [];
+  const selectedPlaceId = isPicker ? (props.selectedPlaceId ?? null) : null;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const maplibreRef = useRef<typeof import("maplibre-gl") | null>(null);
   const homeMarkerRef = useRef<MapLibreMarker | null>(null);
   const codMarkerRef = useRef<MapLibreMarker | null>(null);
+  const placeMarkersRef = useRef<MapLibreMarker[]>([]);
 
   const onPickRef = useRef(isPicker ? props.onPickPoint : undefined);
   onPickRef.current = isPicker ? props.onPickPoint : undefined;
+
+  const onSelectPublicPlaceRef = useRef(isPicker ? props.onSelectPublicPlace : undefined);
+  onSelectPublicPlaceRef.current = isPicker ? props.onSelectPublicPlace : undefined;
 
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
@@ -181,11 +228,13 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
         if (searchAbortRef.current !== controller) return;
         setSearchResults(results);
         setResultsOpen(true);
-        if (results.length === 0) setSearchError("Tempat tidak ditemukan. Coba kata kunci lain.");
+        if (results.length === 0) {
+          setSearchError("No places found. Try a different search term or click on the map.");
+        }
       } catch {
         if (searchAbortRef.current !== controller) return;
         setSearchResults([]);
-        setSearchError("Pencarian alamat gagal. Klik langsung di peta untuk memilih titik COD.");
+        setSearchError("Place search failed. Click directly on the map to place a custom pin.");
         setResultsOpen(true);
       } finally {
         window.clearTimeout(timeout);
@@ -217,7 +266,7 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
           container,
           style: OSM_RASTER_STYLE,
           center: [initialCenter.lng, initialCenter.lat],
-          zoom: isPicker ? 13.5 : 15,
+          zoom: isPicker ? 12.8 : 15,
           minZoom: 5,
           maxZoom: 18,
           dragRotate: false,
@@ -277,7 +326,9 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
         resizeObserver.observe(container);
       } catch {
         if (!cancelled) {
-          setMapError("Peta titik COD tidak dapat dimuat di browser ini.");
+          setMapError(
+            "Interactive map could not load in this browser. You can still select a nearby public place or drop a custom pin in the panel.",
+          );
         }
       }
     }
@@ -291,6 +342,8 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
       homeMarkerRef.current = null;
       codMarkerRef.current?.remove();
       codMarkerRef.current = null;
+      for (const marker of placeMarkersRef.current) marker.remove();
+      placeMarkersRef.current = [];
       map?.remove();
       mapRef.current = null;
       maplibreRef.current = null;
@@ -319,10 +372,32 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
       }
     }
 
+    for (const marker of placeMarkersRef.current) marker.remove();
+    placeMarkersRef.current = [];
+
+    let selectedPlaceOnMap: PublicHandoverPlace | null = null;
+    if (isPicker && publicPlaces.length > 0) {
+      for (const place of publicPlaces) {
+        const isSelected = place.id === selectedPlaceId;
+        if (isSelected) selectedPlaceOnMap = place;
+        const element = createPublicPlaceMarkerElement(place, isSelected, () => {
+          setResultsOpen(false);
+          onSelectPublicPlaceRef.current?.(place);
+        });
+        const marker = new maplibre.Marker({
+          element,
+          anchor: "bottom",
+        })
+          .setLngLat([place.point.lng, place.point.lat])
+          .addTo(map);
+        placeMarkersRef.current.push(marker);
+      }
+    }
+
     codMarkerRef.current?.remove();
     codMarkerRef.current = null;
 
-    if (handoverPoint) {
+    if (handoverPoint && !selectedPlaceOnMap) {
       const pinKind = isPicker
         ? outOfBounds
           ? "cod-invalid"
@@ -347,7 +422,14 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
       }
       codMarkerRef.current = marker;
     }
-  }, [isPicker, homeAnchor, handoverPoint, outOfBounds, mapReady]);
+
+    if (isPicker && selectedPlaceOnMap) {
+      const target: [number, number] = [selectedPlaceOnMap.point.lng, selectedPlaceOnMap.point.lat];
+      if (!map.getBounds().contains(target)) {
+        map.easeTo({ center: target, duration: 0 });
+      }
+    }
+  }, [isPicker, homeAnchor, handoverPoint, outOfBounds, publicPlaces, selectedPlaceId, mapReady]);
 
   function selectSearchResult(result: SearchResult) {
     if (!isPicker) return;
@@ -377,7 +459,7 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
                 aria-autocomplete="list"
                 aria-controls="cod-map-search-results"
                 aria-expanded={resultsOpen && (searchResults.length > 0 || searchError !== null)}
-                aria-label="Cari titik pertemuan COD"
+                aria-label="Search public Handover Point"
                 autoComplete="off"
                 className="seller-map-search-input"
                 onChange={(event) => setSearchQuery(event.target.value)}
@@ -389,12 +471,12 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
                     selectSearchResult(searchResults[0]);
                   }
                 }}
-                placeholder="Cari kafe, minimarket, atau titik COD…"
+                placeholder="Search cafe, park, convenience store, or landmark…"
                 role="combobox"
                 type="search"
                 value={searchQuery}
               />
-              {searching ? <span className="seller-map-search-status">Mencari…</span> : null}
+              {searching ? <span className="seller-map-search-status">Searching…</span> : null}
               {resultsOpen && (searchResults.length > 0 || searchError) ? (
                 <ul className="seller-map-search-results" id="cod-map-search-results" role="listbox">
                   {searchResults.map((result) => (
@@ -412,16 +494,17 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
           </div>
 
           <span className="seller-map-hint">
-            Batas COD maks {COD_HANDOVER_MAX_RADIUS_KM} km dari Home Anchor · Klik peta atau cari tempat publik
+            {COD_HANDOVER_MAX_RADIUS_KM} km Seller Convenience Zone · Select a public place or click
+            the map for a custom pin
           </span>
         </>
       ) : (
-        <span className="seller-map-hint">Lokasi Titik COD yang dijadwalkan Seller</span>
+        <span className="seller-map-hint">Scheduled Handover Point</span>
       )}
 
       {!mapReady && !mapError ? (
         <div className="seller-map-loading" role="status">
-          Memuat peta OpenStreetMap…
+          Loading OpenStreetMap…
         </div>
       ) : null}
       {mapError ? (
