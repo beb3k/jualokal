@@ -770,6 +770,14 @@ The message write stores the preview and marks the recipient's conversation unre
 
 The owner confirmed that #74 passed manual testing. Type checking still reports the existing error in `DemoExperience.tsx`.
 
+## 2026-12-05 - Live Firebase class demo
+
+The shared demo uses Firebase Authentication and the default Firestore database in Jakarta. The deployed rules matched the checked-in file byte for byte. The production build and type check passed. [Issue #68](https://github.com/beb3k/jualokal/issues/68)
+
+The project owner confirmed the live walkthrough on a phone and laptop. A new member completed Public Identity, became a Verified Member after Admin approval, and activated selling. Signing in on the second device showed the saved Seller Workspace and masked payout number.
+
+Ten emulator checks passed across phone and desktop for sign-up, verification, Seller Activation, and Firestore privacy. Both homepage registration checks also passed. The broader suite remains red. Its fictional marketplace test expects 25 listings, while the initial Basic Member sees none.
+
 ## Supporting session template
 
 Copy this section for every meaningful supporting Codex task.
