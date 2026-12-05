@@ -21,7 +21,6 @@ export function RegisterForm({ mode }: { mode?: RegistrationMode }) {
   const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const isSellMode = mode === "sell";
   const dashboardHref =
     mode === "sell"
       ? "/dashboard?mode=sell"
@@ -94,11 +93,7 @@ export function RegisterForm({ mode }: { mode?: RegistrationMode }) {
     <Card className="w-full border-primary/10 shadow-xl shadow-primary/5">
       <CardHeader>
         <CardTitle className="font-serif text-2xl tracking-tight">Create your account</CardTitle>
-        <CardDescription>
-          {isSellMode
-            ? "Create your account first. Next, set your Public Identity and activate selling as a Basic Member."
-            : "Create your account, then set your Public Identity to enter immediately as a Basic Member."}
-        </CardDescription>
+        <CardDescription>Create your Jualokal account to get started.</CardDescription>
       </CardHeader>
       <CardContent>
         <Button

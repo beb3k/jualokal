@@ -4,6 +4,9 @@ import { LoginForm } from "@/components/login-form";
 import { getCurrentMember } from "@/utils/auth";
 
 export const Route = createFileRoute("/login")({
+  head: () => ({
+    meta: [{ title: "Sign in · Jualokal" }],
+  }),
   beforeLoad: async () => {
     const member = await getCurrentMember();
     if (member !== null) throw redirect({ to: "/dashboard" });

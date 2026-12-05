@@ -4,6 +4,9 @@ import { RegisterForm, type RegistrationMode } from "@/components/register-form"
 import { getCurrentMember } from "@/utils/auth";
 
 export const Route = createFileRoute("/register")({
+  head: () => ({
+    meta: [{ title: "Register · Jualokal" }],
+  }),
   validateSearch: (search: Record<string, unknown>): { mode?: RegistrationMode } => ({
     mode: search.mode === "sell" ? "sell" : search.mode === "buy" ? "buy" : undefined,
   }),
@@ -16,7 +19,6 @@ export const Route = createFileRoute("/register")({
 
 function RegisterPage() {
   const { mode } = Route.useSearch();
-  const isSellMode = mode === "sell";
 
   return (
     <main className="grid min-h-svh bg-background lg:grid-cols-2">
@@ -36,15 +38,14 @@ function RegisterPage() {
         <div className="absolute -right-24 -top-24 size-96 rounded-full border border-white/15" />
         <div className="absolute -right-4 top-16 size-56 rounded-full border border-dashed border-white/20" />
         <p className="relative text-sm font-semibold uppercase tracking-[0.2em] text-white/60">
-          {isSellMode ? "SELLER REGISTRATION · STEP 1 OF 2" : "BUYER & MEMBER ACCESS"}
+          JUALOKAL MEMBERSHIP
         </p>
         <blockquote className="relative max-w-lg font-serif text-4xl leading-tight tracking-tight">
-          “Join your nearby marketplace without making the neighbourhood public.”
+          “Buy and sell nearby with neighbours you can trust.”
         </blockquote>
         <p className="relative max-w-md text-sm leading-6 text-white/65">
-          {isSellMode
-            ? "Step 1 creates your member account. After setting your Public Identity, Seller Activation opens automatically so you can start listing nearby."
-            : "Account registration starts here. Set your Public Identity next to enter immediately as a Basic Member while listings and precise locations remain private."}
+          Start with one member account. Browse nearby listings or activate selling anytime from
+          the same dashboard.
         </p>
       </aside>
     </main>
