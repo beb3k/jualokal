@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { Camera } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   MAX_PHOTOS,
@@ -86,23 +87,38 @@ export function PhotoUploader({ purpose, listing, ids, onChange, onBusy, disable
   }
 
   return (
-    <fieldset className="seller-field-group" disabled={disabled || busy}>
-      <legend>Photos</legend>
-      <label htmlFor={inputId}>Add photos</label>
-      <input
-        id={inputId}
-        type="file"
-        multiple
-        accept={PHOTO_TYPES.join(",")}
-        disabled={loading || ids.length >= MAX_PHOTOS}
-        onChange={(event) => {
-          const files = Array.from(event.currentTarget.files ?? []);
-          event.currentTarget.value = "";
-          void changePhotos(() => add(files));
-        }}
-      />
-      <p className="seller-helper-text">Choose 1–5 JPEG, PNG, or WebP photos, up to 5 MB each.</p>
-      {purpose === "listing" && <p className="seller-helper-text">We recommend at least 3 photos, including one of the whole item.</p>}
+    <fieldset className="seller-field-group photo-uploader-fieldset" disabled={disabled || busy}>
+      <legend className="photo-uploader-legend">Photos</legend>
+      <div className="photo-uploader-box">
+        <div className="photo-uploader-header">
+          <label className="photo-uploader-label" htmlFor={inputId}>
+            <Camera aria-hidden="true" className="seller-inline-icon" />
+            Add photos
+          </label>
+          <span className="photo-uploader-count">
+            {ids.length} / {MAX_PHOTOS}
+          </span>
+        </div>
+        <input
+          className="photo-uploader-input"
+          id={inputId}
+          type="file"
+          multiple
+          accept={PHOTO_TYPES.join(",")}
+          disabled={loading || ids.length >= MAX_PHOTOS}
+          onChange={(event) => {
+            const files = Array.from(event.currentTarget.files ?? []);
+            event.currentTarget.value = "";
+            void changePhotos(() => add(files));
+          }}
+        />
+        <p className="seller-helper-text">Choose 1–5 JPEG, PNG, or WebP photos, up to 5 MB each.</p>
+        {purpose === "listing" && (
+          <p className="seller-helper-text">
+            We recommend at least 3 photos, including one of the whole item.
+          </p>
+        )}
+      </div>
       {ids.length > MAX_PHOTOS && <p role="alert">This edit includes previously uploaded photos. Remove photos until five or fewer remain.</p>}
       {busy && <p role="status">Updating photos…</p>}
       {error && (

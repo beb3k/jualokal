@@ -1,5 +1,5 @@
 import { MessagesLink } from "./messages-link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   AlertTriangle,
@@ -40,7 +40,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatRupiah } from "@/format";
-import type { MapPoint } from "@/map-points";
+import {
+  fetchNearbyPublicPlaces,
+  HANDOVER_PLACES_TIMEOUT_MS,
+  type HandoverPointSource,
+  type PublicHandoverPlace,
+} from "@/handover-places";
+import { offsetPoint, type MapPoint } from "@/map-points";
 import {
   isValidListingPhotoDataUrl,
   type SellerProfileState,
@@ -60,10 +66,10 @@ const PHOTO_MAX_WIDTH = 800;
 const PHOTO_QUALITY = 0.75;
 
 const ORDER_STEPS = [
-  { step: 1, label: "Menunggu Seller" },
-  { step: 2, label: "Titik COD Dijadwalkan" },
-  { step: 3, label: "Serah-Terima" },
-  { step: 4, label: "Selesai" },
+  { step: 1, label: "Awaiting Seller" },
+  { step: 2, label: "Handover Scheduled" },
+  { step: 3, label: "In-Person Handover" },
+  { step: 4, label: "Completed" },
 ] as const;
 
 function getOrderStepNumber(status: OrderStatus): number {
@@ -75,8 +81,18 @@ function getOrderStepNumber(status: OrderStatus): number {
   return 1;
 }
 
+function defaultHandoverDateWib(defaultTime = "16:00"): string {
+  const now = Date.now();
+  const today = wibDate(now);
+  const candidate = Date.parse(`${today}T${defaultTime}:00+07:00`);
+  if (Number.isFinite(candidate) && candidate > now + 5 * 60_000) {
+    return today;
+  }
+  return wibDate(now + 24 * 60 * 60_000);
+}
+
 function formatCoordsFallback(point: MapPoint) {
-  return `Koordinat ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`;
+  return `Coordinates ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`;
 }
 
 function loadImage(file: File): Promise<HTMLImageElement> {
@@ -89,7 +105,7 @@ function loadImage(file: File): Promise<HTMLImageElement> {
     };
     image.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error("Gambar bukti tidak dapat dibaca."));
+      reject(new Error("Could not read the evidence image."));
     };
     image.src = url;
   });
@@ -97,7 +113,7 @@ function loadImage(file: File): Promise<HTMLImageElement> {
 
 async function compressDisputePhoto(file: File): Promise<string> {
   if (!file.type.startsWith("image/")) {
-    throw new Error("Pilih file gambar (JPG, PNG, atau WebP).");
+    throw new Error("Choose an image file (JPG, PNG, or WebP).");
   }
   const image = await loadImage(file);
   const scale = Math.min(1, PHOTO_MAX_WIDTH / image.naturalWidth);
@@ -108,7 +124,7 @@ async function compressDisputePhoto(file: File): Promise<string> {
   canvas.width = width;
   canvas.height = height;
   const context = canvas.getContext("2d");
-  if (!context) throw new Error("Browser tidak dapat memproses gambar.");
+  if (!context) throw new Error("Browser could not process the image.");
   context.fillStyle = "#ffffff";
   context.fillRect(0, 0, width, height);
   context.drawImage(image, 0, 0, width, height);
@@ -121,7 +137,7 @@ async function compressDisputePhoto(file: File): Promise<string> {
     dataUrl = canvas.toDataURL("image/jpeg", 0.55);
   }
   if (!isValidListingPhotoDataUrl(dataUrl)) {
-    throw new Error("Foto terlalu besar setelah dikompres. Pilih gambar lain.");
+    throw new Error("Photo is still too large after compression. Choose another image.");
   }
   return dataUrl;
 }
@@ -134,7 +150,7 @@ async function reverseGeocodeNominatim(
   url.searchParams.set("format", "jsonv2");
   url.searchParams.set("lat", String(point.lat));
   url.searchParams.set("lon", String(point.lng));
-  url.searchParams.set("accept-language", "id,en");
+  url.searchParams.set("accept-language", "en,id");
 
   const response = await fetch(url.toString(), {
     signal,
@@ -152,7 +168,7 @@ function OrderStepper({ status }: { status: OrderStatus }) {
   const activeStep = getOrderStepNumber(status);
   const isFinished = status === "completed" || status === "refunded";
   return (
-    <ol aria-label="Tahap status pesanan" className="order-stepper">
+    <ol aria-label="Order progress" className="order-stepper">
       {ORDER_STEPS.map((item) => {
         const isDone =
           isFinished ||
@@ -175,7 +191,7 @@ function OrderStepper({ status }: { status: OrderStatus }) {
           >
             <span className="order-step-dot">{isDone ? "✓" : item.step}</span>
             <span className="order-step-label">
-              {item.step === 4 && status === "refunded" ? "Refund" : item.label}
+              {item.step === 4 && status === "refunded" ? "Refunded" : item.label}
             </span>
           </li>
         );
@@ -197,6 +213,8 @@ type OrdersWorkspaceProps = {
   signOutError: string | null;
 };
 
+type PlacesLookupStatus = "idle" | "loading" | "success" | "empty" | "error";
+
 export function OrdersWorkspace({
   publicIdentity,
   seller,
@@ -212,12 +230,19 @@ export function OrdersWorkspace({
   const [roleFilter, setRoleFilter] = useState<"all" | "seller" | "buyer">("all");
   const [refreshing, setRefreshing] = useState(false);
 
-  // Seller COD picker state
+  // Seller Handover Point picker state
   const [acceptingOrderId, setAcceptingOrderId] = useState<string | null>(null);
   const [codPoint, setCodPoint] = useState<MapPoint | null>(null);
+  const [pinSource, setPinSource] = useState<HandoverPointSource>("osm_directory");
+  const [customPickerOpen, setCustomPickerOpen] = useState(false);
+  const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
+  const [publicPlaces, setPublicPlaces] = useState<PublicHandoverPlace[]>([]);
+  const [placesStatus, setPlacesStatus] = useState<PlacesLookupStatus>("idle");
+  const [placesNotice, setPlacesNotice] = useState<string | null>(null);
+
   const [codAddress, setCodAddress] = useState("");
   const [codLandmark, setCodLandmark] = useState("");
-  const [codDate, setCodDate] = useState(() => wibDate(Date.now()));
+  const [codDate, setCodDate] = useState(() => defaultHandoverDateWib("16:00"));
   const [codTime, setCodTime] = useState<string>("16:00");
   const [geocoding, setGeocoding] = useState(false);
   const [geocodeFallbackNotice, setGeocodeFallbackNotice] = useState<string | null>(null);
@@ -245,8 +270,15 @@ export function OrdersWorkspace({
   } | null>(null);
 
   const geocodeAbortRef = useRef<AbortController | null>(null);
+  const placesAbortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => () => geocodeAbortRef.current?.abort(), []);
+  useEffect(
+    () => () => {
+      geocodeAbortRef.current?.abort();
+      placesAbortRef.current?.abort();
+    },
+    [],
+  );
 
   const acceptingOrder =
     orders.find((order) => order.id === acceptingOrderId && order.role === "seller") ?? null;
@@ -266,7 +298,59 @@ export function OrdersWorkspace({
   const codOutOfBounds =
     codDistanceKm !== null && codDistanceKm > COD_HANDOVER_MAX_RADIUS_KM;
 
-  const awaitingHandover = orders.some(order => order.status === "awaiting_seller" || order.status === "handover_scheduled");
+  const loadNearbyPublicPlaces = useCallback(async (anchor: MapPoint) => {
+    placesAbortRef.current?.abort();
+    const controller = new AbortController();
+    placesAbortRef.current = controller;
+    const timeoutId = window.setTimeout(() => controller.abort(), HANDOVER_PLACES_TIMEOUT_MS);
+
+    setPlacesStatus("loading");
+    setPlacesNotice(null);
+
+    try {
+      const places = await fetchNearbyPublicPlaces(anchor, controller.signal);
+      if (placesAbortRef.current !== controller) return;
+
+      if (places.length === 0) {
+        setPublicPlaces([]);
+        setPlacesStatus("empty");
+        setPlacesNotice(
+          `No OpenStreetMap public places were found within ${COD_HANDOVER_MAX_RADIUS_KM} km. Drop a custom public pin with a required landmark, or retry the lookup.`,
+        );
+        setCustomPickerOpen(true);
+        setPinSource("custom_pin");
+        setSelectedPlaceId(null);
+      } else {
+        setPublicPlaces(places);
+        setPlacesStatus("success");
+        setPlacesNotice(null);
+      }
+    } catch {
+      if (placesAbortRef.current !== controller) return;
+      setPublicPlaces([]);
+      setPlacesStatus("error");
+      setPlacesNotice(
+        "Could not load nearby OpenStreetMap public places. Drop a custom public pin with a required landmark, or retry the lookup.",
+      );
+      setCustomPickerOpen(true);
+      setPinSource("custom_pin");
+      setSelectedPlaceId(null);
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!acceptingOrder || !seller.homeAnchor) return;
+    void loadNearbyPublicPlaces(seller.homeAnchor);
+    return () => {
+      placesAbortRef.current?.abort();
+    };
+  }, [acceptingOrder?.id, seller.homeAnchor, loadNearbyPublicPlaces]);
+
+  const awaitingHandover = orders.some(
+    (order) => order.status === "awaiting_seller" || order.status === "handover_scheduled",
+  );
   useEffect(() => {
     if (!awaitingHandover) return;
     let active = true;
@@ -277,7 +361,9 @@ export function OrdersWorkspace({
       try {
         const fresh = await getMyOrders();
         if (active && current === request) onOrdersChange(fresh);
-      } catch { /* Keep the last order list available for a manual refresh. */ }
+      } catch {
+        /* Keep the last order list available for a manual refresh. */
+      }
     }
     const timer = window.setInterval(sync, 5000);
     window.addEventListener("jualokal-orders-changed", sync);
@@ -299,10 +385,19 @@ export function OrdersWorkspace({
   }
 
   function startAcceptCod(order: MarketplaceOrderItem) {
+    geocodeAbortRef.current?.abort();
+    placesAbortRef.current?.abort();
     setAcceptingOrderId(order.id);
     setCodPoint(null);
+    setPinSource("osm_directory");
+    setCustomPickerOpen(false);
+    setSelectedPlaceId(null);
+    setPublicPlaces([]);
+    setPlacesStatus("idle");
+    setPlacesNotice(null);
     setCodAddress("");
     setCodLandmark("");
+    setCodDate(defaultHandoverDateWib("16:00"));
     setCodTime("16:00");
     setGeocodeFallbackNotice(null);
     setAcceptError(null);
@@ -311,11 +406,35 @@ export function OrdersWorkspace({
 
   function closeAcceptCod() {
     geocodeAbortRef.current?.abort();
+    placesAbortRef.current?.abort();
     setAcceptingOrderId(null);
     setAcceptError(null);
   }
 
+  function handleSelectPublicPlace(place: PublicHandoverPlace) {
+    geocodeAbortRef.current?.abort();
+    geocodeAbortRef.current = null;
+    setGeocoding(false);
+    setSelectedPlaceId(place.id);
+    setPinSource("osm_directory");
+    setCustomPickerOpen(false);
+    setCodPoint(place.point);
+    setCodAddress(place.address);
+    setGeocodeFallbackNotice(null);
+    setAcceptError(null);
+  }
+
+  function handleOpenCustomPicker() {
+    setCustomPickerOpen(true);
+    setPinSource("custom_pin");
+    setSelectedPlaceId(null);
+    setAcceptError(null);
+  }
+
   async function handlePickCodPoint(point: MapPoint) {
+    setPinSource("custom_pin");
+    setCustomPickerOpen(true);
+    setSelectedPlaceId(null);
     setCodPoint(point);
     setAcceptError(null);
     setGeocodeFallbackNotice(null);
@@ -334,14 +453,14 @@ export function OrdersWorkspace({
       } else {
         setCodAddress(formatCoordsFallback(point));
         setGeocodeFallbackNotice(
-          "Alamat otomatis tidak ditemukan. Koordinat tetap terekam dan dapat diedit manual.",
+          "Automatic address lookup did not return a street name. Coordinates are saved and you can edit the public location label below.",
         );
       }
     } catch {
       if (controller.signal.aborted && geocodeAbortRef.current !== controller) return;
       setCodAddress(formatCoordsFallback(point));
       setGeocodeFallbackNotice(
-        "Reverse geocoding lambat/gagal. Koordinat tetap terekam — lengkapi alamat manual jika perlu.",
+        "Reverse geocoding timed out or failed. Coordinates are saved — edit the public location label if needed.",
       );
     } finally {
       window.clearTimeout(timeoutId);
@@ -355,10 +474,22 @@ export function OrdersWorkspace({
     geocodeAbortRef.current?.abort();
     geocodeAbortRef.current = null;
     setGeocoding(false);
+    setPinSource("custom_pin");
+    setCustomPickerOpen(true);
+    setSelectedPlaceId(null);
     setCodPoint(point);
     setCodAddress(resolvedAddress);
     setGeocodeFallbackNotice(null);
     setAcceptError(null);
+  }
+
+  function handleDropCustomPinNearZone() {
+    if (!seller.homeAnchor) return;
+    const nearbyCustomPoint = offsetPoint(seller.homeAnchor, 45, 0.35);
+    void handlePickCodPoint({
+      lat: Number(nearbyCustomPoint.lat.toFixed(6)),
+      lng: Number(nearbyCustomPoint.lng.toFixed(6)),
+    });
   }
 
   async function copyText(id: string, text: string) {
@@ -381,18 +512,22 @@ export function OrdersWorkspace({
 
     if (!seller.homeAnchor) {
       setAcceptError(
-        "Home Anchor Anda belum disetel. Buka Mode Seller untuk menyimpan Home Anchor terlebih dahulu.",
+        "Seller Home Anchor is not saved. Open Seller Mode to set your Home Anchor first.",
       );
       return;
     }
     if (!codPoint) {
-      setAcceptError("Klik peta atau cari tempat publik untuk menaruh titik COD.");
+      setAcceptError("Select a nearby public place or drop a custom public pin first.");
       return;
     }
     if (codOutOfBounds) {
       setAcceptError(
-        `Titik COD berada di luar batas ${COD_HANDOVER_MAX_RADIUS_KM} km dari Home Anchor Anda.`,
+        `Handover Point is outside the ${COD_HANDOVER_MAX_RADIUS_KM} km Seller Convenience Zone.`,
       );
+      return;
+    }
+    if (pinSource === "custom_pin" && codLandmark.trim().length < 3) {
+      setAcceptError("Add a landmark note (at least 3 characters) for a custom public pin.");
       return;
     }
 
@@ -403,6 +538,7 @@ export function OrdersWorkspace({
         data: {
           orderId: acceptingOrder.id,
           handoverPoint: codPoint,
+          handoverPointSource: pinSource,
           handoverAddress: effectiveAddress,
           handoverLandmark: codLandmark.trim() || null,
           handoverDate: codDate,
@@ -420,10 +556,14 @@ export function OrdersWorkspace({
       setAcceptingOrderId(null);
       setOrderNotice({
         kind: "success",
-        text: `Titik COD untuk "${result.order.listingSnapshot.title}" berhasil dijadwalkan pukul ${result.order.handoverTime} WIB.`,
+        text: `Handover Point scheduled for "${result.order.listingSnapshot.title}" on ${result.order.handoverDate ?? codDate} at ${result.order.handoverTime} WIB.`,
       });
-    } catch {
-      setAcceptError("Gagal menjadwalkan titik COD. Coba lagi.");
+    } catch (error) {
+      setAcceptError(
+        error instanceof Error
+          ? error.message
+          : "Could not save the Handover Point schedule. Please try again.",
+      );
     } finally {
       setSubmittingAccept(false);
     }
@@ -447,12 +587,12 @@ export function OrdersWorkspace({
       if (complainingOrderId === order.id) setComplainingOrderId(null);
       setOrderNotice({
         kind: "success",
-        text: `Transaksi selesai! Dana Escrow dicairkan ke Seller ${result.order.counterpartyName} (Member Tier: ${formatMemberTierLabel(result.sellerNextTier)}, ${result.sellerHandoverCount} serah-terima berhasil).`,
+        text: `Transaction completed. Simulated Escrow released to Seller ${result.order.counterpartyName} (Member Tier: ${formatMemberTierLabel(result.sellerNextTier)}, ${result.sellerHandoverCount} successful handovers).`,
       });
     } catch {
       setOrderNotice({
         kind: "error",
-        text: "Konfirmasi penerimaan barang gagal diproses. Coba lagi.",
+        text: "Could not confirm receipt. Please try again.",
       });
     } finally {
       setConfirmingOrderId(null);
@@ -476,7 +616,7 @@ export function OrdersWorkspace({
       setDisputePhotoUrl(await compressDisputePhoto(file));
     } catch (error) {
       setDisputePhotoUrl(null);
-      setDisputePhotoError(error instanceof Error ? error.message : "Foto gagal diproses.");
+      setDisputePhotoError(error instanceof Error ? error.message : "Could not process photo.");
     } finally {
       setDisputePhotoProcessing(false);
       if (disputePhotoInputRef.current) disputePhotoInputRef.current.value = "";
@@ -508,10 +648,10 @@ export function OrdersWorkspace({
       setDisputePhotoUrl(null);
       setOrderNotice({
         kind: "success",
-        text: "Komplain berhasil dikirim. Dana Escrow dibekukan sementara menunggu respon Seller.",
+        text: "Dispute submitted. Simulated Escrow remains held while the Seller responds.",
       });
     } catch {
-      setOrderNotice({ kind: "error", text: "Komplain gagal dikirim. Coba lagi." });
+      setOrderNotice({ kind: "error", text: "Could not submit dispute. Please try again." });
     } finally {
       setSubmittingComplaint(false);
     }
@@ -531,10 +671,10 @@ export function OrdersWorkspace({
       );
       setOrderNotice({
         kind: "success",
-        text: `Refund disetujui! Dana dikembalikan ke Buyer dan "${result.order.listingSnapshot.title}" aktif kembali untuk dijual.`,
+        text: `Refund approved. Simulated Escrow was refunded to the Buyer and "${result.order.listingSnapshot.title}" returned to sale.`,
       });
     } catch {
-      setOrderNotice({ kind: "error", text: "Refund gagal diproses. Coba lagi." });
+      setOrderNotice({ kind: "error", text: "Could not process refund. Please try again." });
     } finally {
       setResolvingDisputeOrderId(null);
     }
@@ -554,14 +694,19 @@ export function OrdersWorkspace({
       );
       setOrderNotice({
         kind: "success",
-        text: "Komplain dieskalasi ke tim mediasi Jualokal. Dana Escrow tetap dibekukan hingga mediasi selesai.",
+        text: "Dispute escalated for Jualokal review. Simulated Escrow remains held until resolution.",
       });
     } catch {
-      setOrderNotice({ kind: "error", text: "Eskalasi komplain gagal diproses. Coba lagi." });
+      setOrderNotice({ kind: "error", text: "Could not escalate dispute. Please try again." });
     } finally {
       setResolvingDisputeOrderId(null);
     }
   }
+
+  const selectedPlace =
+    selectedPlaceId !== null
+      ? publicPlaces.find((place) => place.id === selectedPlaceId) ?? null
+      : null;
 
   return (
     <div className="seller-workspace-shell orders-workspace-shell">
@@ -573,7 +718,7 @@ export function OrdersWorkspace({
             </span>
             <span>jualokal</span>
           </div>
-          <span className="seller-ws-badge">Orders & COD Handover</span>
+          <span className="seller-ws-badge">Orders & Handover</span>
         </div>
 
         <div className="seller-ws-header-end">
@@ -585,7 +730,7 @@ export function OrdersWorkspace({
               type="button"
             >
               <Store aria-hidden="true" className="size-4" />
-              Mode Seller
+              Seller Mode
             </button>
           ) : null}
 
@@ -595,7 +740,7 @@ export function OrdersWorkspace({
             type="button"
           >
             <ShoppingBag aria-hidden="true" className="size-4" />
-            Mode Buyer
+            Buyer Mode
           </button>
 
           <button
@@ -603,7 +748,7 @@ export function OrdersWorkspace({
             onClick={onOpenProfile}
             type="button"
           >
-            Profil Member
+            Member Profile
           </button>
 
           <span className="seller-ws-identity">{publicIdentity}</span>
@@ -627,11 +772,11 @@ export function OrdersWorkspace({
 
       {acceptingOrder ? (
         <main
-          aria-label={`Pilih Titik COD ${COD_HANDOVER_MAX_RADIUS_KM} km`}
+          aria-label={`Choose Handover Point within ${COD_HANDOVER_MAX_RADIUS_KM} km`}
           className="seller-workspace-main"
         >
           <section
-            aria-label={`Peta Penentuan Titik COD ${COD_HANDOVER_MAX_RADIUS_KM} km`}
+            aria-label={`Handover Point Map (${COD_HANDOVER_MAX_RADIUS_KM} km Seller Convenience Zone)`}
             className="seller-map-section"
           >
             {seller.homeAnchor ? (
@@ -641,14 +786,20 @@ export function OrdersWorkspace({
                 mode="seller-picker"
                 onPickPoint={(point) => void handlePickCodPoint(point)}
                 onSearchSelect={handleCodSearchSelect}
+                onSelectPublicPlace={handleSelectPublicPlace}
                 outOfBounds={codOutOfBounds}
+                publicPlaces={publicPlaces}
+                selectedPlaceId={selectedPlaceId}
               />
             ) : (
               <div className="handover-missing-anchor">
-                <p>Home Anchor belum disetel. Atur Home Anchor di Mode Seller terlebih dahulu.</p>
+                <p>
+                  Your private Home Anchor is not saved yet. Set your Home Anchor in Seller Mode
+                  first.
+                </p>
                 {onOpenSellerMode ? (
                   <Button onClick={onOpenSellerMode} type="button">
-                    Buka Mode Seller
+                    Open Seller Mode
                   </Button>
                 ) : null}
               </div>
@@ -659,21 +810,156 @@ export function OrdersWorkspace({
             <section className="seller-panel-card">
               <button className="buyer-back-btn" onClick={closeAcceptCod} type="button">
                 <ArrowLeft aria-hidden="true" className="size-4" />
-                Kembali ke Daftar Orders
+                Back to Orders
               </button>
 
               <div>
                 <p className="eyebrow">
-                  Accept Pesanan · Peta COD {COD_HANDOVER_MAX_RADIUS_KM} km
+                  Choose Handover Point · {COD_HANDOVER_MAX_RADIUS_KM} km Seller Convenience Zone
                 </p>
                 <h1>{acceptingOrder.listingSnapshot.title}</h1>
                 <p className="seller-helper-text">
-                  Pembeli: <strong>{acceptingOrder.counterpartyName}</strong> ·{" "}
+                  Buyer: <strong>{acceptingOrder.counterpartyName}</strong> ·{" "}
                   <strong>{formatRupiah(acceptingOrder.listingSnapshot.priceIdr)}</strong>
                 </p>
               </div>
 
               <OrderStepper status={acceptingOrder.status} />
+
+              {seller.homeAnchor ? (
+                <section aria-label="Nearby public places" className="handover-places-section">
+                  <div className="handover-places-header">
+                    <div>
+                      <p className="handover-places-title">Nearby public places (OpenStreetMap)</p>
+                      <p className="seller-helper-text">
+                        Select a public place from the map or list inside your{" "}
+                        {COD_HANDOVER_MAX_RADIUS_KM} km Seller Convenience Zone, or switch to a
+                        custom public pin. Your Home Anchor stays private.
+                      </p>
+                    </div>
+                    <div className="handover-places-actions">
+                      <button
+                        className="seller-copy-btn"
+                        disabled={placesStatus === "loading"}
+                        onClick={() =>
+                          seller.homeAnchor && void loadNearbyPublicPlaces(seller.homeAnchor)
+                        }
+                        type="button"
+                      >
+                        <RefreshCw aria-hidden="true" className="seller-inline-icon" />
+                        {placesStatus === "loading"
+                          ? "Loading…"
+                          : placesStatus === "error" || placesStatus === "empty"
+                            ? "Retry place lookup"
+                            : "Refresh places"}
+                      </button>
+                      <button
+                        aria-pressed={customPickerOpen || pinSource === "custom_pin"}
+                        className={
+                          customPickerOpen || pinSource === "custom_pin"
+                            ? "seller-copy-btn is-active"
+                            : "seller-copy-btn"
+                        }
+                        onClick={handleOpenCustomPicker}
+                        type="button"
+                      >
+                        <MapPin aria-hidden="true" className="seller-inline-icon" />
+                        Use custom public pin
+                      </button>
+                    </div>
+                  </div>
+
+                  {placesStatus === "loading" ? (
+                    <p className="seller-helper-text" role="status">
+                      Loading nearby OpenStreetMap public places within{" "}
+                      {COD_HANDOVER_MAX_RADIUS_KM} km…
+                    </p>
+                  ) : null}
+
+                  {placesNotice ? (
+                    <div
+                      className={
+                        placesStatus === "error"
+                          ? "handover-places-notice is-error"
+                          : "handover-places-notice"
+                      }
+                      role={placesStatus === "error" ? "alert" : "status"}
+                    >
+                      <p>{placesNotice}</p>
+                      <Button
+                        disabled={placesStatus === "loading"}
+                        onClick={() =>
+                          seller.homeAnchor && void loadNearbyPublicPlaces(seller.homeAnchor)
+                        }
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        <RefreshCw aria-hidden="true" className="size-3.5" />
+                        Retry lookup
+                      </Button>
+                    </div>
+                  ) : null}
+
+                  {publicPlaces.length > 0 ? (
+                    <ul className="handover-places-list">
+                      {publicPlaces.map((place) => {
+                        const isSelected = selectedPlaceId === place.id;
+                        return (
+                          <li key={place.id}>
+                            <button
+                              aria-pressed={isSelected}
+                              className={
+                                isSelected
+                                  ? "handover-place-option is-selected"
+                                  : "handover-place-option"
+                              }
+                              onClick={() => handleSelectPublicPlace(place)}
+                              type="button"
+                            >
+                              <div className="handover-place-option-top">
+                                <strong>{place.name}</strong>
+                                <span className="handover-place-distance">
+                                  {formatDistanceKm(place.distanceKm)}
+                                </span>
+                              </div>
+                              <span className="handover-place-meta">
+                                {place.categoryLabel} · {place.address}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : null}
+
+                  {customPickerOpen || pinSource === "custom_pin" ? (
+                    <div
+                      aria-label="Custom public pin picker"
+                      className="handover-custom-picker-box"
+                      role="region"
+                    >
+                      <p className="handover-custom-picker-title">Custom public pin</p>
+                      <p className="seller-helper-text">
+                        Click the map inside your {COD_HANDOVER_MAX_RADIUS_KM} km zone, use the map
+                        search bar, or drop a starting pin below. A landmark note is required so the
+                        buyer knows where to meet.
+                      </p>
+                      <div className="handover-custom-picker-actions">
+                        <Button
+                          onClick={handleDropCustomPinNearZone}
+                          size="sm"
+                          type="button"
+                          variant="outline"
+                        >
+                          <MapPin aria-hidden="true" className="size-3.5" />
+                          Place custom pin inside 2 km zone
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                </section>
+              ) : null}
 
               {codDistanceKm !== null ? (
                 <div
@@ -687,21 +973,23 @@ export function OrdersWorkspace({
                   <MapPin aria-hidden="true" className="size-4" />
                   <span>
                     {codOutOfBounds
-                      ? `${formatDistanceKm(codDistanceKm)} dari lokasimu · Melebihi batas maksimal ${COD_HANDOVER_MAX_RADIUS_KM} km`
-                      : `${formatDistanceKm(codDistanceKm)} dari lokasimu · Dalam batas ${COD_HANDOVER_MAX_RADIUS_KM} km`}
+                      ? `${formatDistanceKm(codDistanceKm)} from your Home Anchor · Outside the ${COD_HANDOVER_MAX_RADIUS_KM} km limit`
+                      : selectedPlace
+                        ? `${selectedPlace.name} · ${formatDistanceKm(codDistanceKm)} from your Home Anchor · Within ${COD_HANDOVER_MAX_RADIUS_KM} km`
+                        : `Custom public pin · ${formatDistanceKm(codDistanceKm)} from your Home Anchor · Within ${COD_HANDOVER_MAX_RADIUS_KM} km`}
                   </span>
                 </div>
               ) : (
                 <p className="seller-helper-text">
-                  Klik peta atau gunakan kotak pencarian di sebelah kiri untuk memilih titik COD
-                  publik dalam radius {COD_HANDOVER_MAX_RADIUS_KM} km dari Home Anchor Anda.
+                  Choose a nearby public place above or drop a custom public pin inside your{" "}
+                  {COD_HANDOVER_MAX_RADIUS_KM} km Seller Convenience Zone.
                 </p>
               )}
 
-              <form className="seller-location-form" onSubmit={handleSubmitAcceptCod}>
+              <form className="seller-location-form" noValidate onSubmit={handleSubmitAcceptCod}>
                 <div className="seller-field-group">
                   <div className="seller-field-header">
-                    <Label htmlFor="cod-address">Alamat Lengkap Titik COD</Label>
+                    <Label htmlFor="cod-address">Public Handover Point label</Label>
                     <button
                       className="seller-copy-btn"
                       disabled={!codAddress.trim() && !codPoint}
@@ -715,7 +1003,7 @@ export function OrdersWorkspace({
                     >
                       {copiedId === "cod-draft" ? (
                         <>
-                          <Check aria-hidden="true" className="seller-inline-icon" /> Tersalin
+                          <Check aria-hidden="true" className="seller-inline-icon" /> Copied
                         </>
                       ) : (
                         <>
@@ -730,8 +1018,8 @@ export function OrdersWorkspace({
                     onChange={(event) => setCodAddress(event.target.value)}
                     placeholder={
                       geocoding
-                        ? "Mengambil alamat dari OpenStreetMap…"
-                        : "Alamat titik COD akan terisi otomatis saat Anda klik peta, atau ketik manual"
+                        ? "Resolving public location label from OpenStreetMap…"
+                        : "Filled automatically when you select a public place or drop a pin"
                     }
                     rows={2}
                     value={codAddress}
@@ -744,21 +1032,34 @@ export function OrdersWorkspace({
                 </div>
 
                 <div className="seller-field-group">
-                  <Label htmlFor="cod-landmark">Catatan Patokan (opsional)</Label>
+                  <Label htmlFor="cod-landmark">
+                    {pinSource === "custom_pin"
+                      ? "Landmark note (required for custom pin)"
+                      : "Landmark note (optional)"}
+                  </Label>
                   <Input
+                    aria-required={pinSource === "custom_pin"}
                     id="cod-landmark"
                     maxLength={200}
                     onChange={(event) => setCodLandmark(event.target.value)}
-                    placeholder="Misal: Depan Indomaret / meja luar kafe"
+                    placeholder="e.g. Main park gate near the fountain"
+                    required={pinSource === "custom_pin"}
                     value={codLandmark}
                   />
                 </div>
 
                 <div className="seller-field-group">
-                  <Label htmlFor="cod-date">Handover date (Bandung)</Label>
-                  <Input id="cod-date" type="date" min={wibDate(Date.now())} value={codDate} required onChange={event => setCodDate(event.target.value)} />
+                  <Label htmlFor="cod-date">Handover date (WIB)</Label>
+                  <Input
+                    id="cod-date"
+                    min={wibDate(Date.now())}
+                    onChange={(event) => setCodDate(event.target.value)}
+                    required
+                    type="date"
+                    value={codDate}
+                  />
                   <Label htmlFor="cod-time">
-                    <Clock aria-hidden="true" className="seller-inline-icon" /> Jam Ketemuan (WIB)
+                    <Clock aria-hidden="true" className="seller-inline-icon" /> Handover time (WIB)
                   </Label>
                   <select
                     className="seller-select"
@@ -775,7 +1076,8 @@ export function OrdersWorkspace({
                   <div className="seller-privacy-banner">
                     <ShieldCheck aria-hidden="true" className="seller-inline-icon" />
                     <p>
-                      Demi keamanan bersama, jadwal COD hanya tersedia hingga pukul 18:00 WIB.
+                      The buyer receives only the chosen Handover Point and landmark. Your Home
+                      Anchor and 2 km convenience zone are never shared.
                     </p>
                   </div>
                 </div>
@@ -796,8 +1098,8 @@ export function OrdersWorkspace({
                     type="submit"
                   >
                     {submittingAccept
-                      ? "Menyimpan jadwal COD…"
-                      : "Konfirmasi & Jadwalkan Titik COD"}
+                      ? "Saving Handover Point…"
+                      : "Confirm & Schedule Handover"}
                   </Button>
                   <Button
                     className="w-full"
@@ -806,7 +1108,7 @@ export function OrdersWorkspace({
                     type="button"
                     variant="outline"
                   >
-                    Batal
+                    Cancel
                   </Button>
                 </div>
               </form>
@@ -814,11 +1116,11 @@ export function OrdersWorkspace({
           </div>
         </main>
       ) : (
-        <main aria-label="Daftar Orders" className="orders-page-main">
+        <main aria-label="Orders" className="orders-page-main">
           <div className="orders-page-header">
             <div>
-              <p className="eyebrow">Transaksi, Chat & Serah-Terima COD</p>
-              <h1>Daftar Orders ({orders.length})</h1>
+              <p className="eyebrow">Transactions, Chat & Handover</p>
+              <h1>Orders ({orders.length})</h1>
             </div>
             <div className="orders-page-controls">
               <div className="orders-filter-tabs" role="tablist">
@@ -831,7 +1133,7 @@ export function OrdersWorkspace({
                   role="tab"
                   type="button"
                 >
-                  Semua ({orders.length})
+                  All ({orders.length})
                 </button>
                 <button
                   aria-selected={roleFilter === "seller"}
@@ -842,7 +1144,7 @@ export function OrdersWorkspace({
                   role="tab"
                   type="button"
                 >
-                  Pesanan Masuk
+                  Incoming Orders
                   {incomingSellerCount > 0 ? (
                     <span className="buyer-order-badge">{incomingSellerCount}</span>
                   ) : null}
@@ -856,7 +1158,7 @@ export function OrdersWorkspace({
                   role="tab"
                   type="button"
                 >
-                  Pembelian Saya
+                  My Purchases
                 </button>
               </div>
               <button
@@ -866,7 +1168,7 @@ export function OrdersWorkspace({
                 type="button"
               >
                 <RefreshCw aria-hidden="true" className="seller-inline-icon" />
-                {refreshing ? "Memuat…" : "Refresh"}
+                {refreshing ? "Loading…" : "Refresh"}
               </button>
             </div>
           </div>
@@ -887,7 +1189,7 @@ export function OrdersWorkspace({
           {filteredOrders.length === 0 ? (
             <section className="seller-panel-card">
               <div className="seller-empty-listings">
-                <p>Belum ada pesanan pada tab ini.</p>
+                <p>No orders in this tab yet.</p>
               </div>
             </section>
           ) : (
@@ -899,21 +1201,19 @@ export function OrdersWorkspace({
                       <div className="seller-listing-thumb">
                         {order.listingSnapshot.photoDataUrl ? (
                           <img
-                            alt={`Foto ${order.listingSnapshot.title}`}
+                            alt={`Photo of ${order.listingSnapshot.title}`}
                             src={order.listingSnapshot.photoDataUrl}
                           />
                         ) : (
                           <span aria-hidden="true">
-                            <ImageIcon className="seller-inline-icon" /> Tanpa foto
+                            <ImageIcon className="seller-inline-icon" /> No photo
                           </span>
                         )}
                       </div>
                       <div className="seller-listing-body">
                         <div className="seller-listing-topline">
                           <Badge>
-                            {order.role === "seller"
-                              ? "Pesanan Masuk (Seller)"
-                              : "Pembelian (Buyer)"}
+                            {order.role === "seller" ? "Incoming Order (Seller)" : "Purchase (Buyer)"}
                           </Badge>
                           <span
                             className={
@@ -932,7 +1232,7 @@ export function OrdersWorkspace({
                           {formatRupiah(order.listingSnapshot.priceIdr)}
                         </p>
                         <p className="seller-helper-text">
-                          {order.role === "seller" ? "Pembeli" : "Penjual"}:{" "}
+                          {order.role === "seller" ? "Buyer" : "Seller"}:{" "}
                           <strong>{order.counterpartyName}</strong> ·{" "}
                           {formatPaymentMethodLabel(order.paymentMethod)}
                         </p>
@@ -946,24 +1246,34 @@ export function OrdersWorkspace({
 
                   {order.status === "cancelled" ? (
                     <div className="seller-privacy-banner">
-                      <p>{order.cancelledByBuyerBlock ? "Order cancelled after buyer contact block. Escrow refunded. The listing returned to sale." : "Order cancelled."}
+                      <p>
+                        {order.cancelledByBuyerBlock
+                          ? "Order cancelled after buyer contact block. Escrow refunded. The listing returned to sale."
+                          : "Order cancelled."}
                         {order.strikeExpiresMs && order.role === "buyer" && (
-                          <> Your Reliability Strike {order.strikeExpiresMs > Date.now() ? "expires" : "expired"} on {new Date(order.strikeExpiresMs).toLocaleDateString("en-GB")}.</>
+                          <>
+                            {" "}
+                            Your Reliability Strike{" "}
+                            {order.strikeExpiresMs > Date.now() ? "expires" : "expired"} on{" "}
+                            {new Date(order.strikeExpiresMs).toLocaleDateString("en-GB")}.
+                          </>
                         )}
                       </p>
                     </div>
-                  ) : <OrderStepper status={order.status} />}
+                  ) : (
+                    <OrderStepper status={order.status} />
+                  )}
 
-                  {/* Seller POV: Accept & Pilih Titik COD */}
+                  {/* Seller POV: Choose Handover Point & Schedule */}
                   {order.role === "seller" && order.status === "awaiting_seller" ? (
                     <div className="order-action-box">
                       <p className="seller-helper-text">
-                        Dana pembeli sudah ditahan di Escrow. Terima pesanan ini dan tentukan titik
-                        pertemuan COD dalam radius maksimal {COD_HANDOVER_MAX_RADIUS_KM} km dari
-                        Home Anchor Anda (maksimal pukul 18:00 WIB).
+                        Buyer funds are held in simulated Escrow. Choose a nearby public Handover
+                        Point within {COD_HANDOVER_MAX_RADIUS_KM} km of your Home Anchor and
+                        schedule the handover.
                       </p>
                       <Button onClick={() => startAcceptCod(order)} size="lg" type="button">
-                        Accept & Pilih Titik COD
+                        Choose Handover Point & Schedule
                       </Button>
                     </div>
                   ) : null}
@@ -972,14 +1282,13 @@ export function OrdersWorkspace({
                   {order.role === "buyer" && order.status === "awaiting_seller" ? (
                     <div className="order-info-box">
                       <p className="seller-helper-text">
-                        Menunggu Seller <strong>{order.counterpartyName}</strong> menerima pesanan
-                        dan menentukan titik pertemuan COD (maks {COD_HANDOVER_MAX_RADIUS_KM} km,
-                        sebelum pukul 18:00 WIB).
+                        Waiting for Seller <strong>{order.counterpartyName}</strong> to choose a
+                        public Handover Point and schedule the handover.
                       </p>
                     </div>
                   ) : null}
 
-                  {/* Scheduled COD view */}
+                  {/* Scheduled Handover view */}
                   {order.status === "handover_scheduled" && order.handoverPoint ? (
                     <div className="order-handover-section">
                       {order.role === "buyer" ? (
@@ -991,7 +1300,7 @@ export function OrdersWorkspace({
 
                       <div className="order-handover-details">
                         <div className="seller-field-header">
-                          <p className="eyebrow">Detail Titik Pertemuan COD</p>
+                          <p className="eyebrow">Scheduled Handover Point</p>
                           {order.handoverAddress ? (
                             <button
                               className="seller-copy-btn"
@@ -1008,12 +1317,12 @@ export function OrdersWorkspace({
                               {copiedId === order.id ? (
                                 <>
                                   <Check aria-hidden="true" className="seller-inline-icon" />{" "}
-                                  Tersalin
+                                  Copied
                                 </>
                               ) : (
                                 <>
                                   <Copy aria-hidden="true" className="seller-inline-icon" /> Copy
-                                  Alamat
+                                  location
                                 </>
                               )}
                             </button>
@@ -1026,22 +1335,23 @@ export function OrdersWorkspace({
                         </p>
                         {order.handoverLandmark ? (
                           <p className="seller-helper-text">
-                            <strong>Patokan:</strong> {order.handoverLandmark}
+                            <strong>Landmark:</strong> {order.handoverLandmark}
                           </p>
                         ) : null}
                         {order.handoverTime ? (
                           <p className="order-handover-time">
-                            <Clock aria-hidden="true" className="seller-inline-icon" /> Jadwal:{" "}
-                            <strong>{order.handoverDate} {order.handoverTime} WIB</strong>
+                            <Clock aria-hidden="true" className="seller-inline-icon" /> Schedule:{" "}
+                            <strong>
+                              {order.handoverDate} {order.handoverTime} WIB
+                            </strong>
                           </p>
                         ) : null}
 
                         {order.role === "buyer" ? (
                           <div className="order-buyer-confirm-box">
                             <p className="seller-helper-text">
-                              Pastikan Anda sudah memeriksa barang secara langsung saat ketemuan.
-                              Konfirmasi ini mencairkan dana Escrow ke Seller, atau ajukan komplain
-                              jika ada kendala.
+                              Inspect the item in person against the Purchase Snapshot before
+                              confirming receipt, or open a dispute if there is a Material Mismatch.
                             </p>
                             <div className="order-buyer-actions-row">
                               <Button
@@ -1052,8 +1362,8 @@ export function OrdersWorkspace({
                               >
                                 <CheckCircle2 aria-hidden="true" className="size-4" />
                                 {confirmingOrderId === order.id
-                                  ? "Menyelesaikan transaksi…"
-                                  : "Barang Diterima & Puas"}
+                                  ? "Completing transaction…"
+                                  : "Confirm Item Received"}
                               </Button>
 
                               <Button
@@ -1070,8 +1380,8 @@ export function OrdersWorkspace({
                               >
                                 <AlertTriangle aria-hidden="true" className="size-4" />
                                 {complainingOrderId === order.id
-                                  ? "Tutup Form Komplain"
-                                  : "Ajukan Komplain"}
+                                  ? "Close Dispute Form"
+                                  : "Open Dispute"}
                               </Button>
                             </div>
 
@@ -1080,11 +1390,11 @@ export function OrdersWorkspace({
                                 className="order-complaint-form"
                                 onSubmit={(event) => void handleSubmitComplaint(event, order.id)}
                               >
-                                <p className="eyebrow">Form Komplain & Pembekuan Escrow</p>
+                                <p className="eyebrow">Dispute & Escrow Hold Form</p>
 
                                 <div className="seller-field-group">
                                   <Label htmlFor={`dispute-reason-${order.id}`}>
-                                    Alasan Komplain
+                                    Dispute reason
                                   </Label>
                                   <select
                                     className="seller-select"
@@ -1103,16 +1413,14 @@ export function OrdersWorkspace({
                                 </div>
 
                                 <div className="seller-field-group">
-                                  <Label htmlFor={`dispute-note-${order.id}`}>
-                                    Catatan Singkat
-                                  </Label>
+                                  <Label htmlFor={`dispute-note-${order.id}`}>Details</Label>
                                   <textarea
                                     className="seller-textarea"
                                     id={`dispute-note-${order.id}`}
                                     maxLength={600}
                                     minLength={5}
                                     onChange={(event) => setDisputeNote(event.target.value)}
-                                    placeholder="Jelaskan kendala secara jelas (misal: cacat tidak disebutkan atau Seller tidak datang)."
+                                    placeholder="Describe the issue clearly (e.g. undisclosed defect or missing item)."
                                     required
                                     rows={3}
                                     value={disputeNote}
@@ -1121,19 +1429,19 @@ export function OrdersWorkspace({
 
                                 <div className="seller-field-group">
                                   <Label htmlFor={`dispute-photo-${order.id}`}>
-                                    Foto Bukti (opsional)
+                                    Evidence photo (optional)
                                   </Label>
                                   <div className="seller-photo-field">
                                     <div className="seller-photo-preview">
                                       {disputePhotoUrl ? (
-                                        <img alt="Preview foto bukti" src={disputePhotoUrl} />
+                                        <img alt="Evidence photo preview" src={disputePhotoUrl} />
                                       ) : (
                                         <span>
                                           <ImageIcon
                                             aria-hidden="true"
                                             className="seller-inline-icon"
                                           />
-                                          {disputePhotoProcessing ? "Memproses…" : "Opsional"}
+                                          {disputePhotoProcessing ? "Processing…" : "Optional"}
                                         </span>
                                       )}
                                     </div>
@@ -1156,7 +1464,9 @@ export function OrdersWorkspace({
                                         variant="outline"
                                       >
                                         <Camera aria-hidden="true" className="size-4" />
-                                        {disputePhotoUrl ? "Ganti Foto Bukti" : "Upload Foto Bukti"}
+                                        {disputePhotoUrl
+                                          ? "Replace Evidence Photo"
+                                          : "Upload Evidence Photo"}
                                       </Button>
                                       {disputePhotoUrl ? (
                                         <button
@@ -1164,7 +1474,7 @@ export function OrdersWorkspace({
                                           onClick={() => setDisputePhotoUrl(null)}
                                           type="button"
                                         >
-                                          Hapus foto
+                                          Remove photo
                                         </button>
                                       ) : null}
                                     </div>
@@ -1182,8 +1492,8 @@ export function OrdersWorkspace({
                                     type="submit"
                                   >
                                     {submittingComplaint
-                                      ? "Mengirim komplain…"
-                                      : "Kirim Komplain & Bekukan Escrow"}
+                                      ? "Submitting dispute…"
+                                      : "Submit Dispute & Hold Escrow"}
                                   </Button>
                                   <Button
                                     disabled={submittingComplaint}
@@ -1191,7 +1501,7 @@ export function OrdersWorkspace({
                                     type="button"
                                     variant="outline"
                                   >
-                                    Batal
+                                    Cancel
                                   </Button>
                                 </div>
                               </form>
@@ -1199,42 +1509,41 @@ export function OrdersWorkspace({
                           </div>
                         ) : (
                           <p className="seller-helper-text">
-                            Menunggu pembeli <strong>{order.counterpartyName}</strong>{" "}
-                            mengonfirmasi <strong>Barang Diterima & Puas</strong> setelah
-                            serah-terima untuk mencairkan dana Escrow.
+                            Waiting for Buyer <strong>{order.counterpartyName}</strong> to inspect
+                            and confirm receipt at handover.
                           </p>
                         )}
                       </div>
                     </div>
                   ) : null}
 
-                  {/* Disputed status banner (Seller gets Approve Refund / Escalate; Buyer sees frozen status) */}
+                  {/* Disputed status banner */}
                   {order.status === "disputed" ? (
                     <div className="order-dispute-banner" role="alert">
                       <div className="order-dispute-header">
                         <AlertTriangle aria-hidden="true" className="size-5" />
                         <div>
                           <strong>
-                            Komplain Diajukan · Dana Escrow Dibekukan (
-                            {order.disputeReason ?? "Komplain"})
+                            Dispute Opened · Simulated Escrow Held ({order.disputeReason ?? "Dispute"}
+                            )
                           </strong>
                           <p>
                             {order.role === "seller"
-                              ? `Pembeli ${order.counterpartyName} mengajukan komplain. Tinjau catatan & bukti lalu pilih Setujui Refund atau Eskalasi ke Admin.`
-                              : "Komplain Anda telah diterima. Dana Escrow dibekukan menunggu respon Seller."}
+                              ? `Buyer ${order.counterpartyName} opened a dispute. Review the details and approve a refund or escalate to Jualokal review.`
+                              : "Your dispute was submitted. Simulated Escrow remains held while the Seller responds."}
                           </p>
                         </div>
                       </div>
 
                       {order.disputeNote ? (
                         <p className="order-dispute-note">
-                          <strong>Catatan Pembeli:</strong> {order.disputeNote}
+                          <strong>Buyer note:</strong> {order.disputeNote}
                         </p>
                       ) : null}
 
                       {order.disputePhotoUrl ? (
                         <div className="order-dispute-photo">
-                          <img alt="Foto bukti komplain Buyer" src={order.disputePhotoUrl} />
+                          <img alt="Buyer dispute evidence photo" src={order.disputePhotoUrl} />
                         </div>
                       ) : null}
 
@@ -1247,8 +1556,8 @@ export function OrdersWorkspace({
                           >
                             <RotateCcw aria-hidden="true" className="size-4" />
                             {resolvingDisputeOrderId === order.id
-                              ? "Memproses…"
-                              : "Setujui Refund"}
+                              ? "Processing…"
+                              : "Approve Refund"}
                           </Button>
                           <Button
                             disabled={resolvingDisputeOrderId === order.id}
@@ -1257,35 +1566,34 @@ export function OrdersWorkspace({
                             variant="outline"
                           >
                             <Scale aria-hidden="true" className="size-4" />
-                            Eskalasi ke Admin
+                            Escalate to Admin
                           </Button>
                         </div>
                       ) : null}
                     </div>
                   ) : null}
 
-                  {/* Under review status (Admin Mediation) */}
+                  {/* Under review status */}
                   {order.status === "under_review" ? (
                     <div className="order-under-review-banner" role="status">
                       <div className="order-dispute-header">
                         <Scale aria-hidden="true" className="size-5" />
                         <div>
-                          <strong>Dana Dibekukan — Menunggu Mediasi Tim Jualokal</strong>
+                          <strong>Simulated Escrow Held — Under Jualokal Admin Review</strong>
                           <p>
-                            Komplain ({order.disputeReason ?? "Kendala transaksi"}) sedang ditinjau
-                            oleh tim mediasi Jualokal. Dana Escrow tetap aman dibekukan hingga ada
-                            keputusan resmi.
+                            This dispute ({order.disputeReason ?? "Transaction issue"}) is under
+                            review. Simulated Escrow remains held until a decision is recorded.
                           </p>
                         </div>
                       </div>
                       {order.disputeNote ? (
                         <p className="order-dispute-note">
-                          <strong>Catatan Komplain:</strong> {order.disputeNote}
+                          <strong>Dispute details:</strong> {order.disputeNote}
                         </p>
                       ) : null}
                       {order.disputePhotoUrl ? (
                         <div className="order-dispute-photo">
-                          <img alt="Foto bukti komplain" src={order.disputePhotoUrl} />
+                          <img alt="Dispute evidence photo" src={order.disputePhotoUrl} />
                         </div>
                       ) : null}
                     </div>
@@ -1296,10 +1604,10 @@ export function OrdersWorkspace({
                     <div className="order-refunded-banner" role="status">
                       <RotateCcw aria-hidden="true" className="size-5" />
                       <div>
-                        <strong>Refund Selesai · Dana Dikembalikan ke Buyer</strong>
+                        <strong>Refund Completed · Simulated Escrow Returned to Buyer</strong>
                         <p>
-                          Dana Escrow telah dikembalikan ke Buyer dan barang dikembalikan ke status{" "}
-                          <strong>aktif</strong> agar dapat dijual lagi.
+                          Simulated Escrow was refunded to the Buyer and the listing returned to
+                          sale.
                         </p>
                       </div>
                     </div>
@@ -1310,10 +1618,10 @@ export function OrdersWorkspace({
                     <div className="order-completed-banner">
                       <CheckCircle2 aria-hidden="true" className="size-5" />
                       <div>
-                        <strong>Transaksi Selesai · Pembeli Puas</strong>
+                        <strong>Transaction Completed</strong>
                         <p>
-                          Dana Escrow telah dicairkan ke Seller dan progres Seller Tier otomatis
-                          diperbarui.
+                          Simulated Escrow was released to the Seller and Member Tier progress was
+                          updated.
                         </p>
                       </div>
                     </div>

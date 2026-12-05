@@ -20,6 +20,7 @@ import {
 } from "./firebase.server";
 import {
   COD_HANDOVER_MAX_RADIUS_KM,
+  formatDistanceKm,
   haversineDistanceKm,
   isValidDisputeReason,
   isValidHandoverTimeWib,
@@ -30,6 +31,7 @@ import {
   type MarketplaceOrderItem,
   type OrderStatus,
 } from "@/buyer-domain";
+import type { HandoverPointSource } from "@/handover-places";
 import type { MapPoint } from "@/map-points";
 import {
   getSellerListingQuota,
@@ -153,12 +155,12 @@ function mapOrderToItem(
 
 function parseOrderIdOnly(input: unknown): { orderId: string } {
   if (typeof input !== "object" || input === null) {
-    throw new Error("ID pesanan tidak valid.");
+    throw new Error("Invalid order ID.");
   }
   const data = input as Record<string, unknown>;
   const orderId = typeof data.orderId === "string" ? data.orderId.trim() : "";
   if (orderId.length === 0 || orderId.length > 128) {
-    throw new Error("ID pesanan tidak valid.");
+    throw new Error("Invalid order ID.");
   }
   return { orderId };
 }
@@ -166,6 +168,7 @@ function parseOrderIdOnly(input: unknown): { orderId: string } {
 type AcceptOrderInput = {
   orderId: string;
   handoverPoint: MapPoint;
+  handoverPointSource: HandoverPointSource;
   handoverAddress: string;
   handoverLandmark: string | null;
   handoverTime: string;
@@ -181,31 +184,43 @@ type SubmitComplaintInput = {
 
 function parseAcceptOrderInput(input: unknown): AcceptOrderInput {
   if (typeof input !== "object" || input === null) {
-    throw new Error("Data titik COD tidak valid.");
+    throw new Error("Invalid Handover Point details.");
   }
   const data = input as Record<string, unknown>;
   const { orderId } = parseOrderIdOnly(data);
   if (!isValidMapPoint(data.handoverPoint)) {
-    throw new Error("Pilih titik COD pada peta terlebih dahulu.");
+    throw new Error("Select a public place or drop a Handover Point pin first.");
   }
+  const rawSource = data.handoverPointSource;
+  let handoverPointSource: HandoverPointSource = "custom_pin";
+  if (rawSource !== undefined) {
+    if (rawSource !== "osm_directory" && rawSource !== "custom_pin") {
+      throw new Error("Invalid Handover Point source.");
+    }
+    handoverPointSource = rawSource;
+  }
+
   const handoverAddress =
     typeof data.handoverAddress === "string" ? data.handoverAddress.trim() : "";
   if (handoverAddress.length === 0 || handoverAddress.length > 400) {
-    throw new Error("Alamat titik COD wajib diisi.");
+    throw new Error("Enter a public location name or label for the Handover Point.");
   }
   const landmarkRaw =
     typeof data.handoverLandmark === "string" ? data.handoverLandmark.trim() : "";
   if (landmarkRaw.length > 200) {
-    throw new Error("Catatan patokan maksimal 200 karakter.");
+    throw new Error("Landmark note must be 200 characters or fewer.");
+  }
+  if (handoverPointSource === "custom_pin" && landmarkRaw.length < 3) {
+    throw new Error("Add a landmark note (at least 3 characters) for a custom public pin.");
   }
   if (!isValidHandoverTimeWib(data.handoverTime)) {
     throw new Error(
-      "Demi keamanan bersama, jadwal COD hanya tersedia antara pukul 08:00 hingga 18:00 WIB.",
+      "Choose a valid handover time between 08:00 and 18:00 WIB.",
     );
   }
 
   const date = data.handoverDate;
-  if (date !== undefined && (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+  if (date !== undefined && date !== null && (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
       !Number.isFinite(Date.parse(date + "T00:00:00Z")) || new Date(date + "T00:00:00Z").toISOString().slice(0, 10) !== date)) {
     throw new Error("Choose a valid handover date.");
   }
@@ -214,9 +229,10 @@ function parseAcceptOrderInput(input: unknown): AcceptOrderInput {
     orderId,
     handoverDate: typeof date === "string" ? date : null,
     handoverPoint: {
-      lat: Number(data.handoverPoint.lat.toFixed(6)),
-      lng: Number(data.handoverPoint.lng.toFixed(6)),
+      lat: data.handoverPoint.lat,
+      lng: data.handoverPoint.lng,
     },
+    handoverPointSource,
     handoverAddress,
     handoverLandmark: landmarkRaw.length > 0 ? landmarkRaw : null,
     handoverTime: data.handoverTime.trim(),
@@ -256,7 +272,7 @@ export const acceptOrderAndSetHandover = createServerFn({ method: "POST" })
     > => {
       const user = await getSessionUser();
       if (user === null) {
-        return { ok: false, message: "Sesi login berakhir. Silakan masuk kembali." };
+        return { ok: false, message: "Your session expired. Sign in again." };
       }
 
       const orderRef = marketplaceOrdersCollection().doc(data.orderId);
@@ -272,17 +288,17 @@ export const acceptOrderAndSetHandover = createServerFn({ method: "POST" })
           ]);
 
           if (!orderSnap.exists) {
-            throw new Error("Pesanan tidak ditemukan.");
+            throw new Error("Order not found.");
           }
           const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
           if (order.seller_id !== user.id) {
-            throw new Error("Anda tidak memiliki izin untuk menerima pesanan ini.");
+            throw new Error("You do not have permission to schedule this order.");
           }
           if (normalizeOrderStatus(order.status) !== "awaiting_seller") {
-            throw new Error("Pesanan ini sudah diproses sebelumnya.");
+            throw new Error("This order has already been processed.");
           }
           if (!order.listing_snapshot || typeof order.buyer_id !== "string") {
-            throw new Error("Data pesanan tidak lengkap.");
+            throw new Error("Order details are incomplete.");
           }
 
           const seller = sellerSnap.data() as MemberProfile | undefined;
@@ -290,7 +306,7 @@ export const acceptOrderAndSetHandover = createServerFn({ method: "POST" })
             | Partial<SellerPrivateProfileDocument>
             | undefined;
           if (!seller || seller.is_restricted || isMemberSuspended(seller)) {
-            throw new Error("Akun Seller sedang dibatasi.");
+            throw new Error("Your Seller account is currently restricted.");
           }
           const homeAnchor = isValidMapPoint(privateSeller?.home_anchor)
             ? privateSeller.home_anchor
@@ -304,7 +320,7 @@ export const acceptOrderAndSetHandover = createServerFn({ method: "POST" })
           const distanceKm = haversineDistanceKm(homeAnchor, data.handoverPoint);
           if (distanceKm > COD_HANDOVER_MAX_RADIUS_KM) {
             throw new Error(
-              `Titik COD berjarak ${distanceKm.toFixed(1).replace(".", ",")} km dari Home Anchor Anda (maksimal ${COD_HANDOVER_MAX_RADIUS_KM} km).`,
+              `Handover Point is ${formatDistanceKm(distanceKm)} from your Home Anchor (maximum ${COD_HANDOVER_MAX_RADIUS_KM} km).`,
             );
           }
 
@@ -321,6 +337,7 @@ export const acceptOrderAndSetHandover = createServerFn({ method: "POST" })
             handover_start_ms: handoverStart,
             status: "handover_scheduled",
             handover_point: data.handoverPoint,
+            handover_point_source: data.handoverPointSource,
             handover_address: data.handoverAddress,
             handover_landmark: data.handoverLandmark,
             handover_time: data.handoverTime,
@@ -346,7 +363,7 @@ export const acceptOrderAndSetHandover = createServerFn({ method: "POST" })
           message:
             error instanceof Error
               ? error.message
-              : "Gagal menyimpan jadwal titik COD. Coba lagi.",
+              : "Could not save the Handover Point schedule. Please try again.",
         };
       }
     },
