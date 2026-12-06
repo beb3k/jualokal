@@ -2,8 +2,15 @@ import { COD_HANDOVER_MAX_RADIUS_KM, haversineDistanceKm } from "./buyer-domain"
 import type { MapPoint } from "./map-points";
 
 export const OVERPASS_API_URL = "https://overpass-api.de/api/interpreter";
+export const OVERPASS_API_URLS = [
+  OVERPASS_API_URL,
+  "https://overpass.openstreetmap.fr/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter",
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+] as const;
 export const HANDOVER_PLACES_MAX_RESULTS = 25;
-export const HANDOVER_PLACES_TIMEOUT_MS = 18_000;
+export const HANDOVER_PLACES_TIMEOUT_MS = 25_000;
+export const OVERPASS_HEDGE_DELAY_MS = 3_500;
 
 export type HandoverPointSource = "osm_directory" | "custom_pin";
 
@@ -138,15 +145,15 @@ export function buildOverpassPublicPlacesQuery(
   const east = Math.min(180, homeAnchor.lng + deltaLng).toFixed(5);
 
   return [
-    `[out:json][timeout:15][bbox:${south},${west},${north},${east}];`,
+    `[out:json][timeout:12][bbox:${south},${west},${north},${east}];`,
     "(",
-    '  nw["name"]["amenity"~"^(cafe|restaurant|fast_food|place_of_worship|community_centre|library|marketplace|townhall|post_office|bank|fuel|bus_station)$"];',
-    '  nw["name"]["shop"~"^(convenience|supermarket|mall|bakery|coffee)$"];',
-    '  nw["name"]["leisure"~"^(park|garden|playground|sports_centre|pitch|stadium)$"];',
-    '  nw["name"]["public_transport"="station"];',
-    '  nw["name"]["railway"="station"];',
+    '  nw["amenity"~"^(cafe|restaurant|fast_food|place_of_worship|community_centre|library|marketplace|townhall|post_office|bank|fuel|bus_station)$"]["name"];',
+    '  nw["shop"~"^(convenience|supermarket|mall|bakery|coffee)$"]["name"];',
+    '  nw["leisure"~"^(park|garden|playground|sports_centre|pitch|stadium)$"]["name"];',
+    '  nw["public_transport"="station"]["name"];',
+    '  nw["railway"="station"]["name"];',
     ");",
-    "out center 60;",
+    "out center qt 60;",
   ].join("\n");
 }
 
@@ -158,9 +165,17 @@ export function parseOverpassPublicPlaces(
   if (typeof payload !== "object" || payload === null) {
     throw new Error("Invalid OpenStreetMap response.");
   }
-  const elements = (payload as { elements?: unknown }).elements;
+  const record = payload as { elements?: unknown; remark?: unknown };
+  const elements = record.elements;
   if (!Array.isArray(elements)) {
     throw new Error("Invalid OpenStreetMap response.");
+  }
+  if (
+    elements.length === 0 &&
+    typeof record.remark === "string" &&
+    /runtime error|timed out|out of memory|too busy/i.test(record.remark)
+  ) {
+    throw new Error(`OpenStreetMap Overpass error: ${record.remark}`);
   }
 
   const candidates: PublicHandoverPlace[] = [];
@@ -215,12 +230,18 @@ export function parseOverpassPublicPlaces(
   return deduped;
 }
 
-export async function fetchNearbyPublicPlaces(
+export type FetchNearbyPublicPlacesOptions = {
+  endpoints?: readonly string[];
+  hedgeDelayMs?: number;
+};
+
+async function fetchFromOverpassEndpoint(
+  endpointUrl: string,
+  query: string,
   homeAnchor: MapPoint,
-  signal?: AbortSignal,
+  signal: AbortSignal,
 ): Promise<PublicHandoverPlace[]> {
-  const query = buildOverpassPublicPlacesQuery(homeAnchor, COD_HANDOVER_MAX_RADIUS_KM);
-  const response = await fetch(OVERPASS_API_URL, {
+  const response = await fetch(endpointUrl, {
     method: "POST",
     signal,
     headers: {
@@ -236,4 +257,107 @@ export async function fetchNearbyPublicPlaces(
 
   const payload = (await response.json()) as unknown;
   return parseOverpassPublicPlaces(payload, homeAnchor, COD_HANDOVER_MAX_RADIUS_KM);
+}
+
+export async function fetchNearbyPublicPlaces(
+  homeAnchor: MapPoint,
+  signal?: AbortSignal,
+  options?: FetchNearbyPublicPlacesOptions,
+): Promise<PublicHandoverPlace[]> {
+  const endpoints = options?.endpoints?.length ? options.endpoints : OVERPASS_API_URLS;
+  const hedgeDelayMs = Math.max(0, options?.hedgeDelayMs ?? OVERPASS_HEDGE_DELAY_MS);
+  const query = buildOverpassPublicPlacesQuery(homeAnchor, COD_HANDOVER_MAX_RADIUS_KM);
+
+  if (signal?.aborted) {
+    throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  }
+
+  return new Promise<PublicHandoverPlace[]>((resolve, reject) => {
+    const controllers = new Set<AbortController>();
+    let settled = false;
+    let nextIndex = 0;
+    let failedCount = 0;
+    let lastError: unknown = new Error("OpenStreetMap lookup failed.");
+    let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (hedgeTimer !== null) {
+        clearTimeout(hedgeTimer);
+        hedgeTimer = null;
+      }
+      signal?.removeEventListener("abort", onParentAbort);
+      for (const controller of controllers) {
+        controller.abort();
+      }
+      controllers.clear();
+    };
+
+    const finishResolve = (places: PublicHandoverPlace[]) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(places);
+    };
+
+    const finishReject = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+
+    const onParentAbort = () => {
+      finishReject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+    };
+
+    signal?.addEventListener("abort", onParentAbort, { once: true });
+
+    const scheduleNext = () => {
+      if (settled || nextIndex >= endpoints.length) return;
+      if (hedgeTimer !== null) {
+        clearTimeout(hedgeTimer);
+      }
+      hedgeTimer = setTimeout(() => {
+        hedgeTimer = null;
+        launchNext();
+      }, hedgeDelayMs);
+    };
+
+    const launchNext = () => {
+      if (settled || nextIndex >= endpoints.length) return;
+      const endpointUrl = endpoints[nextIndex++]!;
+      const controller = new AbortController();
+      controllers.add(controller);
+
+      if (nextIndex < endpoints.length) {
+        scheduleNext();
+      }
+
+      fetchFromOverpassEndpoint(endpointUrl, query, homeAnchor, controller.signal).then(
+        (places) => {
+          controllers.delete(controller);
+          finishResolve(places);
+        },
+        (error: unknown) => {
+          controllers.delete(controller);
+          if (settled) return;
+          lastError = error;
+          failedCount += 1;
+          if (failedCount >= endpoints.length) {
+            finishReject(lastError);
+            return;
+          }
+          if (nextIndex < endpoints.length) {
+            if (hedgeTimer !== null) {
+              clearTimeout(hedgeTimer);
+              hedgeTimer = null;
+            }
+            launchNext();
+          }
+        },
+      );
+    };
+
+    launchNext();
+  });
 }

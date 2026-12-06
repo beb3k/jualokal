@@ -4,7 +4,12 @@ import { getAuth } from "firebase-admin/auth";
 import { Timestamp } from "firebase-admin/firestore";
 
 import { COD_HANDOVER_MAX_RADIUS_KM, haversineDistanceKm } from "../src/buyer-domain";
-import { OVERPASS_API_URL, parseOverpassPublicPlaces } from "../src/handover-places";
+import {
+  fetchNearbyPublicPlaces,
+  OVERPASS_API_URL,
+  OVERPASS_API_URLS,
+  parseOverpassPublicPlaces,
+} from "../src/handover-places";
 import { offsetPoint } from "../src/map-points";
 import { signIn } from "./emulator-member";
 
@@ -113,6 +118,115 @@ test("parseOverpassPublicPlaces filters strictly inside 2 km, deduplicates, and 
   expect(places.every((place) => place.distanceKm <= COD_HANDOVER_MAX_RADIUS_KM)).toBe(true);
 });
 
+test("parseOverpassPublicPlaces throws on Overpass runtime error remarks", () => {
+  expect(() =>
+    parseOverpassPublicPlaces(
+      {
+        elements: [],
+        remark: 'runtime error: Query timed out in "query" at line 2 after 12 seconds.',
+      },
+      HOME_ANCHOR,
+      COD_HANDOVER_MAX_RADIUS_KM,
+    ),
+  ).toThrow(/OpenStreetMap Overpass error/);
+});
+
+test("fetchNearbyPublicPlaces fails over across mirrors on 502, HTML errors, and hanging primary", async () => {
+  const realFetch = globalThis.fetch;
+  const nearPlace = offsetPoint(HOME_ANCHOR, 45, 0.4);
+  const calledUrls: string[] = [];
+  let primaryAborted = false;
+
+  try {
+    // 1. Fast failover: primary returns 502, second returns HTTP 200 HTML error, third succeeds.
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url === "https://primary.test/api/interpreter") {
+        return new Response("502 Bad Gateway", { status: 502 });
+      }
+      if (url === "https://broken-html.test/api/interpreter") {
+        return new Response("<html><body>Error: runtime error</body></html>", {
+          status: 200,
+          headers: { "Content-Type": "text/html" },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          elements: [
+            {
+              type: "node",
+              id: 77,
+              lat: nearPlace.lat,
+              lon: nearPlace.lng,
+              tags: { name: "Kopi Mirror", amenity: "cafe" },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    const places = await fetchNearbyPublicPlaces(HOME_ANCHOR, undefined, {
+      endpoints: [
+        "https://primary.test/api/interpreter",
+        "https://broken-html.test/api/interpreter",
+        "https://healthy.test/api/interpreter",
+      ],
+      hedgeDelayMs: 5_000,
+    });
+
+    expect(places.map((place) => place.name)).toEqual(["Kopi Mirror"]);
+    expect(calledUrls).toEqual([
+      "https://primary.test/api/interpreter",
+      "https://broken-html.test/api/interpreter",
+      "https://healthy.test/api/interpreter",
+    ]);
+
+    // 2. Hedged failover: hanging primary triggers mirror after hedgeDelayMs and aborts the hang.
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "https://hanging.test/api/interpreter") {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            primaryAborted = true;
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        });
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            elements: [
+              {
+                type: "node",
+                id: 88,
+                lat: nearPlace.lat,
+                lon: nearPlace.lng,
+                tags: { name: "Taman Hedge", leisure: "park" },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    }) as typeof fetch;
+
+    const hedged = await fetchNearbyPublicPlaces(HOME_ANCHOR, undefined, {
+      endpoints: [
+        "https://hanging.test/api/interpreter",
+        "https://fast-mirror.test/api/interpreter",
+      ],
+      hedgeDelayMs: 30,
+    });
+
+    expect(hedged.map((place) => place.name)).toEqual(["Taman Hedge"]);
+    expect(primaryAborted).toBe(true);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test("seller sees real OSM public places on map & list, enforces 2 km limit, and preserves buyer/unrelated privacy", async ({
   browser,
 }) => {
@@ -211,46 +325,51 @@ test("seller sees real OSM public places on map & list, enforces 2 km limit, and
     const sellerPage = await sellerContext.newPage();
     await stubMapTilesAndGeocoder(sellerPage);
     await sellerPage.route(OVERPASS_API_URL, (route) =>
-      route.fulfill({
-        contentType: "application/json",
-        body: JSON.stringify({
-          elements: [
-            {
-              type: "node",
-              id: 1,
-              lat: placeOnePoint.lat,
-              lon: placeOnePoint.lng,
-              tags: {
-                name: "Taman Balai Kota Bandung",
-                leisure: "park",
-                "addr:street": "Jl. Wastukencana",
-              },
-            },
-            {
-              type: "node",
-              id: 2,
-              lat: placeTwoPoint.lat,
-              lon: placeTwoPoint.lng,
-              tags: {
-                name: "Alun-Alun Kopi Braga",
-                amenity: "cafe",
-                "addr:street": "Jl. Braga",
-              },
-            },
-            {
-              type: "node",
-              id: 3,
-              lat: outsidePoint.lat,
-              lon: outsidePoint.lng,
-              tags: {
-                name: "Far Outside Mall",
-                shop: "mall",
-              },
-            },
-          ],
-        }),
-      }),
+      route.fulfill({ status: 502, body: "502 Bad Gateway: server at capacity" }),
     );
+    for (const fallbackEndpoint of OVERPASS_API_URLS.slice(1)) {
+      await sellerPage.route(fallbackEndpoint, (route) =>
+        route.fulfill({
+          contentType: "application/json",
+          body: JSON.stringify({
+            elements: [
+              {
+                type: "node",
+                id: 1,
+                lat: placeOnePoint.lat,
+                lon: placeOnePoint.lng,
+                tags: {
+                  name: "Taman Balai Kota Bandung",
+                  leisure: "park",
+                  "addr:street": "Jl. Wastukencana",
+                },
+              },
+              {
+                type: "node",
+                id: 2,
+                lat: placeTwoPoint.lat,
+                lon: placeTwoPoint.lng,
+                tags: {
+                  name: "Alun-Alun Kopi Braga",
+                  amenity: "cafe",
+                  "addr:street": "Jl. Braga",
+                },
+              },
+              {
+                type: "node",
+                id: 3,
+                lat: outsidePoint.lat,
+                lon: outsidePoint.lng,
+                tags: {
+                  name: "Far Outside Mall",
+                  shop: "mall",
+                },
+              },
+            ],
+          }),
+        }),
+      );
+    }
 
     await openOrders(sellerPage);
 
@@ -479,43 +598,47 @@ test("empty results and lookup failure open the custom pin picker, require a lan
   });
 
   const retryPlacePoint = offsetPoint(HOME_ANCHOR, 210, 0.7);
-  let overpassCallCount = 0;
+  let overpassLookupRound = 0;
 
   try {
     await stubMapTilesAndGeocoder(page);
-    await page.route(OVERPASS_API_URL, (route) => {
-      overpassCallCount += 1;
-      if (overpassCallCount === 1) {
-        // 1st call: empty results
+    for (const endpoint of OVERPASS_API_URLS) {
+      await page.route(endpoint, (route) => {
+        if (endpoint === OVERPASS_API_URL) {
+          overpassLookupRound += 1;
+        }
+        if (overpassLookupRound === 1) {
+          // 1st lookup: empty results
+          return route.fulfill({
+            contentType: "application/json",
+            body: JSON.stringify({ elements: [] }),
+          });
+        }
+        if (overpassLookupRound === 2) {
+          // 2nd lookup: every Overpass mirror fails (HTTP 503)
+          return route.fulfill({ status: 503, body: "Service Unavailable" });
+        }
+        // 3rd lookup: retry succeeds
         return route.fulfill({
           contentType: "application/json",
-          body: JSON.stringify({ elements: [] }),
-        });
-      }
-      if (overpassCallCount === 2) {
-        // 2nd call: lookup failure (HTTP 503)
-        return route.fulfill({ status: 503, body: "Service Unavailable" });
-      }
-      // 3rd call: retry succeeds
-      return route.fulfill({
-        contentType: "application/json",
-        body: JSON.stringify({
-          elements: [
-            {
-              type: "node",
-              id: 55,
-              lat: retryPlacePoint.lat,
-              lon: retryPlacePoint.lng,
-              tags: {
-                name: "Perpustakaan Daerah",
-                amenity: "library",
-                "addr:street": "Jl. Kawaluyaan",
+          body: JSON.stringify({
+            elements: [
+              {
+                type: "node",
+                id: 55,
+                lat: retryPlacePoint.lat,
+                lon: retryPlacePoint.lng,
+                tags: {
+                  name: "Perpustakaan Daerah",
+                  amenity: "library",
+                  "addr:street": "Jl. Kawaluyaan",
+                },
               },
-            },
-          ],
-        }),
+            ],
+          }),
+        });
       });
-    });
+    }
 
     await openOrders(page);
     await page.getByRole("button", { name: "Choose Handover Point & Schedule" }).click();
