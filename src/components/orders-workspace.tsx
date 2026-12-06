@@ -4,19 +4,23 @@ import type { FormEvent } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
+  Calendar,
   Camera,
   Check,
   CheckCircle2,
   Clock,
   Copy,
+  Home,
   ImageIcon,
   MapPin,
+  Plus,
   RefreshCw,
   RotateCcw,
   Scale,
   ShieldCheck,
   ShoppingBag,
   Store,
+  Trash2,
 } from "lucide-react";
 
 import {
@@ -26,7 +30,6 @@ import {
   formatEscrowStatusLabel,
   formatOrderStatusLabel,
   formatPaymentMethodLabel,
-  HANDOVER_TIME_SLOTS,
   haversineDistanceKm,
   type DisputeReason,
   type MarketplaceOrderItem,
@@ -34,7 +37,6 @@ import {
 } from "@/buyer-domain";
 import { HandoverLocationMap } from "@/components/handover-location-map";
 import { ChatPanel } from "@/components/chat-panel";
-import { wibDate } from "@/chat";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -46,6 +48,18 @@ import {
   type HandoverPointSource,
   type PublicHandoverPlace,
 } from "@/handover-places";
+import {
+  buildDefaultProposedWindows,
+  computeWindowEndTime,
+  formatHandoverWindowLabel,
+  formatWibDate,
+  formatWibDateTime,
+  HANDOVER_MAX_PROPOSED_WINDOWS,
+  HANDOVER_MIN_PROPOSED_WINDOWS,
+  HANDOVER_WINDOW_START_SLOTS,
+  windowRequiresWellLitPublicPoint,
+  type HandoverWindowInput,
+} from "@/handover-schedule";
 import { offsetPoint, type MapPoint } from "@/map-points";
 import {
   isValidListingPhotoDataUrl,
@@ -54,10 +68,13 @@ import {
 import { formatMemberTierLabel } from "@/trust";
 import { getMyOrders } from "@/utils/buyer";
 import {
-  acceptOrderAndSetHandover,
+  acceptProposedHandoverWindow,
   approveOrderRefund,
   confirmOrderReceivedAndSatisfied,
   escalateOrderDispute,
+  proposeHandoverSchedule,
+  requestHandoverScheduleAdjustment,
+  reviewHandoverScheduleAdjustment,
   submitOrderComplaint,
 } from "@/utils/orders";
 
@@ -66,14 +83,15 @@ const PHOTO_MAX_WIDTH = 800;
 const PHOTO_QUALITY = 0.75;
 
 const ORDER_STEPS = [
-  { step: 1, label: "Awaiting Seller" },
-  { step: 2, label: "Handover Scheduled" },
+  { step: 1, label: "Proposal" },
+  { step: 2, label: "Agreement" },
   { step: 3, label: "In-Person Handover" },
   { step: 4, label: "Completed" },
 ] as const;
 
 function getOrderStepNumber(status: OrderStatus): number {
   if (status === "awaiting_seller") return 1;
+  if (status === "schedule_proposed") return 2;
   if (status === "handover_scheduled" || status === "disputed" || status === "under_review") {
     return 3;
   }
@@ -81,14 +99,9 @@ function getOrderStepNumber(status: OrderStatus): number {
   return 1;
 }
 
-function defaultHandoverDateWib(defaultTime = "16:00"): string {
-  const now = Date.now();
-  const today = wibDate(now);
-  const candidate = Date.parse(`${today}T${defaultTime}:00+07:00`);
-  if (Number.isFinite(candidate) && candidate > now + 5 * 60_000) {
-    return today;
-  }
-  return wibDate(now + 24 * 60 * 60_000);
+function formatSlotRangeLabel(startTime: string): string {
+  const endTime = computeWindowEndTime(startTime);
+  return endTime ? `${startTime}–${endTime} WIB` : `${startTime} WIB`;
 }
 
 function formatCoordsFallback(point: MapPoint) {
@@ -242,13 +255,26 @@ export function OrdersWorkspace({
 
   const [codAddress, setCodAddress] = useState("");
   const [codLandmark, setCodLandmark] = useState("");
-  const [codDate, setCodDate] = useState(() => defaultHandoverDateWib("16:00"));
-  const [codTime, setCodTime] = useState<string>("16:00");
+  const [proposedWindows, setProposedWindows] = useState<HandoverWindowInput[]>(() =>
+    buildDefaultProposedWindows(Date.now(), Date.now()),
+  );
+  const [publicAndWellLit, setPublicAndWellLit] = useState(false);
+  const [frontGateOptIn, setFrontGateOptIn] = useState(false);
   const [geocoding, setGeocoding] = useState(false);
   const [geocodeFallbackNotice, setGeocodeFallbackNotice] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [submittingAccept, setSubmittingAccept] = useState(false);
   const [acceptError, setAcceptError] = useState<string | null>(null);
+
+  // Buyer agreement & adjustment state
+  const [acceptingWindowKey, setAcceptingWindowKey] = useState<string | null>(null);
+  const [adjustingOrderId, setAdjustingOrderId] = useState<string | null>(null);
+  const [adjustmentDate, setAdjustmentDate] = useState(() =>
+    formatWibDate(Date.now() + 24 * 60 * 60 * 1000),
+  );
+  const [adjustmentTime, setAdjustmentTime] = useState<string>("16:00");
+  const [submittingAdjustment, setSubmittingAdjustment] = useState(false);
+  const [reviewingAdjustmentKey, setReviewingAdjustmentKey] = useState<string | null>(null);
 
   // Buyer completion & complaint state
   const [confirmingOrderId, setConfirmingOrderId] = useState<string | null>(null);
@@ -290,13 +316,28 @@ export function OrdersWorkspace({
   const incomingSellerCount = orders.filter(
     (order) =>
       order.role === "seller" &&
-      (order.status === "awaiting_seller" || order.status === "disputed"),
+      (order.status === "awaiting_seller" ||
+        (order.status === "schedule_proposed" && order.pendingAdjustment?.status === "pending") ||
+        order.status === "disputed"),
   ).length;
 
+  const isFrontGateSelected = pinSource === "front_gate" && frontGateOptIn;
+  const effectiveMapPoint = isFrontGateSelected ? seller.homeAnchor : codPoint;
   const codDistanceKm =
-    codPoint && seller.homeAnchor ? haversineDistanceKm(seller.homeAnchor, codPoint) : null;
+    effectiveMapPoint && seller.homeAnchor
+      ? haversineDistanceKm(seller.homeAnchor, effectiveMapPoint)
+      : null;
   const codOutOfBounds =
-    codDistanceKm !== null && codDistanceKm > COD_HANDOVER_MAX_RADIUS_KM;
+    !isFrontGateSelected &&
+    codDistanceKm !== null &&
+    codDistanceKm > COD_HANDOVER_MAX_RADIUS_KM;
+
+  const proposalHasEveningWindow = proposedWindows.some((win) =>
+    windowRequiresWellLitPublicPoint({
+      startTime: win.startTime,
+      endTime: computeWindowEndTime(win.startTime) ?? "",
+    }),
+  );
 
   const loadNearbyPublicPlaces = useCallback(async (anchor: MapPoint) => {
     placesAbortRef.current?.abort();
@@ -349,7 +390,10 @@ export function OrdersWorkspace({
   }, [acceptingOrder?.id, seller.homeAnchor, loadNearbyPublicPlaces]);
 
   const awaitingHandover = orders.some(
-    (order) => order.status === "awaiting_seller" || order.status === "handover_scheduled",
+    (order) =>
+      order.status === "awaiting_seller" ||
+      order.status === "schedule_proposed" ||
+      order.status === "handover_scheduled",
   );
   useEffect(() => {
     if (!awaitingHandover) return;
@@ -397,8 +441,9 @@ export function OrdersWorkspace({
     setPlacesNotice(null);
     setCodAddress("");
     setCodLandmark("");
-    setCodDate(defaultHandoverDateWib("16:00"));
-    setCodTime("16:00");
+    setProposedWindows(buildDefaultProposedWindows(Date.now(), order.createdAtMs));
+    setPublicAndWellLit(false);
+    setFrontGateOptIn(false);
     setGeocodeFallbackNotice(null);
     setAcceptError(null);
     setOrderNotice(null);
@@ -417,6 +462,7 @@ export function OrdersWorkspace({
     setGeocoding(false);
     setSelectedPlaceId(place.id);
     setPinSource("osm_directory");
+    setFrontGateOptIn(false);
     setCustomPickerOpen(false);
     setCodPoint(place.point);
     setCodAddress(place.address);
@@ -427,12 +473,60 @@ export function OrdersWorkspace({
   function handleOpenCustomPicker() {
     setCustomPickerOpen(true);
     setPinSource("custom_pin");
+    setFrontGateOptIn(false);
     setSelectedPlaceId(null);
+    setAcceptError(null);
+  }
+
+  function handleToggleFrontGateOptIn(checked: boolean) {
+    setFrontGateOptIn(checked);
+    setAcceptError(null);
+    if (checked) {
+      geocodeAbortRef.current?.abort();
+      geocodeAbortRef.current = null;
+      setGeocoding(false);
+      setPinSource("front_gate");
+      setCustomPickerOpen(false);
+      setSelectedPlaceId(null);
+      setPublicAndWellLit(false);
+      setGeocodeFallbackNotice(null);
+    } else {
+      setPinSource(selectedPlaceId ? "osm_directory" : "custom_pin");
+    }
+  }
+
+  function handleUpdateWindow(index: number, field: "date" | "startTime", value: string) {
+    setProposedWindows((current) =>
+      current.map((entry, idx) => (idx === index ? { ...entry, [field]: value } : entry)),
+    );
+    setAcceptError(null);
+  }
+
+  function handleAddWindow() {
+    setProposedWindows((current) => {
+      if (current.length >= HANDOVER_MAX_PROPOSED_WINDOWS) return current;
+      const last = current[current.length - 1];
+      const baseDate = last?.date || formatWibDate(Date.now() + 24 * 60 * 60 * 1000);
+      const usedKeys = new Set(current.map((item) => `${item.date}_${item.startTime}`));
+      const nextSlot =
+        HANDOVER_WINDOW_START_SLOTS.find((slot) => !usedKeys.has(`${baseDate}_${slot}`)) ??
+        "17:00";
+      return [...current, { date: baseDate, startTime: nextSlot }];
+    });
+    setAcceptError(null);
+  }
+
+  function handleRemoveWindow(index: number) {
+    setProposedWindows((current) => {
+      if (current.length <= HANDOVER_MIN_PROPOSED_WINDOWS) return current;
+      return current.filter((_, idx) => idx !== index);
+    });
     setAcceptError(null);
   }
 
   async function handlePickCodPoint(point: MapPoint) {
     setPinSource("custom_pin");
+    setFrontGateOptIn(false);
     setCustomPickerOpen(true);
     setSelectedPlaceId(null);
     setCodPoint(point);
@@ -475,6 +569,7 @@ export function OrdersWorkspace({
     geocodeAbortRef.current = null;
     setGeocoding(false);
     setPinSource("custom_pin");
+    setFrontGateOptIn(false);
     setCustomPickerOpen(true);
     setSelectedPlaceId(null);
     setCodPoint(point);
@@ -516,33 +611,70 @@ export function OrdersWorkspace({
       );
       return;
     }
-    if (!codPoint) {
-      setAcceptError("Select a nearby public place or drop a custom public pin first.");
-      return;
+
+    if (isFrontGateSelected) {
+      if (acceptingOrder.buyerMemberTier !== "trusted") {
+        setAcceptError("Front gate handover is available only when the buyer is a Trusted Member.");
+        return;
+      }
+      if (proposalHasEveningWindow) {
+        setAcceptError(
+          "Front gate handover is only allowed when all offered windows finish by 18:00 WIB. Choose a public, well-lit point for windows from 18:00 WIB.",
+        );
+        return;
+      }
+      if (codLandmark.trim().length < 3) {
+        setAcceptError(
+          "Add a front-gate landmark note (at least 3 characters) so the buyer knows where to meet outside.",
+        );
+        return;
+      }
+    } else {
+      if (!codPoint) {
+        setAcceptError("Select a nearby public place or drop a custom public pin first.");
+        return;
+      }
+      if (codOutOfBounds) {
+        setAcceptError(
+          `Handover Point is outside the ${COD_HANDOVER_MAX_RADIUS_KM} km Seller Convenience Zone.`,
+        );
+        return;
+      }
+      if (pinSource === "custom_pin" && codLandmark.trim().length < 3) {
+        setAcceptError("Add a landmark note (at least 3 characters) for a custom public pin.");
+        return;
+      }
+      if (proposalHasEveningWindow && !publicAndWellLit) {
+        setAcceptError(
+          "Windows from 18:00 WIB require confirming a public, well-lit Handover Point.",
+        );
+        return;
+      }
     }
-    if (codOutOfBounds) {
+
+    if (proposedWindows.length < HANDOVER_MIN_PROPOSED_WINDOWS) {
       setAcceptError(
-        `Handover Point is outside the ${COD_HANDOVER_MAX_RADIUS_KM} km Seller Convenience Zone.`,
+        `Propose at least ${HANDOVER_MIN_PROPOSED_WINDOWS} distinct future 30-minute WIB windows.`,
       );
       return;
     }
-    if (pinSource === "custom_pin" && codLandmark.trim().length < 3) {
-      setAcceptError("Add a landmark note (at least 3 characters) for a custom public pin.");
-      return;
-    }
 
-    const effectiveAddress = codAddress.trim() || formatCoordsFallback(codPoint);
+    const effectiveAddress = isFrontGateSelected
+      ? "Seller front gate (private for this transaction)"
+      : codAddress.trim() || (codPoint ? formatCoordsFallback(codPoint) : "");
+
     setSubmittingAccept(true);
     try {
-      const result = await acceptOrderAndSetHandover({
+      const result = await proposeHandoverSchedule({
         data: {
           orderId: acceptingOrder.id,
-          handoverPoint: codPoint,
-          handoverPointSource: pinSource,
+          handoverPoint: isFrontGateSelected ? null : codPoint,
+          handoverPointSource: isFrontGateSelected ? "front_gate" : pinSource,
           handoverAddress: effectiveAddress,
           handoverLandmark: codLandmark.trim() || null,
-          handoverDate: codDate,
-          handoverTime: codTime,
+          publicAndWellLit: !isFrontGateSelected && publicAndWellLit,
+          frontGateOptIn: isFrontGateSelected,
+          windows: proposedWindows,
         },
       });
       if (!result.ok) {
@@ -556,16 +688,151 @@ export function OrdersWorkspace({
       setAcceptingOrderId(null);
       setOrderNotice({
         kind: "success",
-        text: `Handover Point scheduled for "${result.order.listingSnapshot.title}" on ${result.order.handoverDate ?? codDate} at ${result.order.handoverTime} WIB.`,
+        text: `Handover Schedule proposed for "${result.order.listingSnapshot.title}" (${result.order.scheduleProposal?.windows.length ?? proposedWindows.length} windows). Waiting for buyer agreement.`,
       });
     } catch (error) {
       setAcceptError(
         error instanceof Error
           ? error.message
-          : "Could not save the Handover Point schedule. Please try again.",
+          : "Could not save the Handover Schedule proposal. Please try again.",
       );
     } finally {
       setSubmittingAccept(false);
+    }
+  }
+
+  async function handleBuyerAcceptWindow(order: MarketplaceOrderItem, windowId: string) {
+    setOrderNotice(null);
+    const key = `${order.id}:${windowId}`;
+    setAcceptingWindowKey(key);
+    try {
+      const result = await acceptProposedHandoverWindow({
+        data: { orderId: order.id, windowId },
+      });
+      if (!result.ok) {
+        setOrderNotice({ kind: "error", text: result.message });
+        return;
+      }
+      onOrdersChange(
+        orders.map((item) => (item.id === result.order.id ? result.order : item)),
+      );
+      if (adjustingOrderId === order.id) setAdjustingOrderId(null);
+      const agreed = result.order.agreedSchedule?.window;
+      setOrderNotice({
+        kind: "success",
+        text: agreed
+          ? `Handover Schedule agreed for "${result.order.listingSnapshot.title}" on ${formatHandoverWindowLabel(agreed)}.`
+          : `Handover Schedule agreed for "${result.order.listingSnapshot.title}".`,
+      });
+    } catch {
+      setOrderNotice({
+        kind: "error",
+        text: "Could not accept the handover window. Please try again.",
+      });
+    } finally {
+      setAcceptingWindowKey(null);
+    }
+  }
+
+  function openBuyerAdjustmentForm(order: MarketplaceOrderItem) {
+    setAdjustingOrderId(order.id);
+    const defaults = buildDefaultProposedWindows(Date.now(), order.createdAtMs);
+    const offeredIds = new Set(order.scheduleProposal?.windows.map((w) => w.id) ?? []);
+    const candidateDate = defaults[0]?.date ?? formatWibDate(Date.now() + 24 * 60 * 60 * 1000);
+    const candidateTime =
+      HANDOVER_WINDOW_START_SLOTS.find(
+        (slot) =>
+          !offeredIds.has(`${candidateDate}_${slot}`) &&
+          (order.handoverPointKind !== "front_gate" ||
+            !windowRequiresWellLitPublicPoint({
+              startTime: slot,
+              endTime: computeWindowEndTime(slot) ?? "",
+            })),
+      ) ?? "16:00";
+    setAdjustmentDate(candidateDate);
+    setAdjustmentTime(candidateTime);
+    setOrderNotice(null);
+  }
+
+  async function handleBuyerRequestAdjustment(
+    event: FormEvent<HTMLFormElement>,
+    order: MarketplaceOrderItem,
+  ) {
+    event.preventDefault();
+    setOrderNotice(null);
+    setSubmittingAdjustment(true);
+    try {
+      const result = await requestHandoverScheduleAdjustment({
+        data: {
+          orderId: order.id,
+          date: adjustmentDate,
+          startTime: adjustmentTime,
+        },
+      });
+      if (!result.ok) {
+        setOrderNotice({ kind: "error", text: result.message });
+        return;
+      }
+      onOrdersChange(
+        orders.map((item) => (item.id === result.order.id ? result.order : item)),
+      );
+      setAdjustingOrderId(null);
+      const reqWindow = result.order.pendingAdjustment?.window;
+      setOrderNotice({
+        kind: "success",
+        text: reqWindow
+          ? `Adjustment requested for ${formatHandoverWindowLabel(reqWindow)}. Waiting for seller approval.`
+          : "Adjustment request sent. Waiting for seller approval.",
+      });
+    } catch {
+      setOrderNotice({
+        kind: "error",
+        text: "Could not send the schedule adjustment request. Please try again.",
+      });
+    } finally {
+      setSubmittingAdjustment(false);
+    }
+  }
+
+  async function handleSellerReviewAdjustment(
+    order: MarketplaceOrderItem,
+    decision: "approve" | "decline",
+  ) {
+    setOrderNotice(null);
+    const key = `${order.id}:${decision}`;
+    setReviewingAdjustmentKey(key);
+    try {
+      const result = await reviewHandoverScheduleAdjustment({
+        data: { orderId: order.id, decision },
+      });
+      if (!result.ok) {
+        setOrderNotice({ kind: "error", text: result.message });
+        return;
+      }
+      onOrdersChange(
+        orders.map((item) => (item.id === result.order.id ? result.order : item)),
+      );
+      if (decision === "approve") {
+        const agreed = result.order.agreedSchedule?.window;
+        setOrderNotice({
+          kind: "success",
+          text: agreed
+            ? `Buyer adjustment approved. Handover Schedule agreed for ${formatHandoverWindowLabel(agreed)}.`
+            : "Buyer adjustment approved. Handover Schedule is now agreed.",
+        });
+      } else {
+        setOrderNotice({
+          kind: "success",
+          text: "Buyer adjustment declined. Your original offered windows remain available.",
+        });
+      }
+    } catch {
+      setOrderNotice({
+        kind: "error",
+        text: "Could not review the adjustment request. Please try again.",
+      });
+    } finally {
+      setReviewingAdjustmentKey(null);
     }
   }
 
@@ -781,7 +1048,7 @@ export function OrdersWorkspace({
           >
             {seller.homeAnchor ? (
               <HandoverLocationMap
-                handoverPoint={codPoint}
+                handoverPoint={effectiveMapPoint}
                 homeAnchor={seller.homeAnchor}
                 mode="seller-picker"
                 onPickPoint={(point) => void handlePickCodPoint(point)}
@@ -815,16 +1082,37 @@ export function OrdersWorkspace({
 
               <div>
                 <p className="eyebrow">
-                  Choose Handover Point · {COD_HANDOVER_MAX_RADIUS_KM} km Seller Convenience Zone
+                  Propose Handover Schedule · {COD_HANDOVER_MAX_RADIUS_KM} km Seller Convenience
+                  Zone
                 </p>
                 <h1>{acceptingOrder.listingSnapshot.title}</h1>
                 <p className="seller-helper-text">
-                  Buyer: <strong>{acceptingOrder.counterpartyName}</strong> ·{" "}
-                  <strong>{formatRupiah(acceptingOrder.listingSnapshot.priceIdr)}</strong>
+                  Buyer: <strong>{acceptingOrder.counterpartyName}</strong>
+                  {acceptingOrder.buyerMemberTier ? (
+                    <> ({formatMemberTierLabel(acceptingOrder.buyerMemberTier)})</>
+                  ) : null}{" "}
+                  · <strong>{formatRupiah(acceptingOrder.listingSnapshot.priceIdr)}</strong>
                 </p>
               </div>
 
               <OrderStepper status={acceptingOrder.status} />
+
+              <div className="schedule-deadlines-bar" role="note">
+                <span>
+                  <Clock aria-hidden="true" className="seller-inline-icon" />{" "}
+                  <strong>Propose by (4h):</strong>{" "}
+                  {formatWibDateTime(acceptingOrder.proposalDeadlineMs)}
+                </span>
+                <span>
+                  <Calendar aria-hidden="true" className="seller-inline-icon" />{" "}
+                  <strong>Agree by (24h):</strong>{" "}
+                  {formatWibDateTime(acceptingOrder.agreementDeadlineMs)}
+                </span>
+                <span>
+                  <strong>Handover allowance (7d):</strong>{" "}
+                  {formatWibDateTime(acceptingOrder.completionDeadlineMs)}
+                </span>
+              </div>
 
               {seller.homeAnchor ? (
                 <section aria-label="Nearby public places" className="handover-places-section">
@@ -970,13 +1258,19 @@ export function OrdersWorkspace({
                   }
                   role="status"
                 >
-                  <MapPin aria-hidden="true" className="size-4" />
+                  {isFrontGateSelected ? (
+                    <Home aria-hidden="true" className="size-4" />
+                  ) : (
+                    <MapPin aria-hidden="true" className="size-4" />
+                  )}
                   <span>
-                    {codOutOfBounds
-                      ? `${formatDistanceKm(codDistanceKm)} from your Home Anchor · Outside the ${COD_HANDOVER_MAX_RADIUS_KM} km limit`
-                      : selectedPlace
-                        ? `${selectedPlace.name} · ${formatDistanceKm(codDistanceKm)} from your Home Anchor · Within ${COD_HANDOVER_MAX_RADIUS_KM} km`
-                        : `Custom public pin · ${formatDistanceKm(codDistanceKm)} from your Home Anchor · Within ${COD_HANDOVER_MAX_RADIUS_KM} km`}
+                    {isFrontGateSelected
+                      ? "Seller front gate opted in for this transaction · Eligible only when all windows finish by 18:00 WIB"
+                      : codOutOfBounds
+                        ? `${formatDistanceKm(codDistanceKm)} from your Home Anchor · Outside the ${COD_HANDOVER_MAX_RADIUS_KM} km limit`
+                        : selectedPlace
+                          ? `${selectedPlace.name} · ${formatDistanceKm(codDistanceKm)} from your Home Anchor · Within ${COD_HANDOVER_MAX_RADIUS_KM} km`
+                          : `Custom public pin · ${formatDistanceKm(codDistanceKm)} from your Home Anchor · Within ${COD_HANDOVER_MAX_RADIUS_KM} km`}
                   </span>
                 </div>
               ) : (
@@ -987,99 +1281,225 @@ export function OrdersWorkspace({
               )}
 
               <form className="seller-location-form" noValidate onSubmit={handleSubmitAcceptCod}>
-                <div className="seller-field-group">
-                  <div className="seller-field-header">
-                    <Label htmlFor="cod-address">Public Handover Point label</Label>
-                    <button
-                      className="seller-copy-btn"
-                      disabled={!codAddress.trim() && !codPoint}
-                      onClick={() =>
-                        void copyText(
-                          "cod-draft",
-                          codAddress.trim() || (codPoint ? formatCoordsFallback(codPoint) : ""),
-                        )
+                {acceptingOrder.buyerMemberTier === "trusted" ? (
+                  <fieldset className="schedule-optin-fieldset">
+                    <legend className="schedule-fieldset-legend">
+                      Optional front gate (Trusted Member only)
+                    </legend>
+                    <label className="schedule-checkbox-row" htmlFor="cod-front-gate-opt-in">
+                      <input
+                        checked={frontGateOptIn}
+                        id="cod-front-gate-opt-in"
+                        name="frontGateOptIn"
+                        onChange={(event) => handleToggleFrontGateOptIn(event.target.checked)}
+                        type="checkbox"
+                      />
+                      <span>
+                        <strong>Opt in to offer my front gate for this transaction only</strong>
+                        <small>
+                          Off by default — member tier alone never discloses your front gate.
+                          Requires every offered 30-minute window to finish by 18:00 WIB.
+                        </small>
+                      </span>
+                    </label>
+                  </fieldset>
+                ) : (
+                  <p className="seller-helper-text">
+                    This transaction uses a public Handover Point. Front gate opt-in is available
+                    only for Trusted Members on pre-18:00 WIB windows.
+                  </p>
+                )}
+
+                {!isFrontGateSelected ? (
+                  <div className="seller-field-group">
+                    <div className="seller-field-header">
+                      <Label htmlFor="cod-address">Public Handover Point label</Label>
+                      <button
+                        className="seller-copy-btn"
+                        disabled={!codAddress.trim() && !codPoint}
+                        onClick={() =>
+                          void copyText(
+                            "cod-draft",
+                            codAddress.trim() || (codPoint ? formatCoordsFallback(codPoint) : ""),
+                          )
+                        }
+                        type="button"
+                      >
+                        {copiedId === "cod-draft" ? (
+                          <>
+                            <Check aria-hidden="true" className="seller-inline-icon" /> Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy aria-hidden="true" className="seller-inline-icon" /> Copy
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <textarea
+                      className="seller-textarea"
+                      id="cod-address"
+                      onChange={(event) => setCodAddress(event.target.value)}
+                      placeholder={
+                        geocoding
+                          ? "Resolving public location label from OpenStreetMap…"
+                          : "Filled automatically when you select a public place or drop a pin"
                       }
-                      type="button"
-                    >
-                      {copiedId === "cod-draft" ? (
-                        <>
-                          <Check aria-hidden="true" className="seller-inline-icon" /> Copied
-                        </>
-                      ) : (
-                        <>
-                          <Copy aria-hidden="true" className="seller-inline-icon" /> Copy
-                        </>
-                      )}
-                    </button>
+                      rows={2}
+                      value={codAddress}
+                    />
+                    {geocodeFallbackNotice ? (
+                      <p className="seller-warning-text" role="status">
+                        {geocodeFallbackNotice}
+                      </p>
+                    ) : null}
                   </div>
-                  <textarea
-                    className="seller-textarea"
-                    id="cod-address"
-                    onChange={(event) => setCodAddress(event.target.value)}
-                    placeholder={
-                      geocoding
-                        ? "Resolving public location label from OpenStreetMap…"
-                        : "Filled automatically when you select a public place or drop a pin"
-                    }
-                    rows={2}
-                    value={codAddress}
-                  />
-                  {geocodeFallbackNotice ? (
-                    <p className="seller-warning-text" role="status">
-                      {geocodeFallbackNotice}
-                    </p>
-                  ) : null}
-                </div>
+                ) : null}
 
                 <div className="seller-field-group">
                   <Label htmlFor="cod-landmark">
-                    {pinSource === "custom_pin"
-                      ? "Landmark note (required for custom pin)"
-                      : "Landmark note (optional)"}
+                    {isFrontGateSelected
+                      ? "Front-gate landmark note (required)"
+                      : pinSource === "custom_pin"
+                        ? "Landmark note (required for custom pin)"
+                        : "Landmark note (optional)"}
                   </Label>
                   <Input
-                    aria-required={pinSource === "custom_pin"}
+                    aria-required={isFrontGateSelected || pinSource === "custom_pin"}
                     id="cod-landmark"
                     maxLength={200}
                     onChange={(event) => setCodLandmark(event.target.value)}
-                    placeholder="e.g. Main park gate near the fountain"
-                    required={pinSource === "custom_pin"}
+                    placeholder={
+                      isFrontGateSelected
+                        ? "e.g. Outside the dark green front gate near the mailbox"
+                        : "e.g. Main park gate near the fountain"
+                    }
+                    required={isFrontGateSelected || pinSource === "custom_pin"}
                     value={codLandmark}
                   />
                 </div>
 
-                <div className="seller-field-group">
-                  <Label htmlFor="cod-date">Handover date (WIB)</Label>
-                  <Input
-                    id="cod-date"
-                    min={wibDate(Date.now())}
-                    onChange={(event) => setCodDate(event.target.value)}
-                    required
-                    type="date"
-                    value={codDate}
-                  />
-                  <Label htmlFor="cod-time">
-                    <Clock aria-hidden="true" className="seller-inline-icon" /> Handover time (WIB)
-                  </Label>
-                  <select
-                    className="seller-select"
-                    id="cod-time"
-                    onChange={(event) => setCodTime(event.target.value)}
-                    value={codTime}
-                  >
-                    {HANDOVER_TIME_SLOTS.map((slot) => (
-                      <option key={slot} value={slot}>
-                        {slot} WIB
-                      </option>
+                <fieldset className="schedule-windows-fieldset">
+                  <legend className="schedule-fieldset-legend">
+                    Proposed 30-minute WIB windows (at least {HANDOVER_MIN_PROPOSED_WINDOWS})
+                  </legend>
+                  <p className="seller-helper-text">
+                    Offer at least {HANDOVER_MIN_PROPOSED_WINDOWS} distinct future 30-minute windows
+                    within 07:00–22:00 WIB (final slot 21:30–22:00 WIB) and inside the 7-day
+                    handover allowance. The buyer chooses one window or requests an adjustment.
+                  </p>
+                  <div className="schedule-window-rows">
+                    {proposedWindows.map((win, index) => (
+                      <div className="schedule-window-row" key={index}>
+                        <div className="schedule-window-field">
+                          <Label htmlFor={`cod-window-date-${index}`}>
+                            Window {index + 1} date (WIB)
+                          </Label>
+                          <Input
+                            id={`cod-window-date-${index}`}
+                            max={formatWibDate(acceptingOrder.completionDeadlineMs)}
+                            min={formatWibDate(Date.now())}
+                            name={`windowDate_${index}`}
+                            onChange={(event) =>
+                              handleUpdateWindow(index, "date", event.target.value)
+                            }
+                            required
+                            type="date"
+                            value={win.date}
+                          />
+                        </div>
+                        <div className="schedule-window-field">
+                          <Label htmlFor={`cod-window-time-${index}`}>
+                            Window {index + 1} time (WIB)
+                          </Label>
+                          <select
+                            className="seller-select"
+                            id={`cod-window-time-${index}`}
+                            name={`windowStartTime_${index}`}
+                            onChange={(event) =>
+                              handleUpdateWindow(index, "startTime", event.target.value)
+                            }
+                            value={win.startTime}
+                          >
+                            {HANDOVER_WINDOW_START_SLOTS.map((slot) => (
+                              <option key={slot} value={slot}>
+                                {formatSlotRangeLabel(slot)}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        {proposedWindows.length > HANDOVER_MIN_PROPOSED_WINDOWS ? (
+                          <button
+                            aria-label={`Remove window ${index + 1}`}
+                            className="schedule-window-remove-btn"
+                            onClick={() => handleRemoveWindow(index)}
+                            title={`Remove window ${index + 1}`}
+                            type="button"
+                          >
+                            <Trash2 aria-hidden="true" className="size-4" />
+                          </button>
+                        ) : null}
+                      </div>
                     ))}
-                  </select>
-                  <div className="seller-privacy-banner">
-                    <ShieldCheck aria-hidden="true" className="seller-inline-icon" />
-                    <p>
-                      The buyer receives only the chosen Handover Point and landmark. Your Home
-                      Anchor and 2 km convenience zone are never shared.
-                    </p>
                   </div>
+                  {proposedWindows.length < HANDOVER_MAX_PROPOSED_WINDOWS ? (
+                    <Button
+                      onClick={handleAddWindow}
+                      size="sm"
+                      type="button"
+                      variant="outline"
+                    >
+                      <Plus aria-hidden="true" className="size-3.5" />
+                      Add another 30-minute window
+                    </Button>
+                  ) : null}
+                </fieldset>
+
+                {!isFrontGateSelected ? (
+                  <fieldset
+                    className={
+                      proposalHasEveningWindow
+                        ? "schedule-optin-fieldset is-highlighted"
+                        : "schedule-optin-fieldset"
+                    }
+                  >
+                    <legend className="schedule-fieldset-legend">
+                      {proposalHasEveningWindow
+                        ? "Evening safety confirmation (required from 18:00 WIB)"
+                        : "Public & well-lit point confirmation"}
+                    </legend>
+                    <label className="schedule-checkbox-row" htmlFor="cod-public-well-lit">
+                      <input
+                        checked={publicAndWellLit}
+                        id="cod-public-well-lit"
+                        name="publicAndWellLit"
+                        onChange={(event) => {
+                          setPublicAndWellLit(event.target.checked);
+                          setAcceptError(null);
+                        }}
+                        required={proposalHasEveningWindow}
+                        type="checkbox"
+                      />
+                      <span>
+                        <strong>
+                          Confirm this Handover Point is a public, well-lit location
+                        </strong>
+                        <small>
+                          Required whenever any offered window starts at or extends past 18:00 WIB
+                          (including 21:30–22:00 WIB).
+                        </small>
+                      </span>
+                    </label>
+                  </fieldset>
+                ) : null}
+
+                <div className="seller-privacy-banner">
+                  <ShieldCheck aria-hidden="true" className="seller-inline-icon" />
+                  <p>
+                    {isFrontGateSelected
+                      ? "Because you explicitly opted in for this Trusted Member transaction, only this buyer receives your front-gate pin and landmark note. Your 2 km convenience zone and home address stay private."
+                      : "The buyer receives only the chosen Handover Point, landmark, and proposed windows. Your Home Anchor, 2 km convenience zone, and nearby directory are never shared."}
+                  </p>
                 </div>
 
                 {acceptError ? (
@@ -1091,15 +1511,13 @@ export function OrdersWorkspace({
                 <div className="buyer-checkout-actions">
                   <Button
                     className="w-full"
-                    disabled={
-                      !seller.homeAnchor || !codPoint || codOutOfBounds || submittingAccept
-                    }
+                    disabled={!seller.homeAnchor || submittingAccept}
                     size="lg"
                     type="submit"
                   >
                     {submittingAccept
-                      ? "Saving Handover Point…"
-                      : "Confirm & Schedule Handover"}
+                      ? "Sending Handover Proposal…"
+                      : "Propose Handover Schedule"}
                   </Button>
                   <Button
                     className="w-full"
@@ -1264,16 +1682,17 @@ export function OrdersWorkspace({
                     <OrderStepper status={order.status} />
                   )}
 
-                  {/* Seller POV: Choose Handover Point & Schedule */}
+                  {/* Seller POV: Propose Handover Point & Schedule */}
                   {order.role === "seller" && order.status === "awaiting_seller" ? (
                     <div className="order-action-box">
                       <p className="seller-helper-text">
-                        Buyer funds are held in simulated Escrow. Choose a nearby public Handover
-                        Point within {COD_HANDOVER_MAX_RADIUS_KM} km of your Home Anchor and
-                        schedule the handover.
+                        Buyer funds are held in simulated Escrow. Choose a nearby Handover Point
+                        within {COD_HANDOVER_MAX_RADIUS_KM} km and propose at least{" "}
+                        {HANDOVER_MIN_PROPOSED_WINDOWS} future 30-minute WIB windows before{" "}
+                        <strong>{formatWibDateTime(order.proposalDeadlineMs)}</strong>.
                       </p>
                       <Button onClick={() => startAcceptCod(order)} size="lg" type="button">
-                        Choose Handover Point & Schedule
+                        Choose Handover Point & Propose Schedule
                       </Button>
                     </div>
                   ) : null}
@@ -1282,9 +1701,227 @@ export function OrdersWorkspace({
                   {order.role === "buyer" && order.status === "awaiting_seller" ? (
                     <div className="order-info-box">
                       <p className="seller-helper-text">
-                        Waiting for Seller <strong>{order.counterpartyName}</strong> to choose a
-                        public Handover Point and schedule the handover.
+                        Waiting for Seller <strong>{order.counterpartyName}</strong> to propose a
+                        Handover Point and at least {HANDOVER_MIN_PROPOSED_WINDOWS} 30-minute WIB
+                        windows before{" "}
+                        <strong>{formatWibDateTime(order.proposalDeadlineMs)}</strong>.
                       </p>
+                    </div>
+                  ) : null}
+
+                  {/* Proposed Schedule view (Proposal recorded separately from agreement) */}
+                  {order.status === "schedule_proposed" &&
+                  order.handoverPoint &&
+                  order.scheduleProposal ? (
+                    <div className="order-handover-section">
+                      {order.role === "buyer" ? (
+                        <HandoverLocationMap
+                          handoverPoint={order.handoverPoint}
+                          mode="buyer-view"
+                        />
+                      ) : null}
+
+                      <div className="order-handover-details">
+                        <div className="seller-field-header">
+                          <p className="eyebrow">Proposed Handover Schedule · Awaiting Agreement</p>
+                          <span className="schedule-point-kind-pill">
+                            {order.handoverPointKind === "front_gate"
+                              ? "Seller front gate (this transaction only)"
+                              : order.handoverPointPublicWellLit
+                                ? "Public, well-lit point"
+                                : "Public point"}
+                          </span>
+                        </div>
+
+                        <p className="order-handover-address">
+                          <MapPin aria-hidden="true" className="seller-inline-icon" />{" "}
+                          {order.handoverAddress ?? formatCoordsFallback(order.handoverPoint)}
+                        </p>
+                        {order.handoverLandmark ? (
+                          <p className="seller-helper-text">
+                            <strong>Landmark:</strong> {order.handoverLandmark}
+                          </p>
+                        ) : null}
+                        <p className="seller-helper-text">
+                          <Clock aria-hidden="true" className="seller-inline-icon" /> Mutual
+                          agreement deadline (24h):{" "}
+                          <strong>{formatWibDateTime(order.agreementDeadlineMs)}</strong>
+                        </p>
+
+                        <div className="schedule-offered-block">
+                          <p className="schedule-offered-title">Seller-offered 30-minute windows</p>
+                          <ul className="schedule-offered-list">
+                            {order.scheduleProposal.windows.map((win) => {
+                              const acceptKey = `${order.id}:${win.id}`;
+                              return (
+                                <li className="schedule-offered-item" key={win.id}>
+                                  <span>
+                                    <Calendar aria-hidden="true" className="seller-inline-icon" />{" "}
+                                    <strong>{formatHandoverWindowLabel(win)}</strong>
+                                  </span>
+                                  {order.role === "buyer" ? (
+                                    <Button
+                                      disabled={
+                                        acceptingWindowKey !== null || submittingAdjustment
+                                      }
+                                      onClick={() => void handleBuyerAcceptWindow(order, win.id)}
+                                      size="sm"
+                                      type="button"
+                                    >
+                                      {acceptingWindowKey === acceptKey
+                                        ? "Agreeing…"
+                                        : "Accept window"}
+                                    </Button>
+                                  ) : null}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+
+                        {order.pendingAdjustment?.status === "pending" ? (
+                          <div className="schedule-adjustment-card is-pending" role="status">
+                            <p className="schedule-adjustment-title">
+                              Pending buyer adjustment request
+                            </p>
+                            <p className="seller-helper-text">
+                              Requested window:{" "}
+                              <strong>
+                                {formatHandoverWindowLabel(order.pendingAdjustment.window)}
+                              </strong>
+                            </p>
+                            {order.role === "seller" ? (
+                              <div className="order-buyer-actions-row">
+                                <Button
+                                  disabled={reviewingAdjustmentKey !== null}
+                                  onClick={() =>
+                                    void handleSellerReviewAdjustment(order, "approve")
+                                  }
+                                  size="sm"
+                                  type="button"
+                                >
+                                  {reviewingAdjustmentKey === `${order.id}:approve`
+                                    ? "Approving…"
+                                    : "Approve Adjustment"}
+                                </Button>
+                                <Button
+                                  disabled={reviewingAdjustmentKey !== null}
+                                  onClick={() =>
+                                    void handleSellerReviewAdjustment(order, "decline")
+                                  }
+                                  size="sm"
+                                  type="button"
+                                  variant="outline"
+                                >
+                                  {reviewingAdjustmentKey === `${order.id}:decline`
+                                    ? "Declining…"
+                                    : "Decline Adjustment"}
+                                </Button>
+                              </div>
+                            ) : (
+                              <p className="seller-helper-text">
+                                Waiting for Seller <strong>{order.counterpartyName}</strong> to
+                                approve or decline. You can still accept one of the offered windows
+                                above.
+                              </p>
+                            )}
+                          </div>
+                        ) : order.pendingAdjustment?.status === "declined" ? (
+                          <div className="schedule-adjustment-card" role="status">
+                            <p className="seller-helper-text">
+                              {order.role === "buyer"
+                                ? `Your adjustment request (${formatHandoverWindowLabel(order.pendingAdjustment.window)}) was declined. Accept one of the seller's offered windows above or request another 30-minute WIB window.`
+                                : `You declined the buyer's adjustment request (${formatHandoverWindowLabel(order.pendingAdjustment.window)}). Your original offered windows remain active.`}
+                            </p>
+                          </div>
+                        ) : order.role === "seller" ? (
+                          <p className="seller-helper-text">
+                            Waiting for Buyer <strong>{order.counterpartyName}</strong> to accept
+                            an offered window or request a time adjustment.
+                          </p>
+                        ) : null}
+
+                        {order.role === "buyer" &&
+                        order.pendingAdjustment?.status !== "pending" ? (
+                          <div className="schedule-adjust-toggle-wrap">
+                            <Button
+                              aria-expanded={adjustingOrderId === order.id}
+                              onClick={() =>
+                                adjustingOrderId === order.id
+                                  ? setAdjustingOrderId(null)
+                                  : openBuyerAdjustmentForm(order)
+                              }
+                              size="sm"
+                              type="button"
+                              variant="outline"
+                            >
+                              <Clock aria-hidden="true" className="size-3.5" />
+                              {adjustingOrderId === order.id
+                                ? "Cancel adjustment"
+                                : "Request a different time"}
+                            </Button>
+
+                            {adjustingOrderId === order.id ? (
+                              <form
+                                className="schedule-adjustment-form"
+                                onSubmit={(event) =>
+                                  void handleBuyerRequestAdjustment(event, order)
+                                }
+                              >
+                                <p className="seller-helper-text">
+                                  Propose a future 30-minute WIB window within 07:00–22:00 WIB and
+                                  inside the 7-day allowance. The seller must approve it before the
+                                  schedule is agreed.
+                                </p>
+                                <div className="schedule-window-row">
+                                  <div className="schedule-window-field">
+                                    <Label htmlFor={`adjust-date-${order.id}`}>
+                                      Preferred date (WIB)
+                                    </Label>
+                                    <Input
+                                      id={`adjust-date-${order.id}`}
+                                      max={formatWibDate(order.completionDeadlineMs)}
+                                      min={formatWibDate(Date.now())}
+                                      name="adjustmentDate"
+                                      onChange={(event) => setAdjustmentDate(event.target.value)}
+                                      required
+                                      type="date"
+                                      value={adjustmentDate}
+                                    />
+                                  </div>
+                                  <div className="schedule-window-field">
+                                    <Label htmlFor={`adjust-time-${order.id}`}>
+                                      Preferred 30-minute window (WIB)
+                                    </Label>
+                                    <select
+                                      className="seller-select"
+                                      id={`adjust-time-${order.id}`}
+                                      name="adjustmentTime"
+                                      onChange={(event) => setAdjustmentTime(event.target.value)}
+                                      value={adjustmentTime}
+                                    >
+                                      {HANDOVER_WINDOW_START_SLOTS.map((slot) => (
+                                        <option key={slot} value={slot}>
+                                          {formatSlotRangeLabel(slot)}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                </div>
+                                <Button
+                                  disabled={submittingAdjustment}
+                                  size="sm"
+                                  type="submit"
+                                >
+                                  {submittingAdjustment
+                                    ? "Sending request…"
+                                    : "Request Adjustment"}
+                                </Button>
+                              </form>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
                     </div>
                   ) : null}
 
@@ -1300,7 +1937,11 @@ export function OrdersWorkspace({
 
                       <div className="order-handover-details">
                         <div className="seller-field-header">
-                          <p className="eyebrow">Scheduled Handover Point</p>
+                          <p className="eyebrow">
+                            {order.legacySellerEnteredSchedule
+                              ? "Seller-Entered Handover Point (Legacy)"
+                              : "Agreed Handover Schedule"}
+                          </p>
                           {order.handoverAddress ? (
                             <button
                               className="seller-copy-btn"
@@ -1338,13 +1979,41 @@ export function OrdersWorkspace({
                             <strong>Landmark:</strong> {order.handoverLandmark}
                           </p>
                         ) : null}
-                        {order.handoverTime ? (
-                          <p className="order-handover-time">
-                            <Clock aria-hidden="true" className="seller-inline-icon" /> Schedule:{" "}
-                            <strong>
-                              {order.handoverDate} {order.handoverTime} WIB
-                            </strong>
-                          </p>
+                        {order.agreedSchedule ? (
+                          <>
+                            <p className="order-handover-time">
+                              <Clock aria-hidden="true" className="seller-inline-icon" /> Agreed
+                              window:{" "}
+                              <strong>
+                                {formatHandoverWindowLabel(order.agreedSchedule.window)}
+                              </strong>
+                            </p>
+                            <p className="seller-helper-text">
+                              {order.agreedSchedule.agreedBy === "buyer"
+                                ? "Agreed by Buyer from the seller's proposed windows."
+                                : "Agreed after Seller approved the buyer's requested time adjustment."}
+                              {order.handoverPointKind === "front_gate"
+                                ? " · Seller front gate (opted in for this transaction only)."
+                                : order.handoverPointPublicWellLit
+                                  ? " · Confirmed public, well-lit Handover Point."
+                                  : ""}
+                            </p>
+                          </>
+                        ) : order.handoverTime ? (
+                          <>
+                            <p className="order-handover-time">
+                              <Clock aria-hidden="true" className="seller-inline-icon" /> Schedule:{" "}
+                              <strong>
+                                {order.handoverDate} {order.handoverTime} WIB
+                              </strong>
+                            </p>
+                            {order.legacySellerEnteredSchedule ? (
+                              <p className="seller-helper-text">
+                                Recorded as a legacy seller-entered appointment (no buyer schedule
+                                declaration recorded).
+                              </p>
+                            ) : null}
+                          </>
                         ) : null}
 
                         {order.role === "buyer" ? (

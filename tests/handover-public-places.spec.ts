@@ -257,7 +257,9 @@ test("seller sees real OSM public places on map & list, enforces 2 km limit, and
     const cameraCard = sellerPage.locator("li.order-full-card", {
       hasText: "Vintage Film Camera",
     });
-    await cameraCard.getByRole("button", { name: "Choose Handover Point & Schedule" }).click();
+    await cameraCard
+      .getByRole("button", { name: "Choose Handover Point & Propose Schedule" })
+      .click();
 
     const placesRegion = sellerPage.getByRole("region", { name: "Nearby public places" });
     await expect(placesRegion).toContainText("Taman Balai Kota Bandung");
@@ -303,39 +305,47 @@ test("seller sees real OSM public places on map & list, enforces 2 km limit, and
     }
 
     await sellerPage.locator("#cod-landmark").fill("Outside the main coffee terrace");
-    await sellerPage.locator("#cod-date").fill(TOMORROW_DATE);
-    await sellerPage.locator("#cod-time").selectOption("15:00");
-    await sellerPage.getByRole("button", { name: "Confirm & Schedule Handover" }).click();
+    await sellerPage.locator("#cod-window-date-0").fill(TOMORROW_DATE);
+    await sellerPage.locator("#cod-window-time-0").selectOption("15:00");
+    await sellerPage.locator("#cod-window-date-1").fill(TOMORROW_DATE);
+    await sellerPage.locator("#cod-window-time-1").selectOption("16:30");
+    await sellerPage.getByRole("button", { name: "Propose Handover Schedule" }).click();
 
     await expect(sellerPage.getByRole("status").first()).toContainText(
-      'Handover Point scheduled for "Vintage Film Camera"',
+      'Handover Schedule proposed for "Vintage Film Camera"',
     );
 
     // Server-side 2 km boundary check: just outside 2 km is rejected; exact 2.0 km is accepted.
     const boundaryResults = await sellerPage.evaluate(
       async ({ orderId: targetOrderId, outside, exact, date }) => {
         const path = "/src/utils/orders.ts";
-        const { acceptOrderAndSetHandover } = await import(/* @vite-ignore */ path);
-        const rejected = await acceptOrderAndSetHandover({
+        const { proposeHandoverSchedule } = await import(/* @vite-ignore */ path);
+        const windows = [
+          { date, startTime: "14:00" },
+          { date, startTime: "15:00" },
+        ];
+        const rejected = await proposeHandoverSchedule({
           data: {
             orderId: targetOrderId,
             handoverPoint: outside,
             handoverPointSource: "custom_pin",
             handoverAddress: "Outside Public Square",
             handoverLandmark: "North entrance gate",
-            handoverDate: date,
-            handoverTime: "15:00",
+            publicAndWellLit: true,
+            frontGateOptIn: false,
+            windows,
           },
         });
-        const accepted = await acceptOrderAndSetHandover({
+        const accepted = await proposeHandoverSchedule({
           data: {
             orderId: targetOrderId,
             handoverPoint: exact,
             handoverPointSource: "custom_pin",
             handoverAddress: "Boundary Park 2 km",
             handoverLandmark: "East park entrance",
-            handoverDate: date,
-            handoverTime: "15:00",
+            publicAndWellLit: true,
+            frontGateOptIn: false,
+            windows,
           },
         });
         return { rejected, accepted };
@@ -364,7 +374,7 @@ test("seller sees real OSM public places on map & list, enforces 2 km limit, and
     });
     await expect(buyerCameraCard).toContainText("Alun-Alun Kopi Braga, Jl. Braga");
     await expect(buyerCameraCard).toContainText("Outside the main coffee terrace");
-    await expect(buyerCameraCard).toContainText("15:00 WIB");
+    await expect(buyerCameraCard).toContainText("15:00–15:30 WIB");
     await expect(buyerPage.locator("body")).not.toContainText(PRIVATE_HOME_ADDRESS);
     await expect(buyerPage.locator("body")).not.toContainText("Home Anchor (private)");
     await expect(buyerPage.locator("body")).not.toContainText("Taman Balai Kota Bandung");
@@ -391,17 +401,21 @@ test("seller sees real OSM public places on map & list, enforces 2 km limit, and
         const buyerMod = "/src/utils/buyer.ts";
         const ordersMod = "/src/utils/orders.ts";
         const { getMyOrders } = await import(/* @vite-ignore */ buyerMod);
-        const { acceptOrderAndSetHandover } = await import(/* @vite-ignore */ ordersMod);
+        const { proposeHandoverSchedule } = await import(/* @vite-ignore */ ordersMod);
         const orders = await getMyOrders();
-        const mutateAttempt = await acceptOrderAndSetHandover({
+        const mutateAttempt = await proposeHandoverSchedule({
           data: {
             orderId: targetOrderId,
             handoverPoint: point,
             handoverPointSource: "custom_pin",
             handoverAddress: "Spoofed",
             handoverLandmark: "Spoofed landmark",
-            handoverDate: date,
-            handoverTime: "15:00",
+            publicAndWellLit: true,
+            frontGateOptIn: false,
+            windows: [
+              { date, startTime: "15:00" },
+              { date, startTime: "16:00" },
+            ],
           },
         });
         return { orders, mutateAttempt };
@@ -518,7 +532,7 @@ test("empty results and lookup failure open the custom pin picker, require a lan
     });
 
     await openOrders(page);
-    await page.getByRole("button", { name: "Choose Handover Point & Schedule" }).click();
+    await page.getByRole("button", { name: "Choose Handover Point & Propose Schedule" }).click();
 
     // 1. Empty results automatically open custom public pin picker and offer retry.
     await expect(
@@ -528,9 +542,11 @@ test("empty results and lookup failure open the custom pin picker, require a lan
 
     // Place a custom pin and verify landmark is required before saving.
     await page.getByRole("button", { name: "Place custom pin inside 2 km zone" }).click();
-    await page.locator("#cod-date").fill(TOMORROW_DATE);
-    await page.locator("#cod-time").selectOption("14:30");
-    await page.getByRole("button", { name: "Confirm & Schedule Handover" }).click();
+    await page.locator("#cod-window-date-0").fill(TOMORROW_DATE);
+    await page.locator("#cod-window-time-0").selectOption("14:30");
+    await page.locator("#cod-window-date-1").fill(TOMORROW_DATE);
+    await page.locator("#cod-window-time-1").selectOption("16:00");
+    await page.getByRole("button", { name: "Propose Handover Schedule" }).click();
     await expect(
       page
         .getByRole("alert")
@@ -546,19 +562,19 @@ test("empty results and lookup failure open the custom pin picker, require a lan
     ).toBeVisible();
     await expect(page.getByRole("region", { name: "Custom public pin picker" })).toBeVisible();
     await expect(page.locator("#cod-landmark")).toHaveValue("Front fountain gate near security post");
-    await expect(page.locator("#cod-time")).toHaveValue("14:30");
+    await expect(page.locator("#cod-window-time-0")).toHaveValue("14:30");
 
     // Retry again -> succeeds, draft is STILL preserved, and real OSM place now appears!
     await page.getByRole("button", { name: "Retry lookup" }).click();
     const placesRegion = page.getByRole("region", { name: "Nearby public places" });
     await expect(placesRegion).toContainText("Perpustakaan Daerah");
     await expect(page.locator("#cod-landmark")).toHaveValue("Front fountain gate near security post");
-    await expect(page.locator("#cod-time")).toHaveValue("14:30");
+    await expect(page.locator("#cod-window-time-0")).toHaveValue("14:30");
 
-    // Seller can still save their custom public pin with the required landmark!
-    await page.getByRole("button", { name: "Confirm & Schedule Handover" }).click();
+    // Seller can still submit their custom public pin with the required landmark!
+    await page.getByRole("button", { name: "Propose Handover Schedule" }).click();
     await expect(page.getByRole("status").first()).toContainText(
-      'Handover Point scheduled for "Mechanical Keyboard"',
+      'Handover Schedule proposed for "Mechanical Keyboard"',
     );
   } finally {
     await Promise.all([

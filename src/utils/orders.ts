@@ -1,4 +1,3 @@
-import { legacyHandoverStart, wibDate } from "@/chat";
 import { createServerFn } from "@tanstack/react-start";
 import { deleteCookie, getCookie } from "@tanstack/react-start/server";
 import { FieldValue } from "firebase-admin/firestore";
@@ -19,24 +18,34 @@ import {
   type SellerPrivateProfileDocument,
 } from "./firebase.server";
 import {
+  mapOrderDocumentToItem,
+  parseStoredAgreedSchedule,
+  parseStoredPendingAdjustment,
+  parseStoredScheduleProposal,
+  serializeWindowForDoc,
+} from "./order-mapper.server";
+import {
   COD_HANDOVER_MAX_RADIUS_KM,
   formatDistanceKm,
   haversineDistanceKm,
   isValidDisputeReason,
-  isValidHandoverTimeWib,
-  isValidPaymentMethod,
   normalizeOrderStatus,
   type DisputeReason,
-  type EscrowStatus,
   type MarketplaceOrderItem,
-  type OrderStatus,
 } from "@/buyer-domain";
 import type { HandoverPointSource } from "@/handover-places";
+import {
+  HANDOVER_AGREEMENT_DEADLINE_MS,
+  HANDOVER_COMPLETION_ALLOWANCE_MS,
+  validateBuyerAdjustmentWindow,
+  validateScheduleProposal,
+  type HandoverPointKind,
+  type HandoverWindowInput,
+} from "@/handover-schedule";
 import type { MapPoint } from "@/map-points";
 import {
   getSellerListingQuota,
   LISTING_SLOT_STATUSES,
-  listingPhotos,
   isValidListingPhotoDataUrl,
   isValidMapPoint,
 } from "@/seller-domain";
@@ -55,13 +64,6 @@ async function getSessionUser() {
     deleteCookie(SESSION_COOKIE, { path: "/" });
     return null;
   }
-}
-
-function formatPublicIdentity(profile: MemberProfile | undefined): string {
-  if (!profile || !profile.public_first_name) return "Member";
-  return [profile.public_first_name, profile.public_last_initial]
-    .filter((part): part is string => typeof part === "string" && part.length > 0)
-    .join(" ");
 }
 
 function buildHandoverProfileUpdate(profile: MemberProfile, partnerId: string) {
@@ -105,54 +107,6 @@ function buildHandoverProfileUpdate(profile: MemberProfile, partnerId: string) {
   };
 }
 
-function mapOrderToItem(
-  orderId: string,
-  order: Partial<MarketplaceOrderDocument>,
-  role: "buyer" | "seller",
-  counterparty: MemberProfile | undefined,
-  overrides: Partial<MarketplaceOrderItem> = {},
-): MarketplaceOrderItem {
-  const snapshot = order.listing_snapshot!;
-  const nowMs = Date.now();
-  return {
-    id: orderId,
-    listingId: order.listing_id ?? "",
-    buyerId: order.buyer_id ?? "",
-    sellerId: order.seller_id ?? "",
-    role,
-    counterpartyName: formatPublicIdentity(counterparty),
-    listingSnapshot: {
-      title: snapshot.title,
-      photoDataUrl: listingPhotos(snapshot)[0] ?? null,
-      priceIdr: snapshot.price_idr,
-      category: snapshot.category,
-      condition: snapshot.condition,
-    },
-    paymentMethod: isValidPaymentMethod(order.payment_method) ? order.payment_method : "qris",
-    escrowStatus: (order.escrow_status ?? "held") as EscrowStatus,
-    status: normalizeOrderStatus(order.status) as OrderStatus,
-    handoverPoint: isValidMapPoint(order.handover_point) ? order.handover_point : null,
-    handoverAddress:
-      typeof order.handover_address === "string" ? order.handover_address : null,
-    handoverLandmark:
-      typeof order.handover_landmark === "string" ? order.handover_landmark : null,
-    handoverDate: order.handover_start_ms ? wibDate(order.handover_start_ms) : null,
-    handoverTime: typeof order.handover_time === "string" ? order.handover_time : null,
-    acceptedAtMs: order.accepted_at?.toMillis?.() ?? null,
-    completedAtMs: order.completed_at?.toMillis?.() ?? null,
-    buyerSatisfied: Boolean(order.buyer_satisfied),
-    disputeReason: typeof order.dispute_reason === "string" ? order.dispute_reason : null,
-    disputeNote: typeof order.dispute_note === "string" ? order.dispute_note : null,
-    disputePhotoUrl: isValidListingPhotoDataUrl(order.dispute_photo_url)
-      ? order.dispute_photo_url
-      : null,
-    disputedAtMs: order.disputed_at?.toMillis?.() ?? null,
-    resolvedAtMs: order.resolved_at?.toMillis?.() ?? null,
-    createdAtMs: order.created_at?.toMillis?.() ?? nowMs,
-    ...overrides,
-  };
-}
-
 function parseOrderIdOnly(input: unknown): { orderId: string } {
   if (typeof input !== "object" || input === null) {
     throw new Error("Invalid order ID.");
@@ -165,14 +119,31 @@ function parseOrderIdOnly(input: unknown): { orderId: string } {
   return { orderId };
 }
 
-type AcceptOrderInput = {
+type ProposeHandoverScheduleInput = {
   orderId: string;
-  handoverPoint: MapPoint;
+  handoverPoint: MapPoint | null;
   handoverPointSource: HandoverPointSource;
   handoverAddress: string;
   handoverLandmark: string | null;
-  handoverTime: string;
-  handoverDate: string | null;
+  publicAndWellLit: boolean;
+  frontGateOptIn: boolean;
+  windows: HandoverWindowInput[];
+};
+
+type AcceptProposedWindowInput = {
+  orderId: string;
+  windowId: string;
+};
+
+type RequestAdjustmentInput = {
+  orderId: string;
+  date: string;
+  startTime: string;
+};
+
+type ReviewAdjustmentInput = {
+  orderId: string;
+  decision: "approve" | "decline";
 };
 
 type SubmitComplaintInput = {
@@ -182,29 +153,46 @@ type SubmitComplaintInput = {
   photoDataUrl: string | null;
 };
 
-function parseAcceptOrderInput(input: unknown): AcceptOrderInput {
+function parseProposeHandoverScheduleInput(input: unknown): ProposeHandoverScheduleInput {
   if (typeof input !== "object" || input === null) {
-    throw new Error("Invalid Handover Point details.");
+    throw new Error("Invalid handover schedule proposal.");
   }
   const data = input as Record<string, unknown>;
   const { orderId } = parseOrderIdOnly(data);
-  if (!isValidMapPoint(data.handoverPoint)) {
-    throw new Error("Select a public place or drop a Handover Point pin first.");
-  }
+
   const rawSource = data.handoverPointSource;
   let handoverPointSource: HandoverPointSource = "custom_pin";
   if (rawSource !== undefined) {
-    if (rawSource !== "osm_directory" && rawSource !== "custom_pin") {
+    if (
+      rawSource !== "osm_directory" &&
+      rawSource !== "custom_pin" &&
+      rawSource !== "front_gate"
+    ) {
       throw new Error("Invalid Handover Point source.");
     }
     handoverPointSource = rawSource;
   }
 
+  let handoverPoint: MapPoint | null = null;
+  if (handoverPointSource !== "front_gate") {
+    if (!isValidMapPoint(data.handoverPoint)) {
+      throw new Error("Select a public place or drop a Handover Point pin first.");
+    }
+    handoverPoint = {
+      lat: data.handoverPoint.lat,
+      lng: data.handoverPoint.lng,
+    };
+  }
+
   const handoverAddress =
     typeof data.handoverAddress === "string" ? data.handoverAddress.trim() : "";
-  if (handoverAddress.length === 0 || handoverAddress.length > 400) {
+  if (
+    handoverPointSource !== "front_gate" &&
+    (handoverAddress.length === 0 || handoverAddress.length > 400)
+  ) {
     throw new Error("Enter a public location name or label for the Handover Point.");
   }
+
   const landmarkRaw =
     typeof data.handoverLandmark === "string" ? data.handoverLandmark.trim() : "";
   if (landmarkRaw.length > 200) {
@@ -213,30 +201,70 @@ function parseAcceptOrderInput(input: unknown): AcceptOrderInput {
   if (handoverPointSource === "custom_pin" && landmarkRaw.length < 3) {
     throw new Error("Add a landmark note (at least 3 characters) for a custom public pin.");
   }
-  if (!isValidHandoverTimeWib(data.handoverTime)) {
+  if (handoverPointSource === "front_gate" && landmarkRaw.length < 3) {
     throw new Error(
-      "Choose a valid handover time between 08:00 and 18:00 WIB.",
+      "Add a front-gate landmark note (at least 3 characters) so the buyer knows where to meet outside.",
     );
   }
 
-  const date = data.handoverDate;
-  if (date !== undefined && date !== null && (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-      !Number.isFinite(Date.parse(date + "T00:00:00Z")) || new Date(date + "T00:00:00Z").toISOString().slice(0, 10) !== date)) {
-    throw new Error("Choose a valid handover date.");
-  }
+  const rawWindows = Array.isArray(data.windows) ? data.windows : [];
+  const windows: HandoverWindowInput[] = rawWindows.map((entry) => {
+    const item = typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {};
+    return {
+      date: typeof item.date === "string" ? item.date.trim() : "",
+      startTime: typeof item.startTime === "string" ? item.startTime.trim() : "",
+    };
+  });
 
   return {
     orderId,
-    handoverDate: typeof date === "string" ? date : null,
-    handoverPoint: {
-      lat: data.handoverPoint.lat,
-      lng: data.handoverPoint.lng,
-    },
+    handoverPoint,
     handoverPointSource,
     handoverAddress,
     handoverLandmark: landmarkRaw.length > 0 ? landmarkRaw : null,
-    handoverTime: data.handoverTime.trim(),
+    publicAndWellLit: data.publicAndWellLit === true,
+    frontGateOptIn: data.frontGateOptIn === true,
+    windows,
   };
+}
+
+function parseAcceptProposedWindowInput(input: unknown): AcceptProposedWindowInput {
+  if (typeof input !== "object" || input === null) {
+    throw new Error("Invalid handover window selection.");
+  }
+  const data = input as Record<string, unknown>;
+  const { orderId } = parseOrderIdOnly(data);
+  const windowId = typeof data.windowId === "string" ? data.windowId.trim() : "";
+  if (windowId.length === 0 || windowId.length > 64) {
+    throw new Error("Choose an offered handover window.");
+  }
+  return { orderId, windowId };
+}
+
+function parseRequestAdjustmentInput(input: unknown): RequestAdjustmentInput {
+  if (typeof input !== "object" || input === null) {
+    throw new Error("Invalid adjustment request.");
+  }
+  const data = input as Record<string, unknown>;
+  const { orderId } = parseOrderIdOnly(data);
+  const date = typeof data.date === "string" ? data.date.trim() : "";
+  const startTime = typeof data.startTime === "string" ? data.startTime.trim() : "";
+  if (!date || !startTime) {
+    throw new Error("Choose a date and 30-minute WIB start time for your adjustment request.");
+  }
+  return { orderId, date, startTime };
+}
+
+function parseReviewAdjustmentInput(input: unknown): ReviewAdjustmentInput {
+  if (typeof input !== "object" || input === null) {
+    throw new Error("Invalid adjustment review.");
+  }
+  const data = input as Record<string, unknown>;
+  const { orderId } = parseOrderIdOnly(data);
+  if (data.decision !== "approve" && data.decision !== "decline") {
+    throw new Error("Choose whether to approve or decline the buyer's adjustment request.");
+  }
+  return { orderId, decision: data.decision };
 }
 
 function parseSubmitComplaintInput(input: unknown): SubmitComplaintInput {
@@ -262,8 +290,12 @@ function parseSubmitComplaintInput(input: unknown): SubmitComplaintInput {
   return { orderId, reason: data.reason, note, photoDataUrl };
 }
 
-export const acceptOrderAndSetHandover = createServerFn({ method: "POST" })
-  .validator(parseAcceptOrderInput)
+function samePoint(a: MapPoint | null, b: MapPoint): boolean {
+  return a !== null && Math.abs(a.lat - b.lat) < 1e-6 && Math.abs(a.lng - b.lng) < 1e-6;
+}
+
+export const proposeHandoverSchedule = createServerFn({ method: "POST" })
+  .validator(parseProposeHandoverScheduleInput)
   .handler(
     async ({
       data,
@@ -292,10 +324,7 @@ export const acceptOrderAndSetHandover = createServerFn({ method: "POST" })
           }
           const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
           if (order.seller_id !== user.id) {
-            throw new Error("You do not have permission to schedule this order.");
-          }
-          if (normalizeOrderStatus(order.status) !== "awaiting_seller") {
-            throw new Error("This order has already been processed.");
+            throw new Error("Only the seller of this order can propose a Handover Schedule.");
           }
           if (!order.listing_snapshot || typeof order.buyer_id !== "string") {
             throw new Error("Order details are incomplete.");
@@ -317,41 +346,256 @@ export const acceptOrderAndSetHandover = createServerFn({ method: "POST" })
             );
           }
 
-          const distanceKm = haversineDistanceKm(homeAnchor, data.handoverPoint);
-          if (distanceKm > COD_HANDOVER_MAX_RADIUS_KM) {
+          const buyerSnap = await transaction.get(memberProfileRef(order.buyer_id));
+          const buyer = buyerSnap.data() as MemberProfile | undefined;
+          const buyerTier = resolveMemberTier(buyer);
+          const nowMs = Date.now();
+          const checkoutMs = order.created_at?.toMillis?.() ?? nowMs;
+
+          const pointKind: HandoverPointKind =
+            data.handoverPointSource === "front_gate" ? "front_gate" : "public";
+          const effectivePoint: MapPoint =
+            pointKind === "front_gate" ? homeAnchor : data.handoverPoint!;
+
+          if (pointKind === "public") {
+            const distanceKm = haversineDistanceKm(homeAnchor, effectivePoint);
+            if (distanceKm > COD_HANDOVER_MAX_RADIUS_KM) {
+              throw new Error(
+                `Handover Point is ${formatDistanceKm(distanceKm)} from your Home Anchor (maximum ${COD_HANDOVER_MAX_RADIUS_KM} km).`,
+              );
+            }
+          }
+
+          const effectivePublicWellLit = pointKind === "public" && data.publicAndWellLit;
+          const effectiveFrontGateOptIn = pointKind === "front_gate" && data.frontGateOptIn;
+
+          const validation = validateScheduleProposal({
+            checkoutMs,
+            nowMs,
+            buyerTier,
+            pointKind,
+            publicAndWellLit: effectivePublicWellLit,
+            frontGateOptIn: effectiveFrontGateOptIn,
+            windows: data.windows,
+          });
+          if (!validation.ok) {
+            throw new Error(validation.message);
+          }
+
+          const currentStatus = normalizeOrderStatus(order.status);
+          if (currentStatus === "schedule_proposed") {
+            const existingProposal = parseStoredScheduleProposal(order.schedule_proposal);
+            const existingPoint = isValidMapPoint(order.handover_point)
+              ? order.handover_point
+              : null;
+            const sameWindowIds =
+              existingProposal !== null &&
+              existingProposal.pointKind === pointKind &&
+              existingProposal.windows.length === validation.windows.length &&
+              existingProposal.windows.every(
+                (win, idx) => win.id === validation.windows[idx]?.id,
+              );
+            if (sameWindowIds && samePoint(existingPoint, effectivePoint)) {
+              return mapOrderDocumentToItem(orderRef.id, order, "seller", buyer);
+            }
+            throw new Error("A handover schedule has already been proposed for this order.");
+          }
+          if (currentStatus !== "awaiting_seller") {
+            throw new Error("This order is no longer awaiting a seller schedule proposal.");
+          }
+
+          const effectiveAddress =
+            pointKind === "front_gate"
+              ? "Seller front gate (private for this transaction)"
+              : data.handoverAddress;
+
+          const proposalDoc = {
+            point_kind: pointKind,
+            public_and_well_lit: effectivePublicWellLit,
+            front_gate_opt_in: effectiveFrontGateOptIn,
+            windows: validation.windows.map(serializeWindowForDoc),
+            proposed_at_ms: nowMs,
+            proposed_by: user.id,
+          };
+
+          transaction.update(orderRef, {
+            status: "schedule_proposed",
+            handover_point: effectivePoint,
+            handover_point_source: data.handoverPointSource,
+            handover_point_kind: pointKind,
+            handover_point_public_well_lit: effectivePublicWellLit,
+            front_gate_opt_in: effectiveFrontGateOptIn,
+            handover_address: effectiveAddress,
+            handover_landmark: data.handoverLandmark,
+            handover_time: null,
+            handover_start_ms: null,
+            handover_end_ms: null,
+            accepted_at: null,
+            schedule_proposal: proposalDoc,
+            pending_adjustment: null,
+            agreed_schedule: null,
+            updated_at: FieldValue.serverTimestamp(),
+          });
+
+          return mapOrderDocumentToItem(orderRef.id, order, "seller", buyer, {
+            status: "schedule_proposed",
+            handoverPoint: effectivePoint,
+            handoverPointKind: pointKind,
+            handoverPointPublicWellLit: effectivePublicWellLit,
+            frontGateOptIn: effectiveFrontGateOptIn,
+            handoverAddress: effectiveAddress,
+            handoverLandmark: data.handoverLandmark,
+            handoverDate: null,
+            handoverTime: null,
+            handoverEndTime: null,
+            handoverStartMs: null,
+            handoverEndMs: null,
+            acceptedAtMs: null,
+            scheduleProposal: {
+              pointKind,
+              publicAndWellLit: effectivePublicWellLit,
+              frontGateOptIn: effectiveFrontGateOptIn,
+              windows: validation.windows,
+              proposedAtMs: nowMs,
+              proposedBy: user.id,
+            },
+            pendingAdjustment: null,
+            agreedSchedule: null,
+            legacySellerEnteredSchedule: false,
+          });
+        });
+
+        return { ok: true, order: updatedOrder };
+      } catch (error) {
+        return {
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not save the Handover Schedule proposal. Please try again.",
+        };
+      }
+    },
+  );
+
+export const acceptProposedHandoverWindow = createServerFn({ method: "POST" })
+  .validator(parseAcceptProposedWindowInput)
+  .handler(
+    async ({
+      data,
+    }): Promise<
+      { ok: true; order: MarketplaceOrderItem } | { ok: false; message: string }
+    > => {
+      const user = await getSessionUser();
+      if (user === null) {
+        return { ok: false, message: "Your session expired. Sign in again." };
+      }
+
+      const orderRef = marketplaceOrdersCollection().doc(data.orderId);
+      const buyerRef = memberProfileRef(user.id);
+
+      try {
+        const updatedOrder = await getAdminFirestore().runTransaction(async (transaction) => {
+          const [orderSnap, buyerSnap] = await Promise.all([
+            transaction.get(orderRef),
+            transaction.get(buyerRef),
+          ]);
+
+          if (!orderSnap.exists) {
+            throw new Error("Order not found.");
+          }
+          const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
+          if (order.buyer_id !== user.id) {
+            throw new Error("Only the buyer of this order can accept an offered handover window.");
+          }
+          if (!order.listing_snapshot || typeof order.seller_id !== "string") {
+            throw new Error("Order details are incomplete.");
+          }
+
+          const buyer = buyerSnap.data() as MemberProfile | undefined;
+          if (!buyer || buyer.is_restricted || isMemberSuspended(buyer)) {
+            throw new Error("Your account is currently restricted.");
+          }
+
+          const sellerSnap = await transaction.get(memberProfileRef(order.seller_id));
+          const seller = sellerSnap.data() as MemberProfile | undefined;
+
+          const currentStatus = normalizeOrderStatus(order.status);
+          const existingAgreed = parseStoredAgreedSchedule(order.agreed_schedule);
+          if (currentStatus === "handover_scheduled") {
+            if (
+              existingAgreed?.window.id === data.windowId &&
+              existingAgreed.agreedBy === "buyer"
+            ) {
+              return mapOrderDocumentToItem(orderRef.id, order, "buyer", seller);
+            }
+            throw new Error("A Handover Schedule has already been agreed for this order.");
+          }
+          if (currentStatus !== "schedule_proposed") {
+            throw new Error("There is no active schedule proposal to accept for this order.");
+          }
+
+          const proposal = parseStoredScheduleProposal(order.schedule_proposal);
+          if (!proposal) {
+            throw new Error("This order has no proposed handover windows.");
+          }
+
+          const nowMs = Date.now();
+          const checkoutMs = order.created_at?.toMillis?.() ?? nowMs;
+          if (nowMs > checkoutMs + HANDOVER_AGREEMENT_DEADLINE_MS) {
+            throw new Error("The 24-hour agreement deadline from checkout has passed.");
+          }
+
+          const chosen = proposal.windows.find((win) => win.id === data.windowId);
+          if (!chosen) {
+            throw new Error("Choose one of the handover windows offered by the seller.");
+          }
+          if (chosen.startMs <= nowMs) {
             throw new Error(
-              `Handover Point is ${formatDistanceKm(distanceKm)} from your Home Anchor (maximum ${COD_HANDOVER_MAX_RADIUS_KM} km).`,
+              "That offered handover window has already started. Choose another future window or request an adjustment.",
+            );
+          }
+          if (chosen.endMs > checkoutMs + HANDOVER_COMPLETION_ALLOWANCE_MS) {
+            throw new Error(
+              "That handover window exceeds the 7-day handover allowance from checkout.",
             );
           }
 
-          const buyerSnap = await transaction.get(memberProfileRef(order.buyer_id));
-          const buyer = buyerSnap.data() as MemberProfile | undefined;
-          const nowMs = Date.now();
-
-          const handoverStart = data.handoverDate
-            ? Date.parse(data.handoverDate + "T" + data.handoverTime + ":00+07:00")
-            : legacyHandoverStart(data.handoverTime, nowMs);
-          if (handoverStart <= nowMs) throw new Error("Choose a handover time in the future.");
+          const agreedDoc = {
+            window: serializeWindowForDoc(chosen),
+            agreed_at_ms: nowMs,
+            agreed_by: "buyer" as const,
+            buyer_agreed_at_ms: nowMs,
+            seller_approved_at_ms: null,
+          };
 
           transaction.update(orderRef, {
-            handover_start_ms: handoverStart,
             status: "handover_scheduled",
-            handover_point: data.handoverPoint,
-            handover_point_source: data.handoverPointSource,
-            handover_address: data.handoverAddress,
-            handover_landmark: data.handoverLandmark,
-            handover_time: data.handoverTime,
+            handover_time: chosen.startTime,
+            handover_start_ms: chosen.startMs,
+            handover_end_ms: chosen.endMs,
+            pending_adjustment: null,
+            agreed_schedule: agreedDoc,
             accepted_at: FieldValue.serverTimestamp(),
             updated_at: FieldValue.serverTimestamp(),
           });
 
-          return mapOrderToItem(orderRef.id, order, "seller", buyer, {
+          return mapOrderDocumentToItem(orderRef.id, order, "buyer", seller, {
             status: "handover_scheduled",
-            handoverPoint: data.handoverPoint,
-            handoverAddress: data.handoverAddress,
-            handoverLandmark: data.handoverLandmark,
-            handoverDate: wibDate(handoverStart),
-            handoverTime: data.handoverTime,
+            handoverDate: chosen.date,
+            handoverTime: chosen.startTime,
+            handoverEndTime: chosen.endTime,
+            handoverStartMs: chosen.startMs,
+            handoverEndMs: chosen.endMs,
+            pendingAdjustment: null,
+            agreedSchedule: {
+              window: chosen,
+              agreedAtMs: nowMs,
+              agreedBy: "buyer",
+              buyerAgreedAtMs: nowMs,
+              sellerApprovedAtMs: null,
+            },
+            legacySellerEnteredSchedule: false,
             acceptedAtMs: nowMs,
           });
         });
@@ -363,7 +607,300 @@ export const acceptOrderAndSetHandover = createServerFn({ method: "POST" })
           message:
             error instanceof Error
               ? error.message
-              : "Could not save the Handover Point schedule. Please try again.",
+              : "Could not accept the handover window. Please try again.",
+        };
+      }
+    },
+  );
+
+export const requestHandoverScheduleAdjustment = createServerFn({ method: "POST" })
+  .validator(parseRequestAdjustmentInput)
+  .handler(
+    async ({
+      data,
+    }): Promise<
+      { ok: true; order: MarketplaceOrderItem } | { ok: false; message: string }
+    > => {
+      const user = await getSessionUser();
+      if (user === null) {
+        return { ok: false, message: "Your session expired. Sign in again." };
+      }
+
+      const orderRef = marketplaceOrdersCollection().doc(data.orderId);
+      const buyerRef = memberProfileRef(user.id);
+
+      try {
+        const updatedOrder = await getAdminFirestore().runTransaction(async (transaction) => {
+          const [orderSnap, buyerSnap] = await Promise.all([
+            transaction.get(orderRef),
+            transaction.get(buyerRef),
+          ]);
+
+          if (!orderSnap.exists) {
+            throw new Error("Order not found.");
+          }
+          const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
+          if (order.buyer_id !== user.id) {
+            throw new Error("Only the buyer of this order can request a schedule adjustment.");
+          }
+          if (!order.listing_snapshot || typeof order.seller_id !== "string") {
+            throw new Error("Order details are incomplete.");
+          }
+
+          const buyer = buyerSnap.data() as MemberProfile | undefined;
+          if (!buyer || buyer.is_restricted || isMemberSuspended(buyer)) {
+            throw new Error("Your account is currently restricted.");
+          }
+
+          const currentStatus = normalizeOrderStatus(order.status);
+          if (currentStatus !== "schedule_proposed") {
+            throw new Error(
+              "Schedule adjustments can only be requested while a seller proposal is open.",
+            );
+          }
+
+          const proposal = parseStoredScheduleProposal(order.schedule_proposal);
+          if (!proposal) {
+            throw new Error("This order has no proposed handover windows.");
+          }
+
+          const sellerSnap = await transaction.get(memberProfileRef(order.seller_id));
+          const seller = sellerSnap.data() as MemberProfile | undefined;
+
+          const nowMs = Date.now();
+          const checkoutMs = order.created_at?.toMillis?.() ?? nowMs;
+          const validation = validateBuyerAdjustmentWindow({
+            checkoutMs,
+            nowMs,
+            proposal,
+            window: { date: data.date, startTime: data.startTime },
+          });
+          if (!validation.ok) {
+            throw new Error(validation.message);
+          }
+
+          const existingAdjustment = parseStoredPendingAdjustment(order.pending_adjustment);
+          if (existingAdjustment?.status === "pending") {
+            if (existingAdjustment.window.id === validation.window.id) {
+              return mapOrderDocumentToItem(orderRef.id, order, "buyer", seller);
+            }
+            throw new Error("An adjustment request is already waiting for the seller's approval.");
+          }
+
+          const adjustmentDoc = {
+            window: serializeWindowForDoc(validation.window),
+            requested_at_ms: nowMs,
+            requested_by: user.id,
+            status: "pending" as const,
+            reviewed_at_ms: null,
+            reviewed_by: null,
+          };
+
+          transaction.update(orderRef, {
+            pending_adjustment: adjustmentDoc,
+            updated_at: FieldValue.serverTimestamp(),
+          });
+
+          return mapOrderDocumentToItem(orderRef.id, order, "buyer", seller, {
+            pendingAdjustment: {
+              window: validation.window,
+              requestedAtMs: nowMs,
+              requestedBy: user.id,
+              status: "pending",
+              reviewedAtMs: null,
+              reviewedBy: null,
+            },
+          });
+        });
+
+        return { ok: true, order: updatedOrder };
+      } catch (error) {
+        return {
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not send the schedule adjustment request. Please try again.",
+        };
+      }
+    },
+  );
+
+export const reviewHandoverScheduleAdjustment = createServerFn({ method: "POST" })
+  .validator(parseReviewAdjustmentInput)
+  .handler(
+    async ({
+      data,
+    }): Promise<
+      { ok: true; order: MarketplaceOrderItem } | { ok: false; message: string }
+    > => {
+      const user = await getSessionUser();
+      if (user === null) {
+        return { ok: false, message: "Your session expired. Sign in again." };
+      }
+
+      const orderRef = marketplaceOrdersCollection().doc(data.orderId);
+      const sellerRef = memberProfileRef(user.id);
+
+      try {
+        const updatedOrder = await getAdminFirestore().runTransaction(async (transaction) => {
+          const [orderSnap, sellerSnap] = await Promise.all([
+            transaction.get(orderRef),
+            transaction.get(sellerRef),
+          ]);
+
+          if (!orderSnap.exists) {
+            throw new Error("Order not found.");
+          }
+          const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
+          if (order.seller_id !== user.id) {
+            throw new Error(
+              "Only the seller of this order can review a buyer adjustment request.",
+            );
+          }
+          if (!order.listing_snapshot || typeof order.buyer_id !== "string") {
+            throw new Error("Order details are incomplete.");
+          }
+
+          const seller = sellerSnap.data() as MemberProfile | undefined;
+          if (!seller || seller.is_restricted || isMemberSuspended(seller)) {
+            throw new Error("Your Seller account is currently restricted.");
+          }
+
+          const buyerSnap = await transaction.get(memberProfileRef(order.buyer_id));
+          const buyer = buyerSnap.data() as MemberProfile | undefined;
+
+          const currentStatus = normalizeOrderStatus(order.status);
+          const existingAdjustment = parseStoredPendingAdjustment(order.pending_adjustment);
+          const existingAgreed = parseStoredAgreedSchedule(order.agreed_schedule);
+
+          if (
+            data.decision === "approve" &&
+            currentStatus === "handover_scheduled" &&
+            existingAgreed?.agreedBy === "seller_approved_adjustment" &&
+            existingAdjustment?.status === "approved"
+          ) {
+            return mapOrderDocumentToItem(orderRef.id, order, "seller", buyer);
+          }
+          if (
+            data.decision === "decline" &&
+            currentStatus === "schedule_proposed" &&
+            existingAdjustment?.status === "declined"
+          ) {
+            return mapOrderDocumentToItem(orderRef.id, order, "seller", buyer);
+          }
+
+          if (
+            currentStatus !== "schedule_proposed" ||
+            !existingAdjustment ||
+            existingAdjustment.status !== "pending"
+          ) {
+            throw new Error("There is no pending buyer adjustment request to review.");
+          }
+
+          const nowMs = Date.now();
+          const checkoutMs = order.created_at?.toMillis?.() ?? nowMs;
+          if (nowMs > checkoutMs + HANDOVER_AGREEMENT_DEADLINE_MS) {
+            throw new Error("The 24-hour agreement deadline from checkout has passed.");
+          }
+
+          if (data.decision === "approve") {
+            const requestedWindow = existingAdjustment.window;
+            if (requestedWindow.startMs <= nowMs) {
+              throw new Error(
+                "The requested adjustment window has already started and can no longer be approved.",
+              );
+            }
+            if (requestedWindow.endMs > checkoutMs + HANDOVER_COMPLETION_ALLOWANCE_MS) {
+              throw new Error(
+                "The requested adjustment window exceeds the 7-day handover allowance from checkout.",
+              );
+            }
+
+            const reviewedAdjustment = {
+              window: serializeWindowForDoc(requestedWindow),
+              requested_at_ms: existingAdjustment.requestedAtMs,
+              requested_by: existingAdjustment.requestedBy,
+              status: "approved" as const,
+              reviewed_at_ms: nowMs,
+              reviewed_by: user.id,
+            };
+            const agreedDoc = {
+              window: serializeWindowForDoc(requestedWindow),
+              agreed_at_ms: nowMs,
+              agreed_by: "seller_approved_adjustment" as const,
+              buyer_agreed_at_ms: existingAdjustment.requestedAtMs,
+              seller_approved_at_ms: nowMs,
+            };
+
+            transaction.update(orderRef, {
+              status: "handover_scheduled",
+              handover_time: requestedWindow.startTime,
+              handover_start_ms: requestedWindow.startMs,
+              handover_end_ms: requestedWindow.endMs,
+              pending_adjustment: reviewedAdjustment,
+              agreed_schedule: agreedDoc,
+              accepted_at: FieldValue.serverTimestamp(),
+              updated_at: FieldValue.serverTimestamp(),
+            });
+
+            return mapOrderDocumentToItem(orderRef.id, order, "seller", buyer, {
+              status: "handover_scheduled",
+              handoverDate: requestedWindow.date,
+              handoverTime: requestedWindow.startTime,
+              handoverEndTime: requestedWindow.endTime,
+              handoverStartMs: requestedWindow.startMs,
+              handoverEndMs: requestedWindow.endMs,
+              pendingAdjustment: {
+                ...existingAdjustment,
+                status: "approved",
+                reviewedAtMs: nowMs,
+                reviewedBy: user.id,
+              },
+              agreedSchedule: {
+                window: requestedWindow,
+                agreedAtMs: nowMs,
+                agreedBy: "seller_approved_adjustment",
+                buyerAgreedAtMs: existingAdjustment.requestedAtMs,
+                sellerApprovedAtMs: nowMs,
+              },
+              legacySellerEnteredSchedule: false,
+              acceptedAtMs: nowMs,
+            });
+          }
+
+          const declinedAdjustment = {
+            window: serializeWindowForDoc(existingAdjustment.window),
+            requested_at_ms: existingAdjustment.requestedAtMs,
+            requested_by: existingAdjustment.requestedBy,
+            status: "declined" as const,
+            reviewed_at_ms: nowMs,
+            reviewed_by: user.id,
+          };
+
+          transaction.update(orderRef, {
+            pending_adjustment: declinedAdjustment,
+            updated_at: FieldValue.serverTimestamp(),
+          });
+
+          return mapOrderDocumentToItem(orderRef.id, order, "seller", buyer, {
+            pendingAdjustment: {
+              ...existingAdjustment,
+              status: "declined",
+              reviewedAtMs: nowMs,
+              reviewedBy: user.id,
+            },
+          });
+        });
+
+        return { ok: true, order: updatedOrder };
+      } catch (error) {
+        return {
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not review the adjustment request. Please try again.",
         };
       }
     },
@@ -455,7 +992,7 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
             transaction.update(buyerRef, buyerProgress.update);
           }
 
-          const updatedOrder = mapOrderToItem(orderRef.id, order, "buyer", seller, {
+          const updatedOrder = mapOrderDocumentToItem(orderRef.id, order, "buyer", seller, {
             escrowStatus: "released",
             status: "completed",
             completedAtMs: nowMs,
@@ -545,7 +1082,7 @@ export const submitOrderComplaint = createServerFn({ method: "POST" })
             });
           }
 
-          return mapOrderToItem(orderRef.id, order, "buyer", seller, {
+          return mapOrderDocumentToItem(orderRef.id, order, "buyer", seller, {
             status: "disputed",
             escrowStatus: "held",
             disputeReason: data.reason,
@@ -648,7 +1185,7 @@ export const approveOrderRefund = createServerFn({ method: "POST" })
             });
           }
 
-          return mapOrderToItem(orderRef.id, order, "seller", buyer, {
+          return mapOrderDocumentToItem(orderRef.id, order, "seller", buyer, {
             status: "refunded",
             escrowStatus: "refunded",
             resolvedAtMs: nowMs,
@@ -708,7 +1245,7 @@ export const escalateOrderDispute = createServerFn({ method: "POST" })
             updated_at: FieldValue.serverTimestamp(),
           });
 
-          return mapOrderToItem(orderRef.id, order, "seller", buyer, {
+          return mapOrderDocumentToItem(orderRef.id, order, "seller", buyer, {
             status: "under_review",
             escrowStatus: "held",
           });

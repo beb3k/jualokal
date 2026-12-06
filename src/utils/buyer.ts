@@ -1,5 +1,5 @@
-import { wibDate } from "@/chat";
 import { blockedMemberIds, contactBlockRef } from "./contact-block.server";
+import { mapOrderDocumentToItem } from "./order-mapper.server";
 import { CHECKOUT_HOLD_MS } from "@/checkout";
 import { createServerFn } from "@tanstack/react-start";
 import { deleteCookie, getCookie } from "@tanstack/react-start/server";
@@ -26,11 +26,11 @@ import {
   isActiveOrderStatus,
   isValidPaymentMethod,
   normalizeOrderStatus,
-  type EscrowStatus,
   type MarketplaceOrderItem,
   type NearbyListingItem,
   type PaymentMethod,
 } from "@/buyer-domain";
+import { getOrderHandoverDeadlines } from "@/handover-schedule";
 import { DISCOVERY_CATEGORIES, type DiscoveryCategory } from "@/discovery";
 import type { MapPoint } from "@/map-points";
 import {
@@ -442,6 +442,7 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
             updated_at: FieldValue.serverTimestamp(),
           });
 
+          const deadlines = getOrderHandoverDeadlines(nowMs);
           const item: MarketplaceOrderItem = {
             id: orderRef.id,
             listingId: listingRef.id,
@@ -460,9 +461,23 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
             escrowStatus: "held",
             status: "awaiting_seller",
             handoverPoint: null,
+            handoverPointKind: null,
+            handoverPointPublicWellLit: false,
+            frontGateOptIn: false,
             handoverAddress: null,
             handoverLandmark: null,
+            handoverDate: null,
             handoverTime: null,
+            handoverEndTime: null,
+            handoverStartMs: null,
+            handoverEndMs: null,
+            scheduleProposal: null,
+            pendingAdjustment: null,
+            agreedSchedule: null,
+            legacySellerEnteredSchedule: false,
+            proposalDeadlineMs: deadlines.proposalDeadlineMs,
+            agreementDeadlineMs: deadlines.agreementDeadlineMs,
+            completionDeadlineMs: deadlines.completionDeadlineMs,
             acceptedAtMs: null,
             completedAtMs: null,
             buyerSatisfied: false,
@@ -537,44 +552,9 @@ export const getMyOrders = createServerFn({ method: "GET" }).handler(
     if (rawEntries.length === 0) return [];
 
     const profiles = await fetchProfilesByIds(rawEntries.map((entry) => entry.counterpartyId));
-    const orders: MarketplaceOrderItem[] = rawEntries.map(({ id, role, raw, counterpartyId }) => ({
-      id,
-      listingId: raw.listing_id,
-      buyerId: raw.buyer_id,
-      sellerId: raw.seller_id,
-      role,
-      counterpartyName: formatPublicIdentity(profiles.get(counterpartyId)),
-      listingSnapshot: {
-        title: raw.listing_snapshot.title,
-        photoDataUrl: listingPhotos(raw.listing_snapshot)[0] ?? null,
-        priceIdr: raw.listing_snapshot.price_idr,
-        category: raw.listing_snapshot.category,
-        condition: raw.listing_snapshot.condition,
-      },
-      paymentMethod: isValidPaymentMethod(raw.payment_method) ? raw.payment_method : "qris",
-      escrowStatus: (raw.escrow_status ?? "held") as EscrowStatus,
-      status: normalizeOrderStatus(raw.status),
-      handoverPoint: isValidMapPoint(raw.handover_point) ? raw.handover_point : null,
-      handoverAddress:
-        typeof raw.handover_address === "string" ? raw.handover_address : null,
-      handoverLandmark:
-        typeof raw.handover_landmark === "string" ? raw.handover_landmark : null,
-      handoverDate: raw.handover_start_ms ? wibDate(raw.handover_start_ms) : null,
-      handoverTime: typeof raw.handover_time === "string" ? raw.handover_time : null,
-      acceptedAtMs: raw.accepted_at?.toMillis?.() ?? null,
-      completedAtMs: raw.completed_at?.toMillis?.() ?? null,
-      buyerSatisfied: Boolean(raw.buyer_satisfied),
-      cancelledByBuyerBlock: raw.cancellation_reason === "buyer_contact_block",
-      ...(role === "buyer" && raw.strike_expires_ms ? { strikeExpiresMs: raw.strike_expires_ms } : {}),
-      disputeReason: typeof raw.dispute_reason === "string" ? raw.dispute_reason : null,
-      disputeNote: typeof raw.dispute_note === "string" ? raw.dispute_note : null,
-      disputePhotoUrl: isValidListingPhotoDataUrl(raw.dispute_photo_url)
-        ? raw.dispute_photo_url
-        : null,
-      disputedAtMs: raw.disputed_at?.toMillis?.() ?? null,
-      resolvedAtMs: raw.resolved_at?.toMillis?.() ?? null,
-      createdAtMs: raw.created_at?.toMillis?.() ?? Date.now(),
-    }));
+    const orders: MarketplaceOrderItem[] = rawEntries.map(({ id, role, raw, counterpartyId }) =>
+      mapOrderDocumentToItem(id, raw, role, profiles.get(counterpartyId)),
+    );
 
     orders.sort((a, b) => b.createdAtMs - a.createdAtMs);
     return orders;

@@ -5,7 +5,7 @@ export const OVERPASS_API_URL = "https://overpass-api.de/api/interpreter";
 export const HANDOVER_PLACES_MAX_RESULTS = 25;
 export const HANDOVER_PLACES_TIMEOUT_MS = 18_000;
 
-export type HandoverPointSource = "osm_directory" | "custom_pin";
+export type HandoverPointSource = "osm_directory" | "custom_pin" | "front_gate";
 
 export type PublicHandoverPlace = {
   id: string;

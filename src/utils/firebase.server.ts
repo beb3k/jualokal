@@ -151,11 +151,59 @@ export type MarketplaceOrderDocument = {
   escrow_status: EscrowStatus;
   status: OrderStatus;
   handover_point: MapPoint | null;
-  handover_point_source?: "osm_directory" | "custom_pin" | null;
+  handover_point_source?: "osm_directory" | "custom_pin" | "front_gate" | null;
+  handover_point_kind?: "public" | "front_gate" | null;
+  handover_point_public_well_lit?: boolean;
+  front_gate_opt_in?: boolean;
   handover_address: string | null;
   handover_landmark: string | null;
   handover_time: string | null;
   handover_start_ms?: number | null;
+  handover_end_ms?: number | null;
+  schedule_proposal?: {
+    point_kind: "public" | "front_gate";
+    public_and_well_lit: boolean;
+    front_gate_opt_in: boolean;
+    windows: Array<{
+      id: string;
+      date: string;
+      start_time: string;
+      end_time: string;
+      start_ms: number;
+      end_ms: number;
+    }>;
+    proposed_at_ms: number;
+    proposed_by: string;
+  } | null;
+  pending_adjustment?: {
+    window: {
+      id: string;
+      date: string;
+      start_time: string;
+      end_time: string;
+      start_ms: number;
+      end_ms: number;
+    };
+    requested_at_ms: number;
+    requested_by: string;
+    status: "pending" | "approved" | "declined";
+    reviewed_at_ms: number | null;
+    reviewed_by: string | null;
+  } | null;
+  agreed_schedule?: {
+    window: {
+      id: string;
+      date: string;
+      start_time: string;
+      end_time: string;
+      start_ms: number;
+      end_ms: number;
+    };
+    agreed_at_ms: number;
+    agreed_by: "buyer" | "seller_approved_adjustment";
+    buyer_agreed_at_ms: number;
+    seller_approved_at_ms: number | null;
+  } | null;
   accepted_at: Timestamp | null;
   completed_at: Timestamp | null;
   buyer_satisfied: boolean;
