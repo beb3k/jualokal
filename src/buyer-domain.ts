@@ -8,6 +8,7 @@ import {
   type HandoverAdjustmentRequest,
   type HandoverAgreedSchedule,
   type HandoverPointKind,
+  type HandoverRescheduleRequest,
   type HandoverScheduleProposal,
 } from "./handover-schedule";
 import type { MapPoint } from "./map-points";
@@ -154,6 +155,7 @@ export type MarketplaceOrderItem = {
   scheduleProposal?: HandoverScheduleProposal | null;
   pendingAdjustment?: HandoverAdjustmentRequest | null;
   agreedSchedule?: HandoverAgreedSchedule | null;
+  rescheduleRequest?: HandoverRescheduleRequest | null;
   legacySellerEnteredSchedule?: boolean;
   proposalDeadlineMs: number;
   agreementDeadlineMs: number;

@@ -8,6 +8,7 @@ export const HANDOVER_MAX_PROPOSED_WINDOWS = 6;
 export const HANDOVER_PROPOSAL_DEADLINE_MS = 4 * 60 * 60 * 1000;
 export const HANDOVER_AGREEMENT_DEADLINE_MS = 24 * 60 * 60 * 1000;
 export const HANDOVER_COMPLETION_ALLOWANCE_MS = 7 * 24 * 60 * 60 * 1000;
+export const HANDOVER_RESCHEDULE_CUTOFF_MS = 12 * 60 * 60 * 1000;
 
 export const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
 export const HANDOVER_DAY_START_MINUTE = 7 * 60; // 07:00 WIB
@@ -87,10 +88,22 @@ export type HandoverAdjustmentRequest = {
   reviewedBy: string | null;
 };
 
+export type HandoverRescheduleStatus = "pending" | "approved" | "declined";
+
+export type HandoverRescheduleRequest = {
+  window: HandoverWindowRecord;
+  previousWindow: HandoverWindowRecord;
+  requestedAtMs: number;
+  requestedBy: string;
+  status: HandoverRescheduleStatus;
+  reviewedAtMs: number | null;
+  reviewedBy: string | null;
+};
+
 export type HandoverAgreedSchedule = {
   window: HandoverWindowRecord;
   agreedAtMs: number;
-  agreedBy: "buyer" | "seller_approved_adjustment";
+  agreedBy: "buyer" | "seller_approved_adjustment" | "seller_approved_reschedule";
   buyerAgreedAtMs: number;
   sellerApprovedAtMs: number | null;
 };
@@ -362,6 +375,136 @@ export function validateBuyerAdjustmentWindow(input: {
         "Windows from 18:00 WIB require a public, well-lit Handover Point. Choose a pre-18:00 window or ask the seller in chat.",
     };
   }
+
+  return { ok: true, window: parsed.window };
+}
+
+export function isWithinRescheduleCutoff(agreedStartMs: number, nowMs: number): boolean {
+  return agreedStartMs - nowMs > HANDOVER_RESCHEDULE_CUTOFF_MS;
+}
+
+function validateReschedulePlaceAndTime(input: {
+  window: HandoverWindowRecord;
+  buyerTier: MemberTier;
+  pointKind: HandoverPointKind;
+  publicAndWellLit: boolean;
+  frontGateOptIn: boolean;
+}): { ok: true } | { ok: false; message: string } {
+  const needsEveningPublic = windowRequiresWellLitPublicPoint(input.window);
+  if (input.pointKind === "front_gate") {
+    if (!input.frontGateOptIn || input.buyerTier !== "trusted") {
+      return {
+        ok: false,
+        message: "This front gate Handover Point is not eligible for rescheduling.",
+      };
+    }
+    if (needsEveningPublic) {
+      return {
+        ok: false,
+        message:
+          "Front gate handovers are only allowed for windows finishing by 18:00 WIB.",
+      };
+    }
+  } else if (needsEveningPublic && !input.publicAndWellLit) {
+    return {
+      ok: false,
+      message:
+        "Windows from 18:00 WIB require a confirmed public, well-lit Handover Point.",
+    };
+  }
+  return { ok: true };
+}
+
+export function validateHandoverRescheduleRequest(input: {
+  checkoutMs: number;
+  nowMs: number;
+  currentWindow: HandoverWindowRecord;
+  existingReschedule: HandoverRescheduleRequest | null;
+  buyerTier: MemberTier;
+  pointKind: HandoverPointKind;
+  publicAndWellLit: boolean;
+  frontGateOptIn: boolean;
+  requestedWindow: unknown;
+}):
+  | { ok: true; idempotent: boolean; window: HandoverWindowRecord }
+  | { ok: false; message: string } {
+  const parsed = parseHandoverWindow(input.requestedWindow, input.checkoutMs, input.nowMs);
+  if (!parsed.ok) return parsed;
+
+  // Idempotent retry of the exact same pending submission cannot consume a second request.
+  if (input.existingReschedule !== null) {
+    if (
+      input.existingReschedule.status === "pending" &&
+      input.existingReschedule.window.id === parsed.window.id
+    ) {
+      return { ok: true, idempotent: true, window: input.existingReschedule.window };
+    }
+    return {
+      ok: false,
+      message: "Only one reschedule request is allowed per order.",
+    };
+  }
+
+  if (!isWithinRescheduleCutoff(input.currentWindow.startMs, input.nowMs)) {
+    return {
+      ok: false,
+      message:
+        "Reschedule requests must be made strictly more than 12 hours before the agreed handover start.",
+    };
+  }
+
+  if (parsed.window.id === input.currentWindow.id) {
+    return {
+      ok: false,
+      message: "Choose a different 30-minute WIB window from the current agreed schedule.",
+    };
+  }
+
+  const placeCheck = validateReschedulePlaceAndTime({
+    window: parsed.window,
+    buyerTier: input.buyerTier,
+    pointKind: input.pointKind,
+    publicAndWellLit: input.publicAndWellLit,
+    frontGateOptIn: input.frontGateOptIn,
+  });
+  if (!placeCheck.ok) return placeCheck;
+
+  return { ok: true, idempotent: false, window: parsed.window };
+}
+
+export function validateHandoverRescheduleApproval(input: {
+  checkoutMs: number;
+  nowMs: number;
+  currentWindow: HandoverWindowRecord;
+  requestedWindow: HandoverWindowRecord;
+  buyerTier: MemberTier;
+  pointKind: HandoverPointKind;
+  publicAndWellLit: boolean;
+  frontGateOptIn: boolean;
+}): { ok: true; window: HandoverWindowRecord } | { ok: false; message: string } {
+  if (input.nowMs >= input.currentWindow.startMs) {
+    return {
+      ok: false,
+      message:
+        "The original handover start time has already passed, so this reschedule request can no longer be approved.",
+    };
+  }
+
+  const parsed = parseHandoverWindow(
+    { date: input.requestedWindow.date, startTime: input.requestedWindow.startTime },
+    input.checkoutMs,
+    input.nowMs,
+  );
+  if (!parsed.ok) return parsed;
+
+  const placeCheck = validateReschedulePlaceAndTime({
+    window: parsed.window,
+    buyerTier: input.buyerTier,
+    pointKind: input.pointKind,
+    publicAndWellLit: input.publicAndWellLit,
+    frontGateOptIn: input.frontGateOptIn,
+  });
+  if (!placeCheck.ok) return placeCheck;
 
   return { ok: true, window: parsed.window };
 }

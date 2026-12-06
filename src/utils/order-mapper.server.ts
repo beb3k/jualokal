@@ -11,6 +11,7 @@ import {
   type HandoverAdjustmentRequest,
   type HandoverAgreedSchedule,
   type HandoverPointKind,
+  type HandoverRescheduleRequest,
   type HandoverScheduleProposal,
   type HandoverWindowRecord,
 } from "@/handover-schedule";
@@ -120,7 +121,11 @@ export function parseStoredAgreedSchedule(raw: unknown): HandoverAgreedSchedule 
   const window = parseStoredWindow(data.window);
   if (!window) return null;
   const agreedBy =
-    data.agreed_by === "seller_approved_adjustment" ? "seller_approved_adjustment" : "buyer";
+    data.agreed_by === "seller_approved_reschedule"
+      ? "seller_approved_reschedule"
+      : data.agreed_by === "seller_approved_adjustment"
+        ? "seller_approved_adjustment"
+        : "buyer";
   return {
     window,
     agreedAtMs:
@@ -137,6 +142,31 @@ export function parseStoredAgreedSchedule(raw: unknown): HandoverAgreedSchedule 
       Number.isFinite(data.seller_approved_at_ms)
         ? data.seller_approved_at_ms
         : null,
+  };
+}
+
+export function parseStoredRescheduleRequest(raw: unknown): HandoverRescheduleRequest | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const data = raw as Record<string, unknown>;
+  const window = parseStoredWindow(data.window);
+  const previousWindow = parseStoredWindow(data.previous_window);
+  if (!window || !previousWindow) return null;
+  const status =
+    data.status === "approved" || data.status === "declined" ? data.status : "pending";
+  return {
+    window,
+    previousWindow,
+    requestedAtMs:
+      typeof data.requested_at_ms === "number" && Number.isFinite(data.requested_at_ms)
+        ? data.requested_at_ms
+        : 0,
+    requestedBy: typeof data.requested_by === "string" ? data.requested_by : "",
+    status,
+    reviewedAtMs:
+      typeof data.reviewed_at_ms === "number" && Number.isFinite(data.reviewed_at_ms)
+        ? data.reviewed_at_ms
+        : null,
+    reviewedBy: typeof data.reviewed_by === "string" ? data.reviewed_by : null,
   };
 }
 
@@ -165,6 +195,10 @@ export function mapOrderDocumentToItem(
     overrides.agreedSchedule !== undefined
       ? overrides.agreedSchedule
       : parseStoredAgreedSchedule(order.agreed_schedule);
+  const rescheduleRequest =
+    overrides.rescheduleRequest !== undefined
+      ? overrides.rescheduleRequest
+      : parseStoredRescheduleRequest(order.reschedule_request);
 
   const rawPoint = isValidMapPoint(order.handover_point) ? order.handover_point : null;
   const rawAddress =
@@ -248,6 +282,7 @@ export function mapOrderDocumentToItem(
     scheduleProposal: hidePointBeforeProposal ? null : scheduleProposal,
     pendingAdjustment: hidePointBeforeProposal ? null : pendingAdjustment,
     agreedSchedule: hidePointBeforeProposal ? null : agreedSchedule,
+    rescheduleRequest: hidePointBeforeProposal ? null : rescheduleRequest,
     legacySellerEnteredSchedule,
     proposalDeadlineMs: deadlines.proposalDeadlineMs,
     agreementDeadlineMs: deadlines.agreementDeadlineMs,

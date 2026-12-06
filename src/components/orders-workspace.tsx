@@ -56,7 +56,9 @@ import {
   formatWibDateTime,
   HANDOVER_MAX_PROPOSED_WINDOWS,
   HANDOVER_MIN_PROPOSED_WINDOWS,
+  HANDOVER_RESCHEDULE_CUTOFF_MS,
   HANDOVER_WINDOW_START_SLOTS,
+  isWithinRescheduleCutoff,
   windowRequiresWellLitPublicPoint,
   type HandoverWindowInput,
 } from "@/handover-schedule";
@@ -73,7 +75,9 @@ import {
   confirmOrderReceivedAndSatisfied,
   escalateOrderDispute,
   proposeHandoverSchedule,
+  requestHandoverReschedule,
   requestHandoverScheduleAdjustment,
+  reviewHandoverReschedule,
   reviewHandoverScheduleAdjustment,
   submitOrderComplaint,
 } from "@/utils/orders";
@@ -276,6 +280,16 @@ export function OrdersWorkspace({
   const [submittingAdjustment, setSubmittingAdjustment] = useState(false);
   const [reviewingAdjustmentKey, setReviewingAdjustmentKey] = useState<string | null>(null);
 
+  // Agreed handover reschedule state (one reschedule per order, strictly > 12h before start)
+  const [reschedulingOrderId, setReschedulingOrderId] = useState<string | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState(() =>
+    formatWibDate(Date.now() + 48 * 60 * 60 * 1000),
+  );
+  const [rescheduleTime, setRescheduleTime] = useState<string>("16:00");
+  const [submittingReschedule, setSubmittingReschedule] = useState(false);
+  const [reviewingRescheduleKey, setReviewingRescheduleKey] = useState<string | null>(null);
+  const [clockNowMs, setClockNowMs] = useState(() => Date.now());
+
   // Buyer completion & complaint state
   const [confirmingOrderId, setConfirmingOrderId] = useState<string | null>(null);
   const [complainingOrderId, setComplainingOrderId] = useState<string | null>(null);
@@ -318,6 +332,7 @@ export function OrdersWorkspace({
       order.role === "seller" &&
       (order.status === "awaiting_seller" ||
         (order.status === "schedule_proposed" && order.pendingAdjustment?.status === "pending") ||
+        (order.status === "handover_scheduled" && order.rescheduleRequest?.status === "pending") ||
         order.status === "disputed"),
   ).length;
 
@@ -395,6 +410,23 @@ export function OrdersWorkspace({
       order.status === "schedule_proposed" ||
       order.status === "handover_scheduled",
   );
+
+  // Keep the 12-hour reschedule cutoff synchronized with the live clock.
+  const nextRescheduleCutoffMs = orders.reduce<number | null>((earliest, order) => {
+    if (order.status !== "handover_scheduled" || !order.agreedSchedule || order.rescheduleRequest) {
+      return earliest;
+    }
+    const cutoff = order.agreedSchedule.window.startMs - HANDOVER_RESCHEDULE_CUTOFF_MS;
+    if (cutoff <= clockNowMs) return earliest;
+    return earliest === null ? cutoff : Math.min(earliest, cutoff);
+  }, null);
+
+  useEffect(() => {
+    if (nextRescheduleCutoffMs === null) return;
+    const delay = Math.min(Math.max(1, nextRescheduleCutoffMs - Date.now() + 1), 2_147_483_647);
+    const timer = window.setTimeout(() => setClockNowMs(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [nextRescheduleCutoffMs]);
   useEffect(() => {
     if (!awaitingHandover) return;
     let active = true;
@@ -833,6 +865,115 @@ export function OrdersWorkspace({
       });
     } finally {
       setReviewingAdjustmentKey(null);
+    }
+  }
+
+  function openBuyerRescheduleForm(order: MarketplaceOrderItem) {
+    setReschedulingOrderId(order.id);
+    const currentWin = order.agreedSchedule?.window;
+    const defaults = buildDefaultProposedWindows(Date.now(), order.createdAtMs);
+    const candidateDate =
+      currentWin?.date ?? defaults[0]?.date ?? formatWibDate(Date.now() + 48 * 60 * 60 * 1000);
+    const candidateTime =
+      HANDOVER_WINDOW_START_SLOTS.find(
+        (slot) =>
+          `${candidateDate}_${slot}` !== currentWin?.id &&
+          (order.handoverPointKind !== "front_gate" ||
+            !windowRequiresWellLitPublicPoint({
+              startTime: slot,
+              endTime: computeWindowEndTime(slot) ?? "",
+            })) &&
+          (order.handoverPointPublicWellLit ||
+            !windowRequiresWellLitPublicPoint({
+              startTime: slot,
+              endTime: computeWindowEndTime(slot) ?? "",
+            })),
+      ) ?? "15:00";
+    setRescheduleDate(candidateDate);
+    setRescheduleTime(candidateTime);
+    setOrderNotice(null);
+  }
+
+  async function handleBuyerRequestReschedule(
+    event: FormEvent<HTMLFormElement>,
+    order: MarketplaceOrderItem,
+  ) {
+    event.preventDefault();
+    setOrderNotice(null);
+    setSubmittingReschedule(true);
+    try {
+      const result = await requestHandoverReschedule({
+        data: {
+          orderId: order.id,
+          date: rescheduleDate,
+          startTime: rescheduleTime,
+        },
+      });
+      if (!result.ok) {
+        setOrderNotice({ kind: "error", text: result.message });
+        return;
+      }
+      onOrdersChange(
+        orders.map((item) => (item.id === result.order.id ? result.order : item)),
+      );
+      setReschedulingOrderId(null);
+      const reqWin = result.order.rescheduleRequest?.window;
+      setOrderNotice({
+        kind: "success",
+        text: reqWin
+          ? `Reschedule requested for ${formatHandoverWindowLabel(reqWin)}. Your original appointment remains active until the seller approves.`
+          : "Reschedule request sent. Your original appointment remains active until the seller approves.",
+      });
+    } catch {
+      setOrderNotice({
+        kind: "error",
+        text: "Could not send the reschedule request. Please try again.",
+      });
+    } finally {
+      setSubmittingReschedule(false);
+    }
+  }
+
+  async function handleSellerReviewReschedule(
+    order: MarketplaceOrderItem,
+    decision: "approve" | "decline",
+  ) {
+    setOrderNotice(null);
+    const key = `${order.id}:${decision}`;
+    setReviewingRescheduleKey(key);
+    try {
+      const result = await reviewHandoverReschedule({
+        data: { orderId: order.id, decision },
+      });
+      if (!result.ok) {
+        setOrderNotice({ kind: "error", text: result.message });
+        return;
+      }
+      onOrdersChange(
+        orders.map((item) => (item.id === result.order.id ? result.order : item)),
+      );
+      window.dispatchEvent(new Event("jualokal-orders-changed"));
+      if (decision === "approve") {
+        const nextWin = result.order.agreedSchedule?.window;
+        setOrderNotice({
+          kind: "success",
+          text: nextWin
+            ? `Reschedule approved. Handover Schedule updated to ${formatHandoverWindowLabel(nextWin)}.`
+            : "Reschedule approved. Handover Schedule has been updated.",
+        });
+      } else {
+        setOrderNotice({
+          kind: "success",
+          text: "Reschedule request declined. The original agreed appointment remains active.",
+        });
+      }
+    } catch {
+      setOrderNotice({
+        kind: "error",
+        text: "Could not review the reschedule request. Please try again.",
+      });
+    } finally {
+      setReviewingRescheduleKey(null);
     }
   }
 
@@ -1991,13 +2132,211 @@ export function OrdersWorkspace({
                             <p className="seller-helper-text">
                               {order.agreedSchedule.agreedBy === "buyer"
                                 ? "Agreed by Buyer from the seller's proposed windows."
-                                : "Agreed after Seller approved the buyer's requested time adjustment."}
+                                : order.agreedSchedule.agreedBy === "seller_approved_reschedule"
+                                  ? "Updated after Seller approved the buyer's reschedule request."
+                                  : "Agreed after Seller approved the buyer's requested time adjustment."}
                               {order.handoverPointKind === "front_gate"
                                 ? " · Seller front gate (opted in for this transaction only)."
                                 : order.handoverPointPublicWellLit
                                   ? " · Confirmed public, well-lit Handover Point."
                                   : ""}
                             </p>
+
+                            {/* Reschedule status & controls (1 request per order, strictly > 12h before agreed start) */}
+                            {order.rescheduleRequest?.status === "pending" ? (
+                              <div className="schedule-adjustment-card is-pending" role="status">
+                                <p className="schedule-adjustment-title">
+                                  Pending handover reschedule request
+                                </p>
+                                <p className="seller-helper-text">
+                                  Requested new window:{" "}
+                                  <strong>
+                                    {formatHandoverWindowLabel(order.rescheduleRequest.window)}
+                                  </strong>
+                                </p>
+                                <p className="seller-helper-text">
+                                  The original appointment (
+                                  <strong>
+                                    {formatHandoverWindowLabel(order.agreedSchedule.window)}
+                                  </strong>
+                                  ) remains active until the seller approves.
+                                </p>
+                                {order.role === "seller" ? (
+                                  <div className="order-buyer-actions-row">
+                                    <Button
+                                      disabled={reviewingRescheduleKey !== null}
+                                      onClick={() =>
+                                        void handleSellerReviewReschedule(order, "approve")
+                                      }
+                                      size="sm"
+                                      type="button"
+                                    >
+                                      {reviewingRescheduleKey === `${order.id}:approve`
+                                        ? "Approving…"
+                                        : "Approve Reschedule"}
+                                    </Button>
+                                    <Button
+                                      disabled={reviewingRescheduleKey !== null}
+                                      onClick={() =>
+                                        void handleSellerReviewReschedule(order, "decline")
+                                      }
+                                      size="sm"
+                                      type="button"
+                                      variant="outline"
+                                    >
+                                      {reviewingRescheduleKey === `${order.id}:decline`
+                                        ? "Declining…"
+                                        : "Decline Reschedule"}
+                                    </Button>
+                                  </div>
+                                ) : (
+                                  <p className="seller-helper-text">
+                                    Waiting for Seller <strong>{order.counterpartyName}</strong> to
+                                    approve or decline.
+                                  </p>
+                                )}
+                              </div>
+                            ) : order.rescheduleRequest?.status === "declined" ? (
+                              <div className="schedule-adjustment-card" role="status">
+                                <p className="seller-helper-text">
+                                  Reschedule request (
+                                  {formatHandoverWindowLabel(order.rescheduleRequest.window)}) was
+                                  declined. The original appointment (
+                                  <strong>
+                                    {formatHandoverWindowLabel(order.agreedSchedule.window)}
+                                  </strong>
+                                  ) remains active. Only one reschedule request is allowed per
+                                  order.
+                                </p>
+                              </div>
+                            ) : order.rescheduleRequest?.status === "approved" ? (
+                              <div className="schedule-adjustment-card" role="status">
+                                <p className="seller-helper-text">
+                                  Reschedule approved. Replaced{" "}
+                                  {formatHandoverWindowLabel(
+                                    order.rescheduleRequest.previousWindow,
+                                  )}{" "}
+                                  with{" "}
+                                  <strong>
+                                    {formatHandoverWindowLabel(order.rescheduleRequest.window)}
+                                  </strong>
+                                  . Only one reschedule request is allowed per order.
+                                </p>
+                              </div>
+                            ) : order.role === "buyer" ? (
+                              (() => {
+                                const nowCheck = Math.max(clockNowMs, Date.now());
+                                const cutoffMs =
+                                  order.agreedSchedule.window.startMs -
+                                  HANDOVER_RESCHEDULE_CUTOFF_MS;
+                                const canReschedule = isWithinRescheduleCutoff(
+                                  order.agreedSchedule.window.startMs,
+                                  nowCheck,
+                                );
+                                if (!canReschedule) {
+                                  return (
+                                    <p className="seller-helper-text">
+                                      Reschedule closed — changes must be requested strictly more
+                                      than 12 hours before the agreed handover start (cutoff passed
+                                      at {formatWibDateTime(cutoffMs)}).
+                                    </p>
+                                  );
+                                }
+                                return (
+                                  <div className="schedule-adjust-toggle-wrap">
+                                    <Button
+                                      aria-expanded={reschedulingOrderId === order.id}
+                                      onClick={() =>
+                                        reschedulingOrderId === order.id
+                                          ? setReschedulingOrderId(null)
+                                          : openBuyerRescheduleForm(order)
+                                      }
+                                      size="sm"
+                                      type="button"
+                                      variant="outline"
+                                    >
+                                      <Calendar aria-hidden="true" className="size-3.5" />
+                                      {reschedulingOrderId === order.id
+                                        ? "Cancel reschedule"
+                                        : "Request Reschedule (1 allowed)"}
+                                    </Button>
+                                    <p className="seller-helper-text">
+                                      One reschedule request allowed strictly more than 12 hours
+                                      before handover start (until {formatWibDateTime(cutoffMs)}).
+                                      Chat messages alone do not change the appointment.
+                                    </p>
+
+                                    {reschedulingOrderId === order.id ? (
+                                      <form
+                                        className="schedule-adjustment-form"
+                                        onSubmit={(event) =>
+                                          void handleBuyerRequestReschedule(event, order)
+                                        }
+                                      >
+                                        <p className="seller-helper-text">
+                                          Choose a new future 30-minute WIB window within
+                                          07:00–22:00 WIB and inside the original 7-day handover
+                                          allowance (by{" "}
+                                          <strong>
+                                            {formatWibDateTime(order.completionDeadlineMs)}
+                                          </strong>
+                                          ). Your original appointment stays active until the seller
+                                          approves.
+                                        </p>
+                                        <div className="schedule-window-row">
+                                          <div className="schedule-window-field">
+                                            <Label htmlFor={`reschedule-date-${order.id}`}>
+                                              New date (WIB)
+                                            </Label>
+                                            <Input
+                                              id={`reschedule-date-${order.id}`}
+                                              max={formatWibDate(order.completionDeadlineMs)}
+                                              min={formatWibDate(Date.now())}
+                                              name="rescheduleDate"
+                                              onChange={(event) =>
+                                                setRescheduleDate(event.target.value)
+                                              }
+                                              required
+                                              type="date"
+                                              value={rescheduleDate}
+                                            />
+                                          </div>
+                                          <div className="schedule-window-field">
+                                            <Label htmlFor={`reschedule-time-${order.id}`}>
+                                              New 30-minute window (WIB)
+                                            </Label>
+                                            <select
+                                              className="seller-select"
+                                              id={`reschedule-time-${order.id}`}
+                                              name="rescheduleTime"
+                                              onChange={(event) =>
+                                                setRescheduleTime(event.target.value)
+                                              }
+                                              value={rescheduleTime}
+                                            >
+                                              {HANDOVER_WINDOW_START_SLOTS.map((slot) => (
+                                                <option key={slot} value={slot}>
+                                                  {formatSlotRangeLabel(slot)}
+                                                </option>
+                                              ))}
+                                            </select>
+                                          </div>
+                                        </div>
+                                        <Button
+                                          disabled={submittingReschedule}
+                                          size="sm"
+                                          type="submit"
+                                        >
+                                          {submittingReschedule
+                                            ? "Submitting request…"
+                                            : "Submit Reschedule Request"}
+                                        </Button>
+                                      </form>
+                                    ) : null}
+                                  </div>
+                                );
+                              })()
+                            ) : null}
                           </>
                         ) : order.handoverTime ? (
                           <>

@@ -49,7 +49,7 @@ export async function cancelBuyerBlockedHandovers(tx: Transaction, buyerId: stri
       resolved_at: stamp, updated_at: stamp, strike_expires_ms: strikeExpiry,
       handover_point: null, handover_point_source: null, handover_point_kind: null, handover_point_public_well_lit: false, front_gate_opt_in: false,
       handover_address: null, handover_landmark: null, handover_time: null, handover_start_ms: null, handover_end_ms: null,
-      schedule_proposal: null, pending_adjustment: null, agreed_schedule: null,
+      schedule_proposal: null, pending_adjustment: null, agreed_schedule: null, reschedule_request: null,
     });
   }
   for (const listing of listings) {

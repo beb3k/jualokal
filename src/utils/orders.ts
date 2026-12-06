@@ -21,6 +21,7 @@ import {
   mapOrderDocumentToItem,
   parseStoredAgreedSchedule,
   parseStoredPendingAdjustment,
+  parseStoredRescheduleRequest,
   parseStoredScheduleProposal,
   serializeWindowForDoc,
 } from "./order-mapper.server";
@@ -38,6 +39,8 @@ import {
   HANDOVER_AGREEMENT_DEADLINE_MS,
   HANDOVER_COMPLETION_ALLOWANCE_MS,
   validateBuyerAdjustmentWindow,
+  validateHandoverRescheduleApproval,
+  validateHandoverRescheduleRequest,
   validateScheduleProposal,
   type HandoverPointKind,
   type HandoverWindowInput,
@@ -901,6 +904,355 @@ export const reviewHandoverScheduleAdjustment = createServerFn({ method: "POST" 
             error instanceof Error
               ? error.message
               : "Could not review the adjustment request. Please try again.",
+        };
+      }
+    },
+  );
+
+export const requestHandoverReschedule = createServerFn({ method: "POST" })
+  .validator(parseRequestAdjustmentInput)
+  .handler(
+    async ({
+      data,
+    }): Promise<
+      { ok: true; order: MarketplaceOrderItem } | { ok: false; message: string }
+    > => {
+      const user = await getSessionUser();
+      if (user === null) {
+        return { ok: false, message: "Your session expired. Sign in again." };
+      }
+
+      const orderRef = marketplaceOrdersCollection().doc(data.orderId);
+      const buyerRef = memberProfileRef(user.id);
+
+      try {
+        const updatedOrder = await getAdminFirestore().runTransaction(async (transaction) => {
+          const [orderSnap, buyerSnap] = await Promise.all([
+            transaction.get(orderRef),
+            transaction.get(buyerRef),
+          ]);
+
+          if (!orderSnap.exists) {
+            throw new Error("Order not found.");
+          }
+          const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
+          if (order.buyer_id !== user.id) {
+            throw new Error("Only the buyer of this order can request a handover reschedule.");
+          }
+          if (!order.listing_snapshot || typeof order.seller_id !== "string") {
+            throw new Error("Order details are incomplete.");
+          }
+
+          const buyer = buyerSnap.data() as MemberProfile | undefined;
+          if (!buyer || buyer.is_restricted || isMemberSuspended(buyer)) {
+            throw new Error("Your account is currently restricted.");
+          }
+
+          if (normalizeOrderStatus(order.status) !== "handover_scheduled") {
+            throw new Error("Only an agreed Handover Schedule can be rescheduled.");
+          }
+
+          const agreedSchedule = parseStoredAgreedSchedule(order.agreed_schedule);
+          if (!agreedSchedule) {
+            throw new Error("Only a mutually agreed Handover Schedule can be rescheduled.");
+          }
+
+          const [sellerSnap, privateSellerSnap] = await Promise.all([
+            transaction.get(memberProfileRef(order.seller_id)),
+            transaction.get(sellerPrivateProfileRef(order.seller_id)),
+          ]);
+          const seller = sellerSnap.data() as MemberProfile | undefined;
+          const privateSeller = privateSellerSnap.data() as
+            | Partial<SellerPrivateProfileDocument>
+            | undefined;
+
+          const pointKind: HandoverPointKind =
+            order.handover_point_kind === "front_gate" ? "front_gate" : "public";
+          const handoverPoint = isValidMapPoint(order.handover_point)
+            ? order.handover_point
+            : null;
+          if (!handoverPoint) {
+            throw new Error("This order does not have a valid Handover Point.");
+          }
+          const homeAnchor = isValidMapPoint(privateSeller?.home_anchor)
+            ? privateSeller.home_anchor
+            : null;
+          if (pointKind === "public" && homeAnchor) {
+            const distanceKm = haversineDistanceKm(homeAnchor, handoverPoint);
+            if (distanceKm > COD_HANDOVER_MAX_RADIUS_KM) {
+              throw new Error(
+                `Handover Point is outside the seller's ${COD_HANDOVER_MAX_RADIUS_KM} km convenience zone.`,
+              );
+            }
+          }
+
+          const existingReschedule = parseStoredRescheduleRequest(order.reschedule_request);
+          const nowMs = Date.now();
+          const checkoutMs = order.created_at?.toMillis?.() ?? nowMs;
+          const buyerTier = resolveMemberTier(buyer);
+
+          const validation = validateHandoverRescheduleRequest({
+            checkoutMs,
+            nowMs,
+            currentWindow: agreedSchedule.window,
+            existingReschedule,
+            buyerTier,
+            pointKind,
+            publicAndWellLit: Boolean(order.handover_point_public_well_lit),
+            frontGateOptIn: Boolean(order.front_gate_opt_in),
+            requestedWindow: { date: data.date, startTime: data.startTime },
+          });
+          if (!validation.ok) {
+            throw new Error(validation.message);
+          }
+
+          if (validation.idempotent) {
+            return mapOrderDocumentToItem(orderRef.id, order, "buyer", seller);
+          }
+
+          const rescheduleDoc = {
+            window: serializeWindowForDoc(validation.window),
+            previous_window: serializeWindowForDoc(agreedSchedule.window),
+            requested_at_ms: nowMs,
+            requested_by: user.id,
+            status: "pending" as const,
+            reviewed_at_ms: null,
+            reviewed_by: null,
+          };
+
+          // Keep the original agreed appointment active while the reschedule request is pending.
+          transaction.update(orderRef, {
+            reschedule_request: rescheduleDoc,
+            updated_at: FieldValue.serverTimestamp(),
+          });
+
+          return mapOrderDocumentToItem(orderRef.id, order, "buyer", seller, {
+            rescheduleRequest: {
+              window: validation.window,
+              previousWindow: agreedSchedule.window,
+              requestedAtMs: nowMs,
+              requestedBy: user.id,
+              status: "pending",
+              reviewedAtMs: null,
+              reviewedBy: null,
+            },
+          });
+        });
+
+        return { ok: true, order: updatedOrder };
+      } catch (error) {
+        return {
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not send the reschedule request. Please try again.",
+        };
+      }
+    },
+  );
+
+export const reviewHandoverReschedule = createServerFn({ method: "POST" })
+  .validator(parseReviewAdjustmentInput)
+  .handler(
+    async ({
+      data,
+    }): Promise<
+      { ok: true; order: MarketplaceOrderItem } | { ok: false; message: string }
+    > => {
+      const user = await getSessionUser();
+      if (user === null) {
+        return { ok: false, message: "Your session expired. Sign in again." };
+      }
+
+      const orderRef = marketplaceOrdersCollection().doc(data.orderId);
+      const sellerRef = memberProfileRef(user.id);
+      const privateSellerRef = sellerPrivateProfileRef(user.id);
+
+      try {
+        const updatedOrder = await getAdminFirestore().runTransaction(async (transaction) => {
+          const [orderSnap, sellerSnap, privateSellerSnap] = await Promise.all([
+            transaction.get(orderRef),
+            transaction.get(sellerRef),
+            transaction.get(privateSellerRef),
+          ]);
+
+          if (!orderSnap.exists) {
+            throw new Error("Order not found.");
+          }
+          const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
+          if (order.seller_id !== user.id) {
+            throw new Error(
+              "Only the seller of this order can review a buyer reschedule request.",
+            );
+          }
+          if (!order.listing_snapshot || typeof order.buyer_id !== "string") {
+            throw new Error("Order details are incomplete.");
+          }
+
+          const seller = sellerSnap.data() as MemberProfile | undefined;
+          const privateSeller = privateSellerSnap.data() as
+            | Partial<SellerPrivateProfileDocument>
+            | undefined;
+          if (!seller || seller.is_restricted || isMemberSuspended(seller)) {
+            throw new Error("Your Seller account is currently restricted.");
+          }
+
+          const buyerSnap = await transaction.get(memberProfileRef(order.buyer_id));
+          const buyer = buyerSnap.data() as MemberProfile | undefined;
+
+          const currentStatus = normalizeOrderStatus(order.status);
+          const existingReschedule = parseStoredRescheduleRequest(order.reschedule_request);
+          const agreedSchedule = parseStoredAgreedSchedule(order.agreed_schedule);
+
+          // Idempotent retries of approve/decline.
+          if (
+            data.decision === "approve" &&
+            currentStatus === "handover_scheduled" &&
+            existingReschedule?.status === "approved" &&
+            agreedSchedule?.agreedBy === "seller_approved_reschedule"
+          ) {
+            return mapOrderDocumentToItem(orderRef.id, order, "seller", buyer);
+          }
+          if (
+            data.decision === "decline" &&
+            currentStatus === "handover_scheduled" &&
+            existingReschedule?.status === "declined"
+          ) {
+            return mapOrderDocumentToItem(orderRef.id, order, "seller", buyer);
+          }
+
+          if (
+            currentStatus !== "handover_scheduled" ||
+            !agreedSchedule ||
+            !existingReschedule ||
+            existingReschedule.status !== "pending"
+          ) {
+            throw new Error("There is no pending buyer reschedule request to review.");
+          }
+
+          const nowMs = Date.now();
+          const checkoutMs = order.created_at?.toMillis?.() ?? nowMs;
+
+          if (data.decision === "approve") {
+            const pointKind: HandoverPointKind =
+              order.handover_point_kind === "front_gate" ? "front_gate" : "public";
+            const handoverPoint = isValidMapPoint(order.handover_point)
+              ? order.handover_point
+              : null;
+            if (!handoverPoint) {
+              throw new Error("This order does not have a valid Handover Point.");
+            }
+            const homeAnchor = isValidMapPoint(privateSeller?.home_anchor)
+              ? privateSeller.home_anchor
+              : null;
+            if (pointKind === "public" && homeAnchor) {
+              const distanceKm = haversineDistanceKm(homeAnchor, handoverPoint);
+              if (distanceKm > COD_HANDOVER_MAX_RADIUS_KM) {
+                throw new Error(
+                  `Handover Point is outside your ${COD_HANDOVER_MAX_RADIUS_KM} km convenience zone.`,
+                );
+              }
+            }
+
+            const approvalCheck = validateHandoverRescheduleApproval({
+              checkoutMs,
+              nowMs,
+              currentWindow: agreedSchedule.window,
+              requestedWindow: existingReschedule.window,
+              buyerTier: resolveMemberTier(buyer),
+              pointKind,
+              publicAndWellLit: Boolean(order.handover_point_public_well_lit),
+              frontGateOptIn: Boolean(order.front_gate_opt_in),
+            });
+            if (!approvalCheck.ok) {
+              throw new Error(approvalCheck.message);
+            }
+
+            const nextWindow = approvalCheck.window;
+            const approvedReschedule = {
+              window: serializeWindowForDoc(nextWindow),
+              previous_window: serializeWindowForDoc(existingReschedule.previousWindow),
+              requested_at_ms: existingReschedule.requestedAtMs,
+              requested_by: existingReschedule.requestedBy,
+              status: "approved" as const,
+              reviewed_at_ms: nowMs,
+              reviewed_by: user.id,
+            };
+            const nextAgreedDoc = {
+              window: serializeWindowForDoc(nextWindow),
+              agreed_at_ms: nowMs,
+              agreed_by: "seller_approved_reschedule" as const,
+              buyer_agreed_at_ms: existingReschedule.requestedAtMs,
+              seller_approved_at_ms: nowMs,
+            };
+
+            transaction.update(orderRef, {
+              handover_time: nextWindow.startTime,
+              handover_start_ms: nextWindow.startMs,
+              handover_end_ms: nextWindow.endMs,
+              agreed_schedule: nextAgreedDoc,
+              reschedule_request: approvedReschedule,
+              updated_at: FieldValue.serverTimestamp(),
+            });
+
+            return mapOrderDocumentToItem(orderRef.id, order, "seller", buyer, {
+              handoverDate: nextWindow.date,
+              handoverTime: nextWindow.startTime,
+              handoverEndTime: nextWindow.endTime,
+              handoverStartMs: nextWindow.startMs,
+              handoverEndMs: nextWindow.endMs,
+              agreedSchedule: {
+                window: nextWindow,
+                agreedAtMs: nowMs,
+                agreedBy: "seller_approved_reschedule",
+                buyerAgreedAtMs: existingReschedule.requestedAtMs,
+                sellerApprovedAtMs: nowMs,
+              },
+              rescheduleRequest: {
+                ...existingReschedule,
+                window: nextWindow,
+                status: "approved",
+                reviewedAtMs: nowMs,
+                reviewedBy: user.id,
+              },
+            });
+          }
+
+          // Declining leaves the original agreed appointment unchanged.
+          const declinedReschedule = {
+            window: serializeWindowForDoc(existingReschedule.window),
+            previous_window: serializeWindowForDoc(existingReschedule.previousWindow),
+            requested_at_ms: existingReschedule.requestedAtMs,
+            requested_by: existingReschedule.requestedBy,
+            status: "declined" as const,
+            reviewed_at_ms: nowMs,
+            reviewed_by: user.id,
+          };
+
+          transaction.update(orderRef, {
+            reschedule_request: declinedReschedule,
+            updated_at: FieldValue.serverTimestamp(),
+          });
+
+          return mapOrderDocumentToItem(orderRef.id, order, "seller", buyer, {
+            rescheduleRequest: {
+              ...existingReschedule,
+              status: "declined",
+              reviewedAtMs: nowMs,
+              reviewedBy: user.id,
+            },
+          });
+        });
+
+        return { ok: true, order: updatedOrder };
+      } catch (error) {
+        return {
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not review the reschedule request. Please try again.",
         };
       }
     },

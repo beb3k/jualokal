@@ -474,6 +474,7 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
             scheduleProposal: null,
             pendingAdjustment: null,
             agreedSchedule: null,
+            rescheduleRequest: null,
             legacySellerEnteredSchedule: false,
             proposalDeadlineMs: deadlines.proposalDeadlineMs,
             agreementDeadlineMs: deadlines.agreementDeadlineMs,
