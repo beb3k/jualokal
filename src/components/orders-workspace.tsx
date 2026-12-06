@@ -381,13 +381,16 @@ export function OrdersWorkspace({
     }
   }, []);
 
+  const homeAnchorLat = seller.homeAnchor?.lat ?? null;
+  const homeAnchorLng = seller.homeAnchor?.lng ?? null;
+
   useEffect(() => {
-    if (!acceptingOrder || !seller.homeAnchor) return;
-    void loadNearbyPublicPlaces(seller.homeAnchor);
+    if (!acceptingOrder?.id || homeAnchorLat === null || homeAnchorLng === null) return;
+    void loadNearbyPublicPlaces({ lat: homeAnchorLat, lng: homeAnchorLng });
     return () => {
       placesAbortRef.current?.abort();
     };
-  }, [acceptingOrder?.id, seller.homeAnchor, loadNearbyPublicPlaces]);
+  }, [acceptingOrder?.id, homeAnchorLat, homeAnchorLng, loadNearbyPublicPlaces]);
 
   const awaitingHandover = orders.some(
     (order) =>

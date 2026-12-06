@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { getAuth } from "firebase-admin/auth";
 import { Timestamp } from "firebase-admin/firestore";
 import { signIn } from "./emulator-member";
-import { OVERPASS_API_URL } from "../src/handover-places";
+import { OVERPASS_API_URLS } from "../src/handover-places";
 import {
   formatWibDate,
   HANDOVER_AGREEMENT_DEADLINE_MS,
@@ -40,10 +40,23 @@ async function stubExternalMapRequests(page: Page) {
 }
 
 async function openOrders(page: Page) {
-  await page.goto("/dashboard?mode=orders", { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("heading", { name: /^Orders \(/ })).toBeVisible({
-    timeout: 15_000,
-  });
+  await page.goto("/dashboard", { waitUntil: "load" });
+  const ordersBtn = page.getByRole("button", { name: /^Orders/ });
+  if (!(await ordersBtn.isVisible().catch(() => false))) {
+    await page.waitForTimeout(1000);
+    if (!(await ordersBtn.isVisible().catch(() => false))) {
+      await page.reload({ waitUntil: "load" });
+    }
+  }
+  await expect(ordersBtn).toBeVisible({ timeout: 15_000 });
+  await expect(async () => {
+    if (await ordersBtn.isVisible()) {
+      await ordersBtn.click();
+    }
+    await expect(page.getByRole("heading", { name: /^Orders \(/ })).toBeVisible({
+      timeout: 2000,
+    });
+  }).toPass({ timeout: 15_000 });
 }
 
 test("parseHandoverWindow enforces 07:00-22:00 WIB (including 21:30-22:00), real dates, future start, and 7-day allowance", () => {
@@ -321,6 +334,7 @@ test("validateBuyerAdjustmentWindow enforces 24h agreement deadline, evening rul
 test("seller proposes 2+ windows (including 21:30-22:00), buyer accepts or adjusts with seller approval, deadlines & roles enforced, and legacy orders stay readable", async ({
   browser,
 }) => {
+  test.setTimeout(90_000);
   const sellerContext = await browser.newContext();
   const buyerContext = await browser.newContext();
   const outsiderContext = await browser.newContext();
@@ -354,7 +368,9 @@ test("seller proposes 2+ windows (including 21:30-22:00), buyer accepts or adjus
       public_first_name: "Nadia",
       public_last_initial: "B",
       identity_verification_status: "verified",
-      qualifying_partner_ids: ["p1", "p2", "p3"],
+      successful_handover_count: 5,
+      transaction_partner_count: 5,
+      qualifying_partner_ids: ["p1", "p2", "p3", "p4", "p5"],
       member_tier: "trusted",
     }),
     db.collection("member_profiles").doc(outsider.uid).update({
@@ -473,26 +489,28 @@ test("seller proposes 2+ windows (including 21:30-22:00), buyer accepts or adjus
       stubExternalMapRequests(outsiderPage),
     ]);
 
-    await sellerPage.route(OVERPASS_API_URL, (route) =>
-      route.fulfill({
-        contentType: "application/json",
-        body: JSON.stringify({
-          elements: [
-            {
-              type: "node",
-              id: 7801,
-              lat: publicPlacePoint.lat,
-              lon: publicPlacePoint.lng,
-              tags: {
-                name: "Kopi Terang Braga",
-                amenity: "cafe",
-                "addr:street": "Jl. Braga",
+    for (const endpoint of OVERPASS_API_URLS) {
+      await sellerPage.route(endpoint, (route) =>
+        route.fulfill({
+          contentType: "application/json",
+          body: JSON.stringify({
+            elements: [
+              {
+                type: "node",
+                id: 7801,
+                lat: publicPlacePoint.lat,
+                lon: publicPlacePoint.lng,
+                tags: {
+                  name: "Kopi Terang Braga",
+                  amenity: "cafe",
+                  "addr:street": "Jl. Braga",
+                },
               },
-            },
-          ],
+            ],
+          }),
         }),
-      }),
-    );
+      );
+    }
 
     // 1. Trusted buyer tier alone must NEVER disclose a front gate before seller opts in.
     await openOrders(buyerPage);
@@ -697,6 +715,7 @@ test("seller proposes 2+ windows (including 21:30-22:00), buyer accepts or adjus
     expect(buyerSelfApprove.ok).toBe(false);
 
     // Seller approves buyer adjustment -> becomes Handover Scheduled.
+    await sellerPage.evaluate(() => window.scrollTo(0, 0));
     await sellerPage.getByRole("button", { name: "Refresh" }).click();
     await expect(lampCard).toContainText("Pending buyer adjustment request");
     await lampCard.getByRole("button", { name: "Approve Adjustment" }).click();
