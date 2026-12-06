@@ -1,5 +1,4 @@
 export const LISTING_PROMPTS = [
-  { id: "availability", text: "Is this item still available?" },
   { id: "defects", text: "Are there any defects that are not in the listing?" },
   { id: "measurements", text: "What are the exact size and measurements?" },
   { id: "accessories", text: "Which parts and accessories are included?" },

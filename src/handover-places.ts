@@ -3,7 +3,7 @@ import type { MapPoint } from "./map-points";
 
 export const OVERPASS_API_URL = "https://overpass-api.de/api/interpreter";
 export const HANDOVER_PLACES_MAX_RESULTS = 25;
-export const HANDOVER_PLACES_TIMEOUT_MS = 10_000;
+export const HANDOVER_PLACES_TIMEOUT_MS = 18_000;
 
 export type HandoverPointSource = "osm_directory" | "custom_pin";
 
@@ -127,18 +127,24 @@ export function buildOverpassPublicPlacesQuery(
   homeAnchor: MapPoint,
   radiusKm = COD_HANDOVER_MAX_RADIUS_KM,
 ): string {
-  const radiusMeters = Math.max(100, Math.round(radiusKm * 1000));
-  const lat = homeAnchor.lat.toFixed(6);
-  const lng = homeAnchor.lng.toFixed(6);
+  const safeRadiusKm = Math.max(0.1, radiusKm);
+  const deltaLat = safeRadiusKm / 111.32;
+  const cosLat = Math.max(0.01, Math.cos((homeAnchor.lat * Math.PI) / 180));
+  const deltaLng = safeRadiusKm / (111.32 * cosLat);
+
+  const south = Math.max(-90, homeAnchor.lat - deltaLat).toFixed(5);
+  const north = Math.min(90, homeAnchor.lat + deltaLat).toFixed(5);
+  const west = Math.max(-180, homeAnchor.lng - deltaLng).toFixed(5);
+  const east = Math.min(180, homeAnchor.lng + deltaLng).toFixed(5);
 
   return [
-    "[out:json][timeout:10];",
+    `[out:json][timeout:15][bbox:${south},${west},${north},${east}];`,
     "(",
-    `  nwr["name"]["amenity"~"^(cafe|restaurant|fast_food|place_of_worship|community_centre|library|marketplace|townhall|post_office|bank|fuel|bus_station)$"](around:${radiusMeters},${lat},${lng});`,
-    `  nwr["name"]["shop"~"^(convenience|supermarket|mall|bakery|coffee)$"](around:${radiusMeters},${lat},${lng});`,
-    `  nwr["name"]["leisure"~"^(park|garden|playground|sports_centre|pitch|stadium)$"](around:${radiusMeters},${lat},${lng});`,
-    `  nwr["name"]["public_transport"="station"](around:${radiusMeters},${lat},${lng});`,
-    `  nwr["name"]["railway"="station"](around:${radiusMeters},${lat},${lng});`,
+    '  nw["name"]["amenity"~"^(cafe|restaurant|fast_food|place_of_worship|community_centre|library|marketplace|townhall|post_office|bank|fuel|bus_station)$"];',
+    '  nw["name"]["shop"~"^(convenience|supermarket|mall|bakery|coffee)$"];',
+    '  nw["name"]["leisure"~"^(park|garden|playground|sports_centre|pitch|stadium)$"];',
+    '  nw["name"]["public_transport"="station"];',
+    '  nw["name"]["railway"="station"];',
     ");",
     "out center 60;",
   ].join("\n");
