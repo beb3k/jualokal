@@ -2,7 +2,6 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 import { ChevronDown, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 
-import { MessagesLink } from "@/components/messages-link";
 import VerifiedMemberExperience from "@/VerifiedMemberExperience";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,9 +11,19 @@ import { getMyOrders } from "@/utils/buyer";
 import { getSellerListings } from "@/utils/seller";
 import { getMyVerificationRequest } from "@/utils/verification";
 
+type DashboardSearchMode = "buy" | "buyer" | "sell" | "seller" | "orders" | "messages";
+
 export const Route = createFileRoute("/dashboard")({
-  validateSearch: (search: Record<string, unknown>): { mode?: "buy" | "sell" | "messages" } => ({
-    mode: search.mode === "sell" || search.mode === "buy" || search.mode === "messages" ? search.mode : undefined,
+  validateSearch: (search: Record<string, unknown>): { mode?: DashboardSearchMode } => ({
+    mode:
+      search.mode === "sell" ||
+      search.mode === "seller" ||
+      search.mode === "buy" ||
+      search.mode === "buyer" ||
+      search.mode === "orders" ||
+      search.mode === "messages"
+        ? search.mode
+        : undefined,
   }),
   beforeLoad: async () => {
     const member = await getCurrentMember();
@@ -48,9 +57,22 @@ function DashboardPage() {
     Route.useRouteContext();
   const { mode } = Route.useSearch();
 
+  const normalizedMode =
+    mode === "seller" || mode === "sell"
+      ? "sell"
+      : mode === "buyer" || mode === "buy"
+        ? "buy"
+        : mode === "orders"
+          ? "orders"
+          : undefined;
+
   if (member.restricted) return <RestrictedMemberStage />;
   if (!member.publicIdentityComplete) {
-    return <PublicIdentitySetupStage mode={mode === "messages" ? undefined : mode} />;
+    return (
+      <PublicIdentitySetupStage
+        mode={normalizedMode === "buy" || normalizedMode === "sell" ? normalizedMode : undefined}
+      />
+    );
   }
 
   const publicIdentity = [member.publicFirstName, member.publicLastInitial]
@@ -64,12 +86,12 @@ function DashboardPage() {
       hasTierBlocker={member.hasTierBlocker}
       identityVerified={member.identityVerified}
       initialListings={initialListings}
-      initialMode={mode === "messages" ? undefined : mode}
+      initialMode={normalizedMode}
       showInbox={mode === "messages"}
       needsOnboarding={false}
       initialOrders={initialOrders}
       initialSeller={member.seller}
-      initialSellerActivationOpen={mode === "sell" && !member.seller.sellerActivated}
+      initialSellerActivationOpen={normalizedMode === "sell" && !member.seller.sellerActivated}
       initialVerificationRequest={initialVerificationRequest}
       isAdmin={member.isAdmin}
       memberTier={member.memberTier}
@@ -226,8 +248,6 @@ function PublicIdentitySetupStage({ mode }: { mode?: "buy" | "sell" }) {
           </div>
         </CardHeader>
         <CardContent className="grid gap-6">
-          <a className="underline" href="/dashboard?mode=buy">Browse nearby listings</a>
-          <MessagesLink />
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-2">
               <label className="text-sm font-medium" htmlFor="public-first-name">

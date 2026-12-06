@@ -37,7 +37,7 @@ type VerifiedMemberExperienceProps = {
   hasTierBlocker: boolean;
   identityVerified: boolean;
   initialListings: SellerListingItem[];
-  initialMode?: "buy" | "sell";
+  initialMode?: "buy" | "sell" | "orders";
   initialOrders: MarketplaceOrderItem[];
   initialSeller: SellerProfileState;
   initialSellerActivationOpen?: boolean;
@@ -363,6 +363,7 @@ function VerifiedMemberExperience({
   const [orders, setOrders] = useState<MarketplaceOrderItem[]>(initialOrders);
   const [activeView, setActiveView] = useState<"buyer" | "seller" | "orders" | "member">(() => {
     if (initialMode === "buy") return "buyer";
+    if (initialMode === "orders") return "orders";
     if (initialMode === "sell" && initialSeller.sellerActivated) return "seller";
     return "member";
   });
@@ -375,6 +376,39 @@ function VerifiedMemberExperience({
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const sellerActivated = sellerState.sellerActivated;
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (showInbox) {
+      document.title = "Messages · Jualokal";
+      return;
+    }
+
+    const identitySuffix = publicIdentity ? ` (${publicIdentity})` : "";
+    let nextTitle = `Member${identitySuffix} · Jualokal`;
+    let nextPath = "/dashboard";
+
+    if (sellerActivated && activeView === "seller") {
+      nextTitle = `Seller${identitySuffix} · Jualokal`;
+      nextPath = "/dashboard?mode=seller";
+    } else if (activeView === "buyer") {
+      nextTitle = `Buyer${identitySuffix} · Jualokal`;
+      nextPath = "/dashboard?mode=buyer";
+    } else if (activeView === "orders") {
+      nextTitle = `Orders${identitySuffix} · Jualokal`;
+      nextPath = "/dashboard?mode=orders";
+    } else if (activationOpen) {
+      nextTitle = `Seller Activation${identitySuffix} · Jualokal`;
+      document.title = nextTitle;
+      return;
+    }
+
+    document.title = nextTitle;
+    const current = `${window.location.pathname}${window.location.search}`;
+    if (current !== nextPath && window.location.pathname === "/dashboard") {
+      window.history.replaceState(window.history.state, "", nextPath);
+    }
+  }, [showInbox, activeView, sellerActivated, activationOpen, publicIdentity]);
   const activeOrderCount = orders.filter((order) => isActiveOrderStatus(order.status)).length;
   const activeSellerOrderCount = orders.filter(
     (order) => order.role === "seller" && isActiveOrderStatus(order.status),

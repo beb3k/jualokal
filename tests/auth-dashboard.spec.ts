@@ -148,11 +148,13 @@ test("registration collects account credentials but no identity evidence", async
   await expect(registration).toContainText(
     "Never upload identity documents, selfies, or biometrics here.",
   );
-  await expect(registration).toContainText("BUYER & MEMBER ACCESS");
+  await expect(registration).toContainText("JUALOKAL MEMBERSHIP");
+  await expect(registration).not.toContainText("SELLER REGISTRATION");
   await expect(registration).not.toContainText(/simulated/i);
 
   await page.goto("/register?mode=sell");
-  await expect(registration).toContainText("SELLER REGISTRATION · STEP 1 OF 2");
+  await expect(registration).toContainText("JUALOKAL MEMBERSHIP");
+  await expect(registration).not.toContainText("SELLER REGISTRATION");
   await expect(registration).not.toContainText(/simulated/i);
 });
 
@@ -340,7 +342,7 @@ test("registering through mode=sell automatically opens Seller Activation on the
   const email = uniqueEmail("seller", testInfo.project.name);
 
   await page.goto("/register?mode=sell");
-  await expect(page.getByRole("main")).toContainText("SELLER REGISTRATION · STEP 1 OF 2");
+  await expect(page.getByRole("main")).toContainText("JUALOKAL MEMBERSHIP");
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password", { exact: true }).fill("correct-password");
   await page.getByLabel("Confirm password").fill("correct-password");
