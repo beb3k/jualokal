@@ -29,10 +29,19 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DISCOVERY_CATEGORIES, type DiscoveryCategory } from "@/discovery";
 import { formatRupiah } from "@/format";
+import {
+  formatSnapPaymentStatusLabel,
+  type SnapPaymentSessionView,
+} from "@/payment-domain";
 import type { useBrowsingLocation } from "@/use-browsing-location";
 import { useFirebaseEmulators } from "@/utils/firebase-config";
 import { formatMemberTierLabel } from "@/trust";
-import { startListingHold, cancelListingHold, createBuyerOrder, getNearbyActiveListings } from "@/utils/buyer";
+import { startListingHold, cancelListingHold, getNearbyActiveListings } from "@/utils/buyer";
+import {
+  createSnapPaymentSession,
+  recordSnapBrowserReturn,
+  verifySnapPayment,
+} from "@/utils/payments";
 
 
 type PanelView = "browse" | "seller" | "detail" | "checkout" | "confirmation";
@@ -80,6 +89,8 @@ export function BuyerWorkspace({
   const [detailReturnView, setDetailReturnView] = useState<"browse" | "seller">("browse");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("qris");
   const [holdUntil, setHoldUntil] = useState(0);
+  const [snapSession, setSnapSession] = useState<SnapPaymentSessionView | null>(null);
+  const [snapNotice, setSnapNotice] = useState<string | null>(null);
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [latestOrder, setLatestOrder] = useState<MarketplaceOrderItem | null>(null);
@@ -144,6 +155,8 @@ export function BuyerWorkspace({
     if (!selectedListing) return;
     setSubmittingOrder(true);
     setCheckoutError(null);
+    setSnapSession(null);
+    setSnapNotice(null);
     try {
       const until = await startListingHold({ data: { listingId: selectedListing.id, revision: selectedListing.revision } });
       setHoldUntil(until);
@@ -160,6 +173,7 @@ export function BuyerWorkspace({
     const data = { listingId: selectedListingId, until: holdUntil };
     const timer = window.setTimeout(() => {
       setPanelView("detail");
+      setSnapSession(null);
       setCheckoutError("Your checkout hold expired.");
     }, Math.max(0, holdUntil - Date.now()));
     return () => {
@@ -168,12 +182,13 @@ export function BuyerWorkspace({
     };
   }, [panelView, selectedListingId, holdUntil]);
 
-  async function handlePayAndLockOrder() {
+  async function handleStartSnapSandbox() {
     if (!selectedListing) return;
     setCheckoutError(null);
+    setSnapNotice(null);
     setSubmittingOrder(true);
     try {
-      const result = await createBuyerOrder({
+      const result = await createSnapPaymentSession({
         data: {
           listingId: selectedListing.id,
           paymentMethod,
@@ -184,14 +199,71 @@ export function BuyerWorkspace({
         setCheckoutError(result.message);
         return;
       }
+      setSnapSession(result.session);
+      setSnapNotice(
+        "Sesi Midtrans Snap Sandbox dibuat. Status masih pending hingga verifikasi server-side.",
+      );
+    } catch {
+      setCheckoutError("Gagal membuat sesi Midtrans Snap Sandbox. Coba lagi.");
+    } finally {
+      setSubmittingOrder(false);
+    }
+  }
 
+  async function handleSimulateBrowserReturn() {
+    if (!snapSession) return;
+    setCheckoutError(null);
+    setSubmittingOrder(true);
+    try {
+      const result = await recordSnapBrowserReturn({
+        data: {
+          paymentId: snapSession.paymentId,
+          reportedStatus: "settlement",
+        },
+      });
+      if (!result.ok) {
+        setCheckoutError(result.message);
+        return;
+      }
+      setSnapSession(result.session);
+      setSnapNotice(result.message);
+    } catch {
+      setCheckoutError("Gagal mensimulasikan browser return.");
+    } finally {
+      setSubmittingOrder(false);
+    }
+  }
+
+  async function handleVerifySnapServerSide(
+    simulatedOutcome: "settlement" | "expire",
+    simulatedTiming: "on_time" | "late",
+  ) {
+    if (!selectedListing || !snapSession) return;
+    setCheckoutError(null);
+    setSnapNotice(null);
+    setSubmittingOrder(true);
+    try {
+      const result = await verifySnapPayment({
+        data: {
+          paymentId: snapSession.paymentId,
+          simulatedOutcome,
+          simulatedTiming,
+        },
+      });
+      if (!result.ok) {
+        if (result.session) setSnapSession(result.session);
+        setCheckoutError(result.message);
+        return;
+      }
+
+      setSnapSession(result.session);
       setLatestOrder(result.order);
       onOrdersChange([result.order, ...orders.filter((o) => o.id !== result.order.id)]);
       setListings((current) => current.filter((item) => item.id !== selectedListing.id));
       setSelectedListingId(null);
       setPanelView("confirmation");
     } catch {
-      setCheckoutError("Gagal memproses pembayaran Escrow. Coba lagi.");
+      setCheckoutError("Gagal memverifikasi pembayaran Midtrans Snap. Coba lagi.");
     } finally {
       setSubmittingOrder(false);
     }
@@ -601,8 +673,8 @@ export function BuyerWorkspace({
                 </div>
               </div>
 
-              <fieldset className="buyer-payment-methods">
-                <legend>Pilih Metode Pembayaran</legend>
+              <fieldset className="buyer-payment-methods" disabled={Boolean(snapSession && snapSession.status === "pending")}>
+                <legend>Pilih Metode Pembayaran (Midtrans Snap Sandbox)</legend>
                 {PAYMENT_METHODS.map((method) => (
                   <label
                     className={
@@ -615,7 +687,11 @@ export function BuyerWorkspace({
                     <input
                       checked={paymentMethod === method.id}
                       name="payment-method"
-                      onChange={() => setPaymentMethod(method.id)}
+                      onChange={() => {
+                        setPaymentMethod(method.id);
+                        setSnapSession(null);
+                        setSnapNotice(null);
+                      }}
                       type="radio"
                       value={method.id}
                     />
@@ -630,10 +706,103 @@ export function BuyerWorkspace({
               <div className="seller-privacy-banner">
                 <ShieldCheck aria-hidden="true" className="seller-inline-icon" />
                 <p>
-                  Dana ditahan aman oleh sistem Escrow Jualokal sampai barang diterima saat
-                  ketemuan.
+                  Dana ditahan aman oleh sistem Escrow Jualokal setelah verifikasi server-side
+                  Midtrans Snap Sandbox. Redirect browser saja tidak dapat menandai paid.
                 </p>
               </div>
+
+              {snapSession ? (
+                <section aria-label="Midtrans Snap Sandbox" className="order-handover-details">
+                  <div className="seller-field-header">
+                    <p className="eyebrow">{snapSession.methodInstruction.title}</p>
+                    <Badge>{formatSnapPaymentStatusLabel(snapSession.status)}</Badge>
+                  </div>
+                  <p className="seller-helper-text">
+                    Order ID: <strong>{snapSession.midtransOrderId}</strong> · Total:{" "}
+                    <strong>{formatRupiah(snapSession.amountIdr)}</strong>
+                  </p>
+                  <p className="seller-helper-text">
+                    Kanal: <strong>{snapSession.methodInstruction.channel}</strong> · Kode/VA:{" "}
+                    <code>{snapSession.methodInstruction.referenceCode}</code>
+                  </p>
+                  <p className="seller-helper-text">
+                    Snap Token: <code>{snapSession.snapToken}</code> · Paid server-side:{" "}
+                    <strong>{snapSession.paidVerifiedServerSide ? "Ya" : "Belum"}</strong>
+                  </p>
+                  <p className="seller-helper-text">{snapSession.methodInstruction.hint}</p>
+
+                  {snapNotice ? (
+                    <p className="seller-warning-text" role="status">
+                      {snapNotice}
+                    </p>
+                  ) : null}
+
+                  {snapSession.status === "pending" ? (
+                    <div className="buyer-checkout-actions">
+                      <Button
+                        className="w-full"
+                        disabled={submittingOrder}
+                        onClick={() => void handleVerifySnapServerSide("settlement", "on_time")}
+                        size="lg"
+                        type="button"
+                      >
+                        {submittingOrder
+                          ? "Memverifikasi server-side…"
+                          : "Verifikasi Pembayaran On-Time (Server)"}
+                      </Button>
+                      <Button
+                        className="w-full"
+                        disabled={submittingOrder}
+                        onClick={() => void handleSimulateBrowserReturn()}
+                        type="button"
+                        variant="outline"
+                      >
+                        Simulasi Browser Return (Tidak Menandai Paid)
+                      </Button>
+                      <details className="seller-field-group">
+                        <summary className="seller-helper-text">
+                          Simulasi Edge Case Midtrans Sandbox (Late / Expiry)
+                        </summary>
+                        <div className="buyer-checkout-actions" style={{ marginTop: 8 }}>
+                          <Button
+                            className="w-full"
+                            disabled={submittingOrder}
+                            onClick={() => void handleVerifySnapServerSide("settlement", "late")}
+                            type="button"
+                            variant="outline"
+                          >
+                            Simulasi Late Settlement (Setelah Expiry)
+                          </Button>
+                          <Button
+                            className="w-full"
+                            disabled={submittingOrder}
+                            onClick={() => void handleVerifySnapServerSide("expire", "on_time")}
+                            type="button"
+                            variant="outline"
+                          >
+                            Simulasi Pembayaran Expired
+                          </Button>
+                        </div>
+                      </details>
+                    </div>
+                  ) : null}
+
+                  {snapSession.settlementHistory.length > 0 ? (
+                    <details open>
+                      <summary className="seller-helper-text">
+                        Settlement History ({snapSession.settlementHistory.length})
+                      </summary>
+                      <ul className="seller-helper-text" style={{ marginTop: 6, paddingLeft: 18 }}>
+                        {snapSession.settlementHistory.map((evt) => (
+                          <li key={evt.eventId}>
+                            <strong>[{evt.status}]</strong> ({evt.source}) — {evt.note}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  ) : null}
+                </section>
+              ) : null}
 
               {checkoutError ? (
                 <p className="seller-feedback-error" role="alert">
@@ -642,19 +811,25 @@ export function BuyerWorkspace({
               ) : null}
 
               <div className="buyer-checkout-actions">
+                {!snapSession || snapSession.status !== "pending" ? (
+                  <Button
+                    className="w-full"
+                    disabled={submittingOrder}
+                    onClick={() => void handleStartSnapSandbox()}
+                    size="lg"
+                    type="button"
+                  >
+                    {submittingOrder ? "Membuat sesi Snap…" : "Bayar via Midtrans Snap Sandbox"}
+                  </Button>
+                ) : null}
                 <Button
                   className="w-full"
                   disabled={submittingOrder}
-                  onClick={() => void handlePayAndLockOrder()}
-                  size="lg"
-                  type="button"
-                >
-                  {submittingOrder ? "Memproses pesanan…" : "Bayar & Kunci Pesanan"}
-                </Button>
-                <Button
-                  className="w-full"
-                  disabled={submittingOrder}
-                  onClick={() => setPanelView("detail")}
+                  onClick={() => {
+                    setSnapSession(null);
+                    setSnapNotice(null);
+                    setPanelView("detail");
+                  }}
                   type="button"
                   variant="outline"
                 >
@@ -692,6 +867,12 @@ export function BuyerWorkspace({
                   <span>Metode Bayar</span>
                   <strong>{formatPaymentMethodLabel(latestOrder.paymentMethod)}</strong>
                 </div>
+                {latestOrder.midtransOrderId ? (
+                  <div>
+                    <span>Midtrans Order ID</span>
+                    <strong>{latestOrder.midtransOrderId}</strong>
+                  </div>
+                ) : null}
                 <div>
                   <span>Status Escrow</span>
                   <strong>{formatEscrowStatusLabel(latestOrder.escrowStatus)}</strong>
