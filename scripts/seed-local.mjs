@@ -163,6 +163,26 @@ const STARTER_ACCOUNTS = [
   },
 ];
 
+const DEMO_CLASS_EXTRA_ACCOUNTS = [
+  {
+    uid: "starterAdminTwo",
+    role: "Admin 2 (Appeal Reviewer)",
+    email: "admin2@jualokal.test",
+    displayName: "Admin R",
+    expectedView: "Dashboard + Admin Console (/admin second reviewer for Safety Appeals)",
+    profile: {
+      ...BASE_PROFILE,
+      public_first_name: "Admin",
+      public_last_initial: "R",
+      identity_verification_status: "verified",
+      verification_provider_reference: "local-starter-admin-2",
+      member_tier: "verified",
+      is_admin: true,
+    },
+    privateSeller: null,
+  },
+];
+
 async function upsertAuthUser(auth, account) {
   let targetUid = account.uid;
 
@@ -208,6 +228,11 @@ async function seedLocalAccounts() {
   assertLocalEmulatorTarget();
   await assertEmulatorsReachable();
 
+  const includeDemoClass = process.argv.includes("--demo-class");
+  const accountsToSeed = includeDemoClass
+    ? [...STARTER_ACCOUNTS, ...DEMO_CLASS_EXTRA_ACCOUNTS]
+    : STARTER_ACCOUNTS;
+
   process.env.FIREBASE_AUTH_EMULATOR_HOST = AUTH_EMULATOR_HOST;
   process.env.FIRESTORE_EMULATOR_HOST = FIRESTORE_EMULATOR_HOST;
 
@@ -217,7 +242,7 @@ async function seedLocalAccounts() {
     const db = getFirestore(app);
     const summary = [];
 
-    for (const account of STARTER_ACCOUNTS) {
+    for (const account of accountsToSeed) {
       const { uid, action } = await upsertAuthUser(auth, account);
       const profileRef = db.collection("member_profiles").doc(uid);
       const existingProfile = await profileRef.get();

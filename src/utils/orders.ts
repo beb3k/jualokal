@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { legacyHandoverStart, wibDate } from "@/chat";
 import { createServerFn } from "@tanstack/react-start";
 import { deleteCookie, getCookie } from "@tanstack/react-start/server";
@@ -11,26 +12,32 @@ import {
   isMemberSuspended,
   marketplaceOrdersCollection,
   memberProfileRef,
+  paymentSessionRef,
   resolveMemberTier,
   sellerListingsCollection,
   sellerPrivateProfileRef,
   type MarketplaceOrderDocument,
   type MemberProfile,
+  type PaymentSessionDocument,
   type SellerPrivateProfileDocument,
 } from "./firebase.server";
 import {
   COD_HANDOVER_MAX_RADIUS_KM,
   haversineDistanceKm,
+  isExcludedMismatchReason,
   isValidDisputeReason,
   isValidHandoverTimeWib,
   isValidPaymentMethod,
   normalizeOrderStatus,
-  type DisputeReason,
+  type DisputeResolutionDecision,
   type EscrowStatus,
   type MarketplaceOrderItem,
+  type MaterialMismatchReasonLabel,
   type OrderStatus,
 } from "@/buyer-domain";
 import type { MapPoint } from "@/map-points";
+import type { SettlementHistoryEntry } from "@/payment-domain";
+import { isPhotoId, MAX_PHOTOS, photoUrl } from "@/photo-domain";
 import {
   getSellerListingQuota,
   LISTING_SLOT_STATUSES,
@@ -103,6 +110,43 @@ function buildHandoverProfileUpdate(profile: MemberProfile, partnerId: string) {
   };
 }
 
+function collectOrderDisputePhotos(order: Partial<MarketplaceOrderDocument>): {
+  disputePhotoIds: string[];
+  disputePhotoUrls: string[];
+} {
+  const disputePhotoIds = Array.isArray(order.dispute_photo_ids)
+    ? order.dispute_photo_ids.filter((id): id is string => isPhotoId(id))
+    : [];
+  const rawUrls = Array.isArray(order.dispute_photo_urls)
+    ? order.dispute_photo_urls.filter(
+        (url): url is string =>
+          typeof url === "string" &&
+          (url.startsWith("/api/photos?id=") || isValidListingPhotoDataUrl(url)),
+      )
+    : [];
+  const legacyUrl = isValidListingPhotoDataUrl(order.dispute_photo_url)
+    ? [order.dispute_photo_url]
+    : [];
+  const disputePhotoUrls = Array.from(
+    new Set([...disputePhotoIds.map(photoUrl), ...rawUrls, ...legacyUrl]),
+  ).slice(0, MAX_PHOTOS);
+  return { disputePhotoIds, disputePhotoUrls };
+}
+
+function appendSettlementEntry(
+  existing: SettlementHistoryEntry[] | undefined,
+  entry: Omit<SettlementHistoryEntry, "eventId">,
+): SettlementHistoryEntry[] {
+  const base = Array.isArray(existing) ? existing : [];
+  return [
+    ...base,
+    {
+      ...entry,
+      eventId: `evt_${randomUUID().slice(0, 12)}`,
+    },
+  ];
+}
+
 function mapOrderToItem(
   orderId: string,
   order: Partial<MarketplaceOrderDocument>,
@@ -112,6 +156,7 @@ function mapOrderToItem(
 ): MarketplaceOrderItem {
   const snapshot = order.listing_snapshot!;
   const nowMs = Date.now();
+  const { disputePhotoIds, disputePhotoUrls } = collectOrderDisputePhotos(order);
   return {
     id: orderId,
     listingId: order.listing_id ?? "",
@@ -127,8 +172,18 @@ function mapOrderToItem(
       condition: snapshot.condition,
     },
     paymentMethod: isValidPaymentMethod(order.payment_method) ? order.payment_method : "qris",
+    paymentId: typeof order.payment_id === "string" ? order.payment_id : null,
+    midtransOrderId:
+      typeof order.midtrans_order_id === "string" ? order.midtrans_order_id : null,
+    paymentVerifiedAtMs: order.payment_verified_at?.toMillis?.() ?? null,
+    settlementHistory: Array.isArray(order.settlement_history)
+      ? order.settlement_history
+      : [],
     escrowStatus: (order.escrow_status ?? "held") as EscrowStatus,
     status: normalizeOrderStatus(order.status) as OrderStatus,
+    safetyHold: Boolean(order.safety_hold),
+    safetyReportId:
+      typeof order.safety_report_id === "string" ? order.safety_report_id : null,
     handoverPoint: isValidMapPoint(order.handover_point) ? order.handover_point : null,
     handoverAddress:
       typeof order.handover_address === "string" ? order.handover_address : null,
@@ -141,9 +196,18 @@ function mapOrderToItem(
     buyerSatisfied: Boolean(order.buyer_satisfied),
     disputeReason: typeof order.dispute_reason === "string" ? order.dispute_reason : null,
     disputeNote: typeof order.dispute_note === "string" ? order.dispute_note : null,
-    disputePhotoUrl: isValidListingPhotoDataUrl(order.dispute_photo_url)
-      ? order.dispute_photo_url
-      : null,
+    disputePhotoUrl: disputePhotoUrls[0] ?? null,
+    disputePhotoUrls,
+    disputePhotoIds,
+    disputeResolutionDecision:
+      order.dispute_resolution_decision === "refund_buyer" ||
+      order.dispute_resolution_decision === "release_seller"
+        ? order.dispute_resolution_decision
+        : null,
+    disputeResolutionReason:
+      typeof order.dispute_resolution_reason === "string"
+        ? order.dispute_resolution_reason
+        : null,
     disputedAtMs: order.disputed_at?.toMillis?.() ?? null,
     resolvedAtMs: order.resolved_at?.toMillis?.() ?? null,
     createdAtMs: order.created_at?.toMillis?.() ?? nowMs,
@@ -174,9 +238,10 @@ type AcceptOrderInput = {
 
 type SubmitComplaintInput = {
   orderId: string;
-  reason: DisputeReason;
+  reason: MaterialMismatchReasonLabel;
   note: string;
-  photoDataUrl: string | null;
+  photoIds: string[];
+  photoDataUrls: string[];
 };
 
 function parseAcceptOrderInput(input: unknown): AcceptOrderInput {
@@ -229,6 +294,11 @@ function parseSubmitComplaintInput(input: unknown): SubmitComplaintInput {
   }
   const data = input as Record<string, unknown>;
   const { orderId } = parseOrderIdOnly(data);
+  if (isExcludedMismatchReason(data.reason)) {
+    throw new Error(
+      "Perubahan pikiran, ketidakcocokan ukuran tanpa kesalahan deskripsi, atau ketidaksukaan subjektif bukan termasuk Material Mismatch.",
+    );
+  }
   if (!isValidDisputeReason(data.reason)) {
     throw new Error("Pilih alasan komplain yang tersedia.");
   }
@@ -236,14 +306,43 @@ function parseSubmitComplaintInput(input: unknown): SubmitComplaintInput {
   if (note.length < 5 || note.length > 600) {
     throw new Error("Tuliskan catatan singkat komplain (minimal 5 karakter).");
   }
-  let photoDataUrl: string | null = null;
-  if (data.photoDataUrl !== undefined && data.photoDataUrl !== null) {
+
+  let photoIds: string[] = [];
+  if (data.photoIds !== undefined) {
+    if (
+      !Array.isArray(data.photoIds) ||
+      data.photoIds.length > MAX_PHOTOS ||
+      !data.photoIds.every((id) => isPhotoId(id)) ||
+      new Set(data.photoIds).size !== data.photoIds.length
+    ) {
+      throw new Error("Lampiran foto bukti maksimal 5 foto yang valid.");
+    }
+    photoIds = data.photoIds;
+  }
+
+  const photoDataUrls: string[] = [];
+  if (data.photoDataUrls !== undefined) {
+    if (!Array.isArray(data.photoDataUrls)) {
+      throw new Error("Format foto bukti tidak valid.");
+    }
+    for (const rawUrl of data.photoDataUrls) {
+      if (!isValidListingPhotoDataUrl(rawUrl)) {
+        throw new Error("Foto bukti tidak valid atau terlalu besar. Pilih gambar lain.");
+      }
+      photoDataUrls.push(rawUrl);
+    }
+  } else if (data.photoDataUrl !== undefined && data.photoDataUrl !== null) {
     if (!isValidListingPhotoDataUrl(data.photoDataUrl)) {
       throw new Error("Foto bukti tidak valid atau terlalu besar. Pilih gambar lain.");
     }
-    photoDataUrl = data.photoDataUrl;
+    photoDataUrls.push(data.photoDataUrl);
   }
-  return { orderId, reason: data.reason, note, photoDataUrl };
+
+  if (photoIds.length + photoDataUrls.length > MAX_PHOTOS) {
+    throw new Error("Maksimal 5 foto bukti untuk satu klaim Material Mismatch.");
+  }
+
+  return { orderId, reason: data.reason, note, photoIds, photoDataUrls };
 }
 
 export const acceptOrderAndSetHandover = createServerFn({ method: "POST" })
@@ -277,6 +376,9 @@ export const acceptOrderAndSetHandover = createServerFn({ method: "POST" })
           const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
           if (order.seller_id !== user.id) {
             throw new Error("Anda tidak memiliki izin untuk menerima pesanan ini.");
+          }
+          if (order.safety_hold) {
+            throw new Error("Pesanan sedang dalam Safety Hold. Tunggu peninjauan tim Jualokal.");
           }
           if (normalizeOrderStatus(order.status) !== "awaiting_seller") {
             throw new Error("Pesanan ini sudah diproses sebelumnya.");
@@ -383,6 +485,9 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
           if (order.buyer_id !== user.id) {
             throw new Error("Hanya pembeli pesanan ini yang dapat mengonfirmasi penerimaan.");
           }
+          if (order.safety_hold) {
+            throw new Error("Pesanan sedang dalam Safety Hold. Escrow tetap ditahan hingga tim Jualokal menyelesaikannya.");
+          }
           if (normalizeOrderStatus(order.status) !== "handover_scheduled") {
             throw new Error(
               "Pesanan belum berada pada tahap jadwal serah-terima COD atau sudah selesai.",
@@ -407,6 +512,11 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
 
           const buyer = buyerSnap.data() as MemberProfile | undefined;
           const seller = sellerSnap.data() as MemberProfile | undefined;
+          const payRef =
+            typeof order.payment_id === "string" && order.payment_id
+              ? paymentSessionRef(order.payment_id)
+              : null;
+          const paySnap = payRef ? await transaction.get(payRef) : null;
           const sellerProgress = seller
             ? buildHandoverProfileUpdate(seller, user.id)
             : null;
@@ -414,14 +524,35 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
             ? buildHandoverProfileUpdate(buyer, order.seller_id)
             : null;
           const nowMs = Date.now();
+          const nextSettlementHistory = appendSettlementEntry(order.settlement_history, {
+            status: "escrow_released",
+            midtransTransactionStatus: "settlement",
+            source: "server_escrow_release",
+            note: "Pembeli mengonfirmasi barang diterima & sesuai; Escrow dicairkan ke Seller.",
+            atMs: nowMs,
+          });
 
           transaction.update(orderRef, {
             status: "completed",
             escrow_status: "released",
             buyer_satisfied: true,
+            settlement_history: nextSettlementHistory,
             completed_at: FieldValue.serverTimestamp(),
             updated_at: FieldValue.serverTimestamp(),
           });
+          if (payRef && paySnap?.exists) {
+            const payDoc = paySnap.data() as Partial<PaymentSessionDocument>;
+            transaction.update(payRef, {
+              settlement_history: appendSettlementEntry(payDoc.settlement_history, {
+                status: "escrow_released",
+                midtransTransactionStatus: "settlement",
+                source: "server_escrow_release",
+                note: "Pembeli mengonfirmasi barang diterima & sesuai; Escrow dicairkan ke Seller.",
+                atMs: nowMs,
+              }),
+              updated_at: FieldValue.serverTimestamp(),
+            });
+          }
 
           if (listingSnap.exists) {
             transaction.update(listingRef, {
@@ -443,6 +574,7 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
             status: "completed",
             completedAtMs: nowMs,
             buyerSatisfied: true,
+            settlementHistory: nextSettlementHistory,
           });
 
           return {
@@ -465,91 +597,138 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
     },
   );
 
+async function runSubmitMaterialMismatch(
+  data: SubmitComplaintInput,
+): Promise<{ ok: true; order: MarketplaceOrderItem } | { ok: false; message: string }> {
+  const user = await getSessionUser();
+  if (user === null) {
+    return { ok: false, message: "Sesi login berakhir. Silakan masuk kembali." };
+  }
+
+  const db = getAdminFirestore();
+  const orderRef = marketplaceOrdersCollection().doc(data.orderId);
+  try {
+    const updatedOrder = await db.runTransaction(async (transaction) => {
+      const orderSnap = await transaction.get(orderRef);
+      if (!orderSnap.exists) {
+        throw new Error("Pesanan tidak ditemukan.");
+      }
+      const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
+      if (order.buyer_id !== user.id) {
+        throw new Error("Hanya pembeli pesanan ini yang dapat mengajukan komplain.");
+      }
+      if (order.safety_hold) {
+        throw new Error("Pesanan sedang dalam Safety Hold. Tunggu peninjauan tim Jualokal.");
+      }
+      if (normalizeOrderStatus(order.status) !== "handover_scheduled") {
+        throw new Error("Komplain hanya dapat diajukan saat status COD dijadwalkan.");
+      }
+      if (!order.listing_snapshot || typeof order.seller_id !== "string") {
+        throw new Error("Data pesanan tidak lengkap.");
+      }
+
+      const sellerRef = memberProfileRef(order.seller_id);
+      const photoRefs = data.photoIds.map((id) => db.collection("photos").doc(id));
+      const [sellerSnap, ...photoSnaps] = await Promise.all([
+        transaction.get(sellerRef),
+        ...photoRefs.map((ref) => transaction.get(ref)),
+      ]);
+      for (const photoSnap of photoSnaps) {
+        if (
+          !photoSnap.exists ||
+          photoSnap.get("owner") !== user.id ||
+          photoSnap.get("purpose") !== "complaint" ||
+          photoSnap.get("state") !== "draft" ||
+          photoSnap.get("removing")
+        ) {
+          throw new Error("Pilih foto bukti yang diunggah dari akun Anda.");
+        }
+      }
+
+      const seller = sellerSnap.data() as MemberProfile | undefined;
+      const nowMs = Date.now();
+      const disputePhotoUrls = [
+        ...data.photoIds.map(photoUrl),
+        ...data.photoDataUrls,
+      ].slice(0, MAX_PHOTOS);
+      const nextSettlementHistory = appendSettlementEntry(order.settlement_history, {
+        status: "escrow_held",
+        midtransTransactionStatus: "settlement",
+        source: "server_webhook_sandbox",
+        note: `Klaim Material Mismatch (${data.reason}) diajukan dengan ${disputePhotoUrls.length} foto bukti; Escrow ditahan.`,
+        atMs: nowMs,
+      });
+
+      for (const photoSnap of photoSnaps) {
+        transaction.update(photoSnap.ref, {
+          state: "complaint",
+          orderId: orderRef.id,
+          draftListingId: FieldValue.delete(),
+        });
+      }
+
+      transaction.update(orderRef, {
+        status: "disputed",
+        escrow_status: "held",
+        dispute_reason: data.reason,
+        dispute_note: data.note,
+        dispute_photo_ids: data.photoIds,
+        dispute_photo_urls: disputePhotoUrls,
+        dispute_photo_url: disputePhotoUrls[0] ?? null,
+        settlement_history: nextSettlementHistory,
+        disputed_at: FieldValue.serverTimestamp(),
+        updated_at: FieldValue.serverTimestamp(),
+      });
+
+      if (sellerSnap.exists && seller) {
+        // Member Tier Reset: an Active Dispute drops Trusted Member back to
+        // Verified Member (preserving verified identity) and resets progress.
+        transaction.update(sellerRef, {
+          has_tier_blocker: true,
+          qualifying_partner_ids: [],
+          member_tier: deriveMemberTier({
+            identityVerified: isIdentityVerifiedStatus(
+              seller.identity_verification_status,
+            ),
+            qualifyingPartnerCount: 0,
+            hasBlocker: true,
+          }),
+          updated_at: FieldValue.serverTimestamp(),
+        });
+      }
+
+      return mapOrderToItem(orderRef.id, order, "buyer", seller, {
+        status: "disputed",
+        escrowStatus: "held",
+        disputeReason: data.reason,
+        disputeNote: data.note,
+        disputePhotoIds: data.photoIds,
+        disputePhotoUrls,
+        disputePhotoUrl: disputePhotoUrls[0] ?? null,
+        settlementHistory: nextSettlementHistory,
+        disputedAtMs: nowMs,
+      });
+    });
+
+    return { ok: true, order: updatedOrder };
+  } catch (error) {
+    return {
+      ok: false,
+      message:
+        error instanceof Error
+          ? error.message
+          : "Komplain gagal dikirim. Coba lagi.",
+    };
+  }
+}
+
+export const submitMaterialMismatch = createServerFn({ method: "POST" })
+  .validator(parseSubmitComplaintInput)
+  .handler(({ data }) => runSubmitMaterialMismatch(data));
+
 export const submitOrderComplaint = createServerFn({ method: "POST" })
   .validator(parseSubmitComplaintInput)
-  .handler(
-    async ({
-      data,
-    }): Promise<
-      { ok: true; order: MarketplaceOrderItem } | { ok: false; message: string }
-    > => {
-      const user = await getSessionUser();
-      if (user === null) {
-        return { ok: false, message: "Sesi login berakhir. Silakan masuk kembali." };
-      }
-
-      const orderRef = marketplaceOrdersCollection().doc(data.orderId);
-      try {
-        const updatedOrder = await getAdminFirestore().runTransaction(async (transaction) => {
-          const orderSnap = await transaction.get(orderRef);
-          if (!orderSnap.exists) {
-            throw new Error("Pesanan tidak ditemukan.");
-          }
-          const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
-          if (order.buyer_id !== user.id) {
-            throw new Error("Hanya pembeli pesanan ini yang dapat mengajukan komplain.");
-          }
-          if (normalizeOrderStatus(order.status) !== "handover_scheduled") {
-            throw new Error("Komplain hanya dapat diajukan saat status COD dijadwalkan.");
-          }
-          if (!order.listing_snapshot || typeof order.seller_id !== "string") {
-            throw new Error("Data pesanan tidak lengkap.");
-          }
-
-          const sellerRef = memberProfileRef(order.seller_id);
-          const sellerSnap = await transaction.get(sellerRef);
-          const seller = sellerSnap.data() as MemberProfile | undefined;
-          const nowMs = Date.now();
-
-          transaction.update(orderRef, {
-            status: "disputed",
-            escrow_status: "held",
-            dispute_reason: data.reason,
-            dispute_note: data.note,
-            dispute_photo_url: data.photoDataUrl,
-            disputed_at: FieldValue.serverTimestamp(),
-            updated_at: FieldValue.serverTimestamp(),
-          });
-
-          if (sellerSnap.exists && seller) {
-            // Member Tier Reset: an Active Dispute drops Trusted Member back to
-            // Verified Member (preserving verified identity) and resets progress.
-            transaction.update(sellerRef, {
-              has_tier_blocker: true,
-              qualifying_partner_ids: [],
-              member_tier: deriveMemberTier({
-                identityVerified: isIdentityVerifiedStatus(
-                  seller.identity_verification_status,
-                ),
-                qualifyingPartnerCount: 0,
-                hasBlocker: true,
-              }),
-              updated_at: FieldValue.serverTimestamp(),
-            });
-          }
-
-          return mapOrderToItem(orderRef.id, order, "buyer", seller, {
-            status: "disputed",
-            escrowStatus: "held",
-            disputeReason: data.reason,
-            disputeNote: data.note,
-            disputePhotoUrl: data.photoDataUrl,
-            disputedAtMs: nowMs,
-          });
-        });
-
-        return { ok: true, order: updatedOrder };
-      } catch (error) {
-        return {
-          ok: false,
-          message:
-            error instanceof Error
-              ? error.message
-              : "Komplain gagal dikirim. Coba lagi.",
-        };
-      }
-    },
-  );
+  .handler(({ data }) => runSubmitMaterialMismatch(data));
 
 export const approveOrderRefund = createServerFn({ method: "POST" })
   .validator(parseOrderIdOnly)
@@ -574,6 +753,9 @@ export const approveOrderRefund = createServerFn({ method: "POST" })
           const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
           if (order.seller_id !== user.id) {
             throw new Error("Hanya Seller pesanan ini yang dapat menyetujui refund.");
+          }
+          if (order.safety_hold) {
+            throw new Error("Pesanan sedang dalam Safety Hold. Tunggu penyelesaian tim Jualokal.");
           }
           if (normalizeOrderStatus(order.status) !== "disputed") {
             throw new Error("Refund hanya dapat disetujui untuk pesanan berstatus komplain.");
@@ -609,13 +791,39 @@ export const approveOrderRefund = createServerFn({ method: "POST" })
           const buyer = buyerSnap.data() as MemberProfile | undefined;
           const seller = sellerSnap.data() as MemberProfile | undefined;
           const nowMs = Date.now();
+          const payRef =
+            typeof order.payment_id === "string" && order.payment_id
+              ? paymentSessionRef(order.payment_id)
+              : null;
+          const paySnap = payRef ? await transaction.get(payRef) : null;
+          const nextSettlementHistory = appendSettlementEntry(order.settlement_history, {
+            status: "escrow_refunded",
+            midtransTransactionStatus: "cancel",
+            source: "server_escrow_refund",
+            note: "Seller menyetujui refund atas komplain; dana Escrow dikembalikan ke Buyer.",
+            atMs: nowMs,
+          });
 
           transaction.update(orderRef, {
             status: "refunded",
             escrow_status: "refunded",
+            settlement_history: nextSettlementHistory,
             resolved_at: FieldValue.serverTimestamp(),
             updated_at: FieldValue.serverTimestamp(),
           });
+          if (payRef && paySnap?.exists) {
+            const payDoc = paySnap.data() as Partial<PaymentSessionDocument>;
+            transaction.update(payRef, {
+              settlement_history: appendSettlementEntry(payDoc.settlement_history, {
+                status: "escrow_refunded",
+                midtransTransactionStatus: "cancel",
+                source: "server_escrow_refund",
+                note: "Seller menyetujui refund atas komplain; dana Escrow dikembalikan ke Buyer.",
+                atMs: nowMs,
+              }),
+              updated_at: FieldValue.serverTimestamp(),
+            });
+          }
 
           if (sellerSnap.exists && seller?.has_tier_blocker) {
             transaction.update(sellerRef, {
@@ -634,6 +842,7 @@ export const approveOrderRefund = createServerFn({ method: "POST" })
           return mapOrderToItem(orderRef.id, order, "seller", buyer, {
             status: "refunded",
             escrowStatus: "refunded",
+            settlementHistory: nextSettlementHistory,
             resolvedAtMs: nowMs,
           });
         });
@@ -675,6 +884,9 @@ export const escalateOrderDispute = createServerFn({ method: "POST" })
           if (order.seller_id !== user.id) {
             throw new Error("Hanya Seller pesanan ini yang dapat mengeskalasi komplain.");
           }
+          if (order.safety_hold) {
+            throw new Error("Pesanan sudah berada dalam Safety Hold untuk ditinjau tim Jualokal.");
+          }
           if (normalizeOrderStatus(order.status) !== "disputed") {
             throw new Error("Hanya pesanan berstatus komplain yang dapat dieskalasi ke Admin.");
           }
@@ -705,6 +917,341 @@ export const escalateOrderDispute = createServerFn({ method: "POST" })
             error instanceof Error
               ? error.message
               : "Eskalasi komplain gagal diproses. Coba lagi.",
+        };
+      }
+    },
+  );
+
+export type AdminDisputeItem = {
+  orderId: string;
+  listingId: string;
+  listingTitle: string;
+  priceIdr: number;
+  buyerId: string;
+  buyerPublicIdentity: string;
+  sellerId: string;
+  sellerPublicIdentity: string;
+  status: OrderStatus;
+  escrowStatus: EscrowStatus;
+  safetyHold: boolean;
+  midtransOrderId: string | null;
+  disputeReason: string | null;
+  disputeNote: string | null;
+  disputePhotoUrls: string[];
+  disputedAtMs: number | null;
+  createdAtMs: number;
+};
+
+type AdminResolveDisputeInput = {
+  orderId: string;
+  decision: DisputeResolutionDecision;
+  reason: string;
+};
+
+function parseAdminResolveDisputeInput(input: unknown): AdminResolveDisputeInput {
+  if (typeof input !== "object" || input === null) {
+    throw new Error("Keputusan mediasi tidak valid.");
+  }
+  const data = input as Record<string, unknown>;
+  const { orderId } = parseOrderIdOnly(data);
+  if (data.decision !== "refund_buyer" && data.decision !== "release_seller") {
+    throw new Error("Pilih keputusan refund_buyer atau release_seller.");
+  }
+  const reason = typeof data.reason === "string" ? data.reason.trim() : "";
+  if (reason.length < 5 || reason.length > 600) {
+    throw new Error("Alasan keputusan Admin wajib diisi (5 hingga 600 karakter).");
+  }
+  return { orderId, decision: data.decision, reason };
+}
+
+export const listAdminDisputes = createServerFn({ method: "GET" }).handler(
+  async (): Promise<
+    { ok: true; disputes: AdminDisputeItem[] } | { ok: false; message: string }
+  > => {
+    const user = await getSessionUser();
+    if (user === null) return { ok: false, message: "Sign in required." };
+
+    const adminSnap = await memberProfileRef(user.id).get();
+    const adminProfile = adminSnap.data() as MemberProfile | undefined;
+    if (!adminProfile || adminProfile.is_restricted || !adminProfile.is_admin) {
+      return { ok: false, message: "Admin access required." };
+    }
+
+    const ordersSnap = await marketplaceOrdersCollection()
+      .where("status", "in", ["disputed", "under_review"])
+      .get();
+
+    if (ordersSnap.empty) {
+      return { ok: true, disputes: [] };
+    }
+
+    const memberIds = new Set<string>();
+    for (const doc of ordersSnap.docs) {
+      const raw = doc.data() as Partial<MarketplaceOrderDocument>;
+      if (typeof raw.buyer_id === "string") memberIds.add(raw.buyer_id);
+      if (typeof raw.seller_id === "string") memberIds.add(raw.seller_id);
+    }
+
+    const profileSnaps = memberIds.size
+      ? await getAdminFirestore().getAll(...Array.from(memberIds, memberProfileRef))
+      : [];
+    const profiles = new Map<string, MemberProfile>();
+    for (const snap of profileSnaps) {
+      const profile = snap.data() as MemberProfile | undefined;
+      if (snap.exists && profile) profiles.set(snap.id, profile);
+    }
+
+    const disputes: AdminDisputeItem[] = [];
+    for (const doc of ordersSnap.docs) {
+      const raw = doc.data() as Partial<MarketplaceOrderDocument>;
+      if (!raw.listing_snapshot || typeof raw.buyer_id !== "string" || typeof raw.seller_id !== "string") {
+        continue;
+      }
+      const { disputePhotoUrls } = collectOrderDisputePhotos(raw);
+      disputes.push({
+        orderId: doc.id,
+        listingId: raw.listing_id ?? "",
+        listingTitle: raw.listing_snapshot.title,
+        priceIdr: raw.listing_snapshot.price_idr,
+        buyerId: raw.buyer_id,
+        buyerPublicIdentity: formatPublicIdentity(profiles.get(raw.buyer_id)),
+        sellerId: raw.seller_id,
+        sellerPublicIdentity: formatPublicIdentity(profiles.get(raw.seller_id)),
+        status: normalizeOrderStatus(raw.status),
+        escrowStatus: (raw.escrow_status ?? "held") as EscrowStatus,
+        safetyHold: Boolean(raw.safety_hold),
+        midtransOrderId: typeof raw.midtrans_order_id === "string" ? raw.midtrans_order_id : null,
+        disputeReason: typeof raw.dispute_reason === "string" ? raw.dispute_reason : null,
+        disputeNote: typeof raw.dispute_note === "string" ? raw.dispute_note : null,
+        disputePhotoUrls,
+        disputedAtMs: raw.disputed_at?.toMillis?.() ?? null,
+        createdAtMs: raw.created_at?.toMillis?.() ?? Date.now(),
+      });
+    }
+    disputes.sort((a, b) => (a.disputedAtMs ?? a.createdAtMs) - (b.disputedAtMs ?? b.createdAtMs));
+    return { ok: true, disputes };
+  },
+);
+
+export const adminResolveDispute = createServerFn({ method: "POST" })
+  .validator(parseAdminResolveDisputeInput)
+  .handler(
+    async ({
+      data,
+    }): Promise<
+      | {
+          ok: true;
+          orderId: string;
+          decision: DisputeResolutionDecision;
+          reason: string;
+          status: OrderStatus;
+          escrowStatus: EscrowStatus;
+        }
+      | { ok: false; message: string }
+    > => {
+      const user = await getSessionUser();
+      if (user === null) return { ok: false, message: "Sign in required." };
+
+      const adminRef = memberProfileRef(user.id);
+      const orderRef = marketplaceOrdersCollection().doc(data.orderId);
+
+      try {
+        const outcome = await getAdminFirestore().runTransaction(async (transaction) => {
+          const [adminSnap, orderSnap] = await Promise.all([
+            transaction.get(adminRef),
+            transaction.get(orderRef),
+          ]);
+          const adminProfile = adminSnap.data() as MemberProfile | undefined;
+          if (!adminProfile || adminProfile.is_restricted || !adminProfile.is_admin) {
+            throw new Error("Admin access required.");
+          }
+          if (!orderSnap.exists) {
+            throw new Error("Pesanan tidak ditemukan.");
+          }
+          const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
+          const currentStatus = normalizeOrderStatus(order.status);
+          if (currentStatus !== "disputed" && currentStatus !== "under_review") {
+            throw new Error("Hanya pesanan bersengketa yang dapat diputus oleh Admin.");
+          }
+          if (order.escrow_status !== "held") {
+            throw new Error("Dana Escrow untuk pesanan ini sudah diselesaikan sebelumnya.");
+          }
+          if (order.safety_hold) {
+            throw new Error(
+              "Pesanan memiliki Safety Hold aktif. Selesaikan laporan keamanan melalui antrean Safety Report.",
+            );
+          }
+          if (
+            typeof order.buyer_id !== "string" ||
+            typeof order.seller_id !== "string" ||
+            typeof order.listing_id !== "string"
+          ) {
+            throw new Error("Data pesanan tidak lengkap.");
+          }
+
+          const buyerRef = memberProfileRef(order.buyer_id);
+          const sellerRef = memberProfileRef(order.seller_id);
+          const listingRef = sellerListingsCollection().doc(order.listing_id);
+          const payRef =
+            typeof order.payment_id === "string" && order.payment_id
+              ? paymentSessionRef(order.payment_id)
+              : null;
+
+          const [buyerSnap, sellerSnap, listingSnap, paySnap, activeSellerListingsSnap] =
+            await Promise.all([
+              transaction.get(buyerRef),
+              transaction.get(sellerRef),
+              transaction.get(listingRef),
+              payRef ? transaction.get(payRef) : Promise.resolve(null),
+              transaction.get(
+                sellerListingsCollection()
+                  .where("seller_id", "==", order.seller_id)
+                  .where("status", "in", LISTING_SLOT_STATUSES)
+                  .select(),
+              ),
+            ]);
+
+          const buyer = buyerSnap.data() as MemberProfile | undefined;
+          const seller = sellerSnap.data() as MemberProfile | undefined;
+          const nowMs = Date.now();
+          const stamp = FieldValue.serverTimestamp();
+
+          if (data.decision === "refund_buyer") {
+            const isSuspectedCounterfeit =
+              order.dispute_reason === "Diduga barang palsu/tiruan" ||
+              order.dispute_reason === "suspected-counterfeit";
+            let relistStatus: "active" | "paused" | "removed" = "paused";
+            if (isSuspectedCounterfeit) {
+              relistStatus = "removed";
+            } else if (sellerSnap.exists && seller) {
+              const otherSlots = activeSellerListingsSnap.docs.filter(
+                (doc) => doc.id !== listingRef.id,
+              ).length;
+              if (otherSlots < getSellerListingQuota(resolveMemberTier(seller))) {
+                relistStatus = "active";
+              }
+            }
+
+            const entry = {
+              status: "escrow_refunded" as const,
+              midtransTransactionStatus: "cancel" as const,
+              source: "server_escrow_refund" as const,
+              note: `Keputusan Admin (Refund Buyer): ${data.reason}`,
+              atMs: nowMs,
+            };
+            const nextOrderHistory = appendSettlementEntry(order.settlement_history, entry);
+
+            transaction.update(orderRef, {
+              status: "refunded",
+              escrow_status: "refunded",
+              dispute_resolution_decision: "refund_buyer",
+              dispute_resolution_reason: data.reason,
+              dispute_resolved_by: user.id,
+              settlement_history: nextOrderHistory,
+              resolved_at: stamp,
+              updated_at: stamp,
+            });
+            if (payRef && paySnap?.exists) {
+              const payDoc = paySnap.data() as Partial<PaymentSessionDocument>;
+              transaction.update(payRef, {
+                settlement_history: appendSettlementEntry(payDoc.settlement_history, entry),
+                updated_at: stamp,
+              });
+            }
+            if (listingSnap.exists) {
+              transaction.update(listingRef, {
+                status: relistStatus,
+                updated_at: stamp,
+              });
+            }
+            if (sellerSnap.exists && seller) {
+              if (relistStatus === "active") {
+                transaction.update(sellerRef, {
+                  has_tier_blocker: false,
+                  listing_capacity_updated_at: stamp,
+                  updated_at: stamp,
+                });
+              } else if (seller.has_tier_blocker) {
+                transaction.update(sellerRef, {
+                  has_tier_blocker: false,
+                  updated_at: stamp,
+                });
+              }
+            }
+
+            return {
+              orderId: orderRef.id,
+              decision: "refund_buyer" as const,
+              reason: data.reason,
+              status: "refunded" as const,
+              escrowStatus: "refunded" as const,
+            };
+          }
+
+          // decision === "release_seller"
+          const entry = {
+            status: "escrow_released" as const,
+            midtransTransactionStatus: "settlement" as const,
+            source: "server_escrow_release" as const,
+            note: `Keputusan Admin (Release Seller): ${data.reason}`,
+            atMs: nowMs,
+          };
+          const nextOrderHistory = appendSettlementEntry(order.settlement_history, entry);
+
+          transaction.update(orderRef, {
+            status: "completed",
+            escrow_status: "released",
+            dispute_resolution_decision: "release_seller",
+            dispute_resolution_reason: data.reason,
+            dispute_resolved_by: user.id,
+            settlement_history: nextOrderHistory,
+            completed_at: stamp,
+            resolved_at: stamp,
+            updated_at: stamp,
+          });
+          if (payRef && paySnap?.exists) {
+            const payDoc = paySnap.data() as Partial<PaymentSessionDocument>;
+            transaction.update(payRef, {
+              settlement_history: appendSettlementEntry(payDoc.settlement_history, entry),
+              updated_at: stamp,
+            });
+          }
+          if (listingSnap.exists) {
+            transaction.update(listingRef, {
+              status: "sold",
+              updated_at: stamp,
+            });
+          }
+          if (sellerSnap.exists && seller) {
+            const clearedSeller: MemberProfile = { ...seller, has_tier_blocker: false };
+            const sellerProgress = buildHandoverProfileUpdate(clearedSeller, order.buyer_id);
+            transaction.update(sellerRef, {
+              ...sellerProgress.update,
+              has_tier_blocker: false,
+            });
+          }
+          if (buyerSnap.exists && buyer) {
+            const buyerProgress = buildHandoverProfileUpdate(buyer, order.seller_id);
+            transaction.update(buyerRef, buyerProgress.update);
+          }
+
+          return {
+            orderId: orderRef.id,
+            decision: "release_seller" as const,
+            reason: data.reason,
+            status: "completed" as const,
+            escrowStatus: "released" as const,
+          };
+        });
+
+        return { ok: true, ...outcome };
+      } catch (error) {
+        return {
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Gagal menyimpan keputusan mediasi Admin.",
         };
       }
     },
