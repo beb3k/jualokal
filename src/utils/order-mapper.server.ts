@@ -1,0 +1,272 @@
+import { wibDate } from "@/chat";
+import {
+  isValidPaymentMethod,
+  normalizeOrderStatus,
+  type EscrowStatus,
+  type MarketplaceOrderItem,
+  type OrderStatus,
+} from "@/buyer-domain";
+import {
+  getOrderHandoverDeadlines,
+  type HandoverAdjustmentRequest,
+  type HandoverAgreedSchedule,
+  type HandoverPointKind,
+  type HandoverScheduleProposal,
+  type HandoverWindowRecord,
+} from "@/handover-schedule";
+import {
+  isValidListingPhotoDataUrl,
+  isValidMapPoint,
+  listingPhotos,
+} from "@/seller-domain";
+import {
+  resolveMemberTier,
+  type MarketplaceOrderDocument,
+  type MemberProfile,
+} from "./firebase.server";
+
+function formatPublicIdentity(profile: MemberProfile | undefined): string {
+  if (!profile || !profile.public_first_name) return "Member";
+  return [profile.public_first_name, profile.public_last_initial]
+    .filter((part): part is string => typeof part === "string" && part.length > 0)
+    .join(" ");
+}
+
+function parseStoredWindow(raw: unknown): HandoverWindowRecord | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const data = raw as Record<string, unknown>;
+  if (
+    typeof data.id !== "string" ||
+    typeof data.date !== "string" ||
+    typeof data.start_time !== "string" ||
+    typeof data.end_time !== "string" ||
+    typeof data.start_ms !== "number" ||
+    !Number.isFinite(data.start_ms) ||
+    typeof data.end_ms !== "number" ||
+    !Number.isFinite(data.end_ms)
+  ) {
+    return null;
+  }
+  return {
+    id: data.id,
+    date: data.date,
+    startTime: data.start_time,
+    endTime: data.end_time,
+    startMs: data.start_ms,
+    endMs: data.end_ms,
+  };
+}
+
+export function serializeWindowForDoc(window: HandoverWindowRecord) {
+  return {
+    id: window.id,
+    date: window.date,
+    start_time: window.startTime,
+    end_time: window.endTime,
+    start_ms: window.startMs,
+    end_ms: window.endMs,
+  };
+}
+
+export function parseStoredScheduleProposal(raw: unknown): HandoverScheduleProposal | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const data = raw as Record<string, unknown>;
+  if (!Array.isArray(data.windows)) return null;
+  const windows = data.windows
+    .map(parseStoredWindow)
+    .filter((item): item is HandoverWindowRecord => item !== null);
+  if (windows.length === 0) return null;
+  const pointKind: HandoverPointKind =
+    data.point_kind === "front_gate" ? "front_gate" : "public";
+  return {
+    pointKind,
+    publicAndWellLit: Boolean(data.public_and_well_lit),
+    frontGateOptIn: Boolean(data.front_gate_opt_in),
+    windows,
+    proposedAtMs:
+      typeof data.proposed_at_ms === "number" && Number.isFinite(data.proposed_at_ms)
+        ? data.proposed_at_ms
+        : 0,
+    proposedBy: typeof data.proposed_by === "string" ? data.proposed_by : "",
+  };
+}
+
+export function parseStoredPendingAdjustment(raw: unknown): HandoverAdjustmentRequest | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const data = raw as Record<string, unknown>;
+  const window = parseStoredWindow(data.window);
+  if (!window) return null;
+  const status =
+    data.status === "approved" || data.status === "declined" ? data.status : "pending";
+  return {
+    window,
+    requestedAtMs:
+      typeof data.requested_at_ms === "number" && Number.isFinite(data.requested_at_ms)
+        ? data.requested_at_ms
+        : 0,
+    requestedBy: typeof data.requested_by === "string" ? data.requested_by : "",
+    status,
+    reviewedAtMs:
+      typeof data.reviewed_at_ms === "number" && Number.isFinite(data.reviewed_at_ms)
+        ? data.reviewed_at_ms
+        : null,
+    reviewedBy: typeof data.reviewed_by === "string" ? data.reviewed_by : null,
+  };
+}
+
+export function parseStoredAgreedSchedule(raw: unknown): HandoverAgreedSchedule | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const data = raw as Record<string, unknown>;
+  const window = parseStoredWindow(data.window);
+  if (!window) return null;
+  const agreedBy =
+    data.agreed_by === "seller_approved_adjustment" ? "seller_approved_adjustment" : "buyer";
+  return {
+    window,
+    agreedAtMs:
+      typeof data.agreed_at_ms === "number" && Number.isFinite(data.agreed_at_ms)
+        ? data.agreed_at_ms
+        : 0,
+    agreedBy,
+    buyerAgreedAtMs:
+      typeof data.buyer_agreed_at_ms === "number" && Number.isFinite(data.buyer_agreed_at_ms)
+        ? data.buyer_agreed_at_ms
+        : 0,
+    sellerApprovedAtMs:
+      typeof data.seller_approved_at_ms === "number" &&
+      Number.isFinite(data.seller_approved_at_ms)
+        ? data.seller_approved_at_ms
+        : null,
+  };
+}
+
+export function mapOrderDocumentToItem(
+  orderId: string,
+  order: Partial<MarketplaceOrderDocument>,
+  role: "buyer" | "seller",
+  counterparty: MemberProfile | undefined,
+  overrides: Partial<MarketplaceOrderItem> = {},
+): MarketplaceOrderItem {
+  const snapshot = order.listing_snapshot!;
+  const nowMs = Date.now();
+  const createdAtMs = order.created_at?.toMillis?.() ?? nowMs;
+  const deadlines = getOrderHandoverDeadlines(createdAtMs);
+  const status: OrderStatus = overrides.status ?? normalizeOrderStatus(order.status);
+
+  const scheduleProposal =
+    overrides.scheduleProposal !== undefined
+      ? overrides.scheduleProposal
+      : parseStoredScheduleProposal(order.schedule_proposal);
+  const pendingAdjustment =
+    overrides.pendingAdjustment !== undefined
+      ? overrides.pendingAdjustment
+      : parseStoredPendingAdjustment(order.pending_adjustment);
+  const agreedSchedule =
+    overrides.agreedSchedule !== undefined
+      ? overrides.agreedSchedule
+      : parseStoredAgreedSchedule(order.agreed_schedule);
+
+  const rawPoint = isValidMapPoint(order.handover_point) ? order.handover_point : null;
+  const rawAddress =
+    typeof order.handover_address === "string" ? order.handover_address : null;
+  const rawLandmark =
+    typeof order.handover_landmark === "string" ? order.handover_landmark : null;
+  const rawPointKind: HandoverPointKind | null =
+    order.handover_point_kind === "front_gate"
+      ? "front_gate"
+      : order.handover_point_kind === "public"
+        ? "public"
+        : rawPoint
+          ? "public"
+          : null;
+
+  const hidePointBeforeProposal = role === "buyer" && status === "awaiting_seller";
+
+  const handoverTime =
+    overrides.handoverTime !== undefined
+      ? overrides.handoverTime
+      : agreedSchedule?.window.startTime ??
+        (typeof order.handover_time === "string" ? order.handover_time : null);
+  const handoverEndTime =
+    overrides.handoverEndTime !== undefined
+      ? overrides.handoverEndTime
+      : agreedSchedule?.window.endTime ?? null;
+  const handoverStartMs =
+    overrides.handoverStartMs !== undefined
+      ? overrides.handoverStartMs
+      : agreedSchedule?.window.startMs ??
+        (typeof order.handover_start_ms === "number" ? order.handover_start_ms : null);
+  const handoverEndMs =
+    overrides.handoverEndMs !== undefined
+      ? overrides.handoverEndMs
+      : agreedSchedule?.window.endMs ??
+        (typeof order.handover_end_ms === "number" ? order.handover_end_ms : null);
+  const handoverDate =
+    overrides.handoverDate !== undefined
+      ? overrides.handoverDate
+      : agreedSchedule?.window.date ??
+        (handoverStartMs ? wibDate(handoverStartMs) : null);
+
+  // Legacy seller-entered appointments remain readable without fabricating buyer agreement.
+  const legacySellerEnteredSchedule =
+    status === "handover_scheduled" &&
+    agreedSchedule === null &&
+    scheduleProposal === null &&
+    Boolean(handoverTime || handoverStartMs);
+
+  return {
+    id: orderId,
+    listingId: order.listing_id ?? "",
+    buyerId: order.buyer_id ?? "",
+    sellerId: order.seller_id ?? "",
+    role,
+    counterpartyName: formatPublicIdentity(counterparty),
+    ...(role === "seller" ? { buyerMemberTier: resolveMemberTier(counterparty) } : {}),
+    listingSnapshot: {
+      title: snapshot.title,
+      photoDataUrl: listingPhotos(snapshot)[0] ?? null,
+      priceIdr: snapshot.price_idr,
+      category: snapshot.category,
+      condition: snapshot.condition,
+    },
+    paymentMethod: isValidPaymentMethod(order.payment_method) ? order.payment_method : "qris",
+    escrowStatus: (order.escrow_status ?? "held") as EscrowStatus,
+    status,
+    handoverPoint: hidePointBeforeProposal ? null : rawPoint,
+    handoverPointKind: hidePointBeforeProposal ? null : rawPointKind,
+    handoverPointPublicWellLit: hidePointBeforeProposal
+      ? false
+      : Boolean(order.handover_point_public_well_lit),
+    frontGateOptIn: hidePointBeforeProposal ? false : Boolean(order.front_gate_opt_in),
+    handoverAddress: hidePointBeforeProposal ? null : rawAddress,
+    handoverLandmark: hidePointBeforeProposal ? null : rawLandmark,
+    handoverDate,
+    handoverTime,
+    handoverEndTime,
+    handoverStartMs,
+    handoverEndMs,
+    scheduleProposal: hidePointBeforeProposal ? null : scheduleProposal,
+    pendingAdjustment: hidePointBeforeProposal ? null : pendingAdjustment,
+    agreedSchedule: hidePointBeforeProposal ? null : agreedSchedule,
+    legacySellerEnteredSchedule,
+    proposalDeadlineMs: deadlines.proposalDeadlineMs,
+    agreementDeadlineMs: deadlines.agreementDeadlineMs,
+    completionDeadlineMs: deadlines.completionDeadlineMs,
+    acceptedAtMs: order.accepted_at?.toMillis?.() ?? null,
+    completedAtMs: order.completed_at?.toMillis?.() ?? null,
+    buyerSatisfied: Boolean(order.buyer_satisfied),
+    cancelledByBuyerBlock: order.cancellation_reason === "buyer_contact_block",
+    ...(role === "buyer" && order.strike_expires_ms
+      ? { strikeExpiresMs: order.strike_expires_ms }
+      : {}),
+    disputeReason: typeof order.dispute_reason === "string" ? order.dispute_reason : null,
+    disputeNote: typeof order.dispute_note === "string" ? order.dispute_note : null,
+    disputePhotoUrl: isValidListingPhotoDataUrl(order.dispute_photo_url)
+      ? order.dispute_photo_url
+      : null,
+    disputedAtMs: order.disputed_at?.toMillis?.() ?? null,
+    resolvedAtMs: order.resolved_at?.toMillis?.() ?? null,
+    createdAtMs,
+    ...overrides,
+  };
+}

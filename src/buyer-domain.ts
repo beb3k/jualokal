@@ -1,4 +1,15 @@
 import type { DiscoveryCategory } from "./discovery";
+import {
+  HANDOVER_DAY_END_MINUTE,
+  HANDOVER_DAY_START_MINUTE,
+  HANDOVER_WINDOW_DURATION_MINUTES,
+  HANDOVER_WINDOW_START_SLOTS,
+  parseClockMinutes,
+  type HandoverAdjustmentRequest,
+  type HandoverAgreedSchedule,
+  type HandoverPointKind,
+  type HandoverScheduleProposal,
+} from "./handover-schedule";
 import type { MapPoint } from "./map-points";
 import type {
   SellerListingCategory,
@@ -38,29 +49,7 @@ export function compareNearbyListings(a: NearbyListOrder, b: NearbyListOrder) {
 
 export const COD_HANDOVER_MAX_RADIUS_KM = 2;
 
-export const HANDOVER_TIME_SLOTS = [
-  "08:00",
-  "08:30",
-  "09:00",
-  "09:30",
-  "10:00",
-  "10:30",
-  "11:00",
-  "11:30",
-  "12:00",
-  "12:30",
-  "13:00",
-  "13:30",
-  "14:00",
-  "14:30",
-  "15:00",
-  "15:30",
-  "16:00",
-  "16:30",
-  "17:00",
-  "17:30",
-  "18:00",
-] as const;
+export const HANDOVER_TIME_SLOTS = HANDOVER_WINDOW_START_SLOTS;
 
 export const DISPUTE_REASONS = [
   "Barang tidak sesuai",
@@ -91,6 +80,7 @@ export const PAYMENT_METHODS = [
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number]["id"];
 export type OrderStatus =
   | "awaiting_seller"
+  | "schedule_proposed"
   | "handover_scheduled"
   | "completed"
   | "disputed"
@@ -145,15 +135,29 @@ export type MarketplaceOrderItem = {
   sellerId: string;
   role: "buyer" | "seller";
   counterpartyName: string;
+  buyerMemberTier?: MemberTier;
   listingSnapshot: MarketplaceOrderSnapshot;
   paymentMethod: PaymentMethod;
   escrowStatus: EscrowStatus;
   status: OrderStatus;
   handoverPoint: MapPoint | null;
+  handoverPointKind?: HandoverPointKind | null;
+  handoverPointPublicWellLit?: boolean;
+  frontGateOptIn?: boolean;
   handoverAddress: string | null;
   handoverLandmark: string | null;
   handoverTime: string | null;
+  handoverEndTime?: string | null;
   handoverDate?: string | null;
+  handoverStartMs?: number | null;
+  handoverEndMs?: number | null;
+  scheduleProposal?: HandoverScheduleProposal | null;
+  pendingAdjustment?: HandoverAdjustmentRequest | null;
+  agreedSchedule?: HandoverAgreedSchedule | null;
+  legacySellerEnteredSchedule?: boolean;
+  proposalDeadlineMs: number;
+  agreementDeadlineMs: number;
+  completionDeadlineMs: number;
   acceptedAtMs: number | null;
   completedAtMs: number | null;
   buyerSatisfied: boolean;
@@ -210,14 +214,12 @@ export function groupListingsBySeller(listings: NearbyListingItem[]): SellerMapG
 }
 
 export function isValidHandoverTimeWib(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  const trimmed = value.trim();
-  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(trimmed);
-  if (!match) return false;
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  const totalMinutes = hours * 60 + minutes;
-  return totalMinutes >= 8 * 60 && totalMinutes <= 18 * 60;
+  const startMinutes = parseClockMinutes(value);
+  if (startMinutes === null) return false;
+  return (
+    startMinutes >= HANDOVER_DAY_START_MINUTE &&
+    startMinutes + HANDOVER_WINDOW_DURATION_MINUTES <= HANDOVER_DAY_END_MINUTE
+  );
 }
 
 export function isValidDisputeReason(value: unknown): value is DisputeReason {
@@ -228,6 +230,7 @@ export function isValidDisputeReason(value: unknown): value is DisputeReason {
 }
 
 export function normalizeOrderStatus(value: unknown): OrderStatus {
+  if (value === "schedule_proposed") return "schedule_proposed";
   if (value === "handover_scheduled" || value === "scheduled") return "handover_scheduled";
   if (value === "completed") return "completed";
   if (value === "disputed") return "disputed";
@@ -249,6 +252,7 @@ export function formatPaymentMethodLabel(method: PaymentMethod): string {
 
 export function formatOrderStatusLabel(status: OrderStatus): string {
   if (status === "awaiting_seller") return "Awaiting Seller";
+  if (status === "schedule_proposed") return "Schedule Proposed";
   if (status === "handover_scheduled") return "Handover Scheduled";
   if (status === "completed") return "Completed";
   if (status === "disputed") return "Dispute Opened";
@@ -266,6 +270,7 @@ export function formatEscrowStatusLabel(status: EscrowStatus): string {
 export function isActiveOrderStatus(status: OrderStatus): boolean {
   return (
     status === "awaiting_seller" ||
+    status === "schedule_proposed" ||
     status === "handover_scheduled" ||
     status === "disputed" ||
     status === "under_review"

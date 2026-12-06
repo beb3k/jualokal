@@ -18,7 +18,7 @@ export async function blockedMemberIds(viewerId: string, counterpartIds: Iterabl
 
 export function pendingHandover(order: DocumentData) {
   return order.escrow_status === "held" &&
-    ["awaiting_seller", "handover_scheduled", "scheduled"].includes(order.status);
+    ["awaiting_seller", "schedule_proposed", "handover_scheduled", "scheduled"].includes(order.status);
 }
 
 export async function cancelBuyerBlockedHandovers(tx: Transaction, buyerId: string, sellerId: string, orderId?: string) {
@@ -47,7 +47,9 @@ export async function cancelBuyerBlockedHandovers(tx: Transaction, buyerId: stri
     tx.update(order.ref, {
       status: "cancelled", escrow_status: "refunded", cancellation_reason: "buyer_contact_block",
       resolved_at: stamp, updated_at: stamp, strike_expires_ms: strikeExpiry,
-      handover_point: null, handover_address: null, handover_landmark: null, handover_time: null, handover_start_ms: null,
+      handover_point: null, handover_point_source: null, handover_point_kind: null, handover_point_public_well_lit: false, front_gate_opt_in: false,
+      handover_address: null, handover_landmark: null, handover_time: null, handover_start_ms: null, handover_end_ms: null,
+      schedule_proposal: null, pending_adjustment: null, agreed_schedule: null,
     });
   }
   for (const listing of listings) {

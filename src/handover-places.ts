@@ -12,7 +12,7 @@ export const HANDOVER_PLACES_MAX_RESULTS = 25;
 export const HANDOVER_PLACES_TIMEOUT_MS = 25_000;
 export const OVERPASS_HEDGE_DELAY_MS = 3_500;
 
-export type HandoverPointSource = "osm_directory" | "custom_pin";
+export type HandoverPointSource = "osm_directory" | "custom_pin" | "front_gate";
 
 export type PublicHandoverPlace = {
   id: string;
