@@ -1,6 +1,5 @@
 import type { DiscoveryCategory } from "./discovery";
 import type { MapPoint } from "./map-points";
-import type { SettlementHistoryEntry } from "./payment-domain";
 import type {
   SellerListingCategory,
   SellerListingCondition,
@@ -69,26 +68,7 @@ export const DISPUTE_REASONS = [
   "Lainnya",
 ] as const;
 
-export const MATERIAL_MISMATCH_REASONS = [
-  "Barang tidak sesuai",
-  "Cacat tidak disebutkan",
-  "Kondisi tidak sesuai grade",
-  "Ukuran atau kelengkapan tidak sesuai",
-  "Diduga barang palsu/tiruan",
-  "Seller tidak datang",
-  "Lainnya",
-] as const;
-
-export const EXCLUDED_MISMATCH_REASONS = [
-  "changed-mind",
-  "subjective-dislike",
-  "personal-preference",
-  "fit-without-misdescription",
-] as const;
-
 export type DisputeReason = (typeof DISPUTE_REASONS)[number];
-export type MaterialMismatchReasonLabel = (typeof MATERIAL_MISMATCH_REASONS)[number];
-export type DisputeResolutionDecision = "refund_buyer" | "release_seller";
 
 export const PAYMENT_METHODS = [
   {
@@ -167,14 +147,8 @@ export type MarketplaceOrderItem = {
   counterpartyName: string;
   listingSnapshot: MarketplaceOrderSnapshot;
   paymentMethod: PaymentMethod;
-  paymentId?: string | null;
-  midtransOrderId?: string | null;
-  paymentVerifiedAtMs?: number | null;
-  settlementHistory?: SettlementHistoryEntry[];
   escrowStatus: EscrowStatus;
   status: OrderStatus;
-  safetyHold?: boolean;
-  safetyReportId?: string | null;
   handoverPoint: MapPoint | null;
   handoverAddress: string | null;
   handoverLandmark: string | null;
@@ -188,10 +162,6 @@ export type MarketplaceOrderItem = {
   disputeReason: string | null;
   disputeNote: string | null;
   disputePhotoUrl: string | null;
-  disputePhotoUrls?: string[];
-  disputePhotoIds?: string[];
-  disputeResolutionDecision?: DisputeResolutionDecision | null;
-  disputeResolutionReason?: string | null;
   disputedAtMs: number | null;
   resolvedAtMs: number | null;
   createdAtMs: number;
@@ -250,17 +220,10 @@ export function isValidHandoverTimeWib(value: unknown): value is string {
   return totalMinutes >= 8 * 60 && totalMinutes <= 18 * 60;
 }
 
-export function isValidDisputeReason(value: unknown): value is MaterialMismatchReasonLabel {
+export function isValidDisputeReason(value: unknown): value is DisputeReason {
   return (
     typeof value === "string" &&
-    (MATERIAL_MISMATCH_REASONS as readonly string[]).includes(value)
-  );
-}
-
-export function isExcludedMismatchReason(value: unknown): boolean {
-  return (
-    typeof value === "string" &&
-    (EXCLUDED_MISMATCH_REASONS as readonly string[]).includes(value)
+    (DISPUTE_REASONS as readonly string[]).includes(value)
   );
 }
 
