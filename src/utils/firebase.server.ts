@@ -200,9 +200,32 @@ export type MarketplaceOrderDocument = {
       end_ms: number;
     };
     agreed_at_ms: number;
-    agreed_by: "buyer" | "seller_approved_adjustment";
+    agreed_by: "buyer" | "seller_approved_adjustment" | "seller_approved_reschedule";
     buyer_agreed_at_ms: number;
     seller_approved_at_ms: number | null;
+  } | null;
+  reschedule_request?: {
+    window: {
+      id: string;
+      date: string;
+      start_time: string;
+      end_time: string;
+      start_ms: number;
+      end_ms: number;
+    };
+    previous_window: {
+      id: string;
+      date: string;
+      start_time: string;
+      end_time: string;
+      start_ms: number;
+      end_ms: number;
+    };
+    requested_at_ms: number;
+    requested_by: string;
+    status: "pending" | "approved" | "declined";
+    reviewed_at_ms: number | null;
+    reviewed_by: string | null;
   } | null;
   accepted_at: Timestamp | null;
   completed_at: Timestamp | null;

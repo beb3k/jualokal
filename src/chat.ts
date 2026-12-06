@@ -1,3 +1,5 @@
+import { HANDOVER_RESCHEDULE_CUTOFF_MS } from "./handover-schedule";
+
 export const LISTING_PROMPTS = [
   { id: "defects", text: "Are there any defects that are not in the listing?" },
   { id: "measurements", text: "What are the exact size and measurements?" },
@@ -15,7 +17,7 @@ export const ORDER_PROMPTS = [
 ] as const;
 
 export const REPLY_LIMIT = 150;
-export const ADJUSTMENT_CUTOFF_MS = 12 * 60 * 60 * 1000;
+export const ADJUSTMENT_CUTOFF_MS = HANDOVER_RESCHEDULE_CUTOFF_MS;
 export type ChatTarget = { kind: "listing" | "order"; id: string; buyerId?: string };
 export type InboxThread = {
   id: string;
