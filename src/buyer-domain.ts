@@ -12,6 +12,7 @@ import {
   type HandoverScheduleProposal,
 } from "./handover-schedule";
 import type { OrderParty, OrderTerminationReason } from "./handover-lifecycle";
+import type { HandoverPresenceRecord } from "./handover-presence";
 import type { MapPoint } from "./map-points";
 import type {
   SellerListingCategory,
@@ -168,6 +169,11 @@ export type MarketplaceOrderItem = {
   acceptedAtMs: number | null;
   completedAtMs: number | null;
   buyerSatisfied: boolean;
+  buyerPresence?: HandoverPresenceRecord | null;
+  sellerPresence?: HandoverPresenceRecord | null;
+  buyerHandoverConfirmedAtMs?: number | null;
+  sellerHandoverConfirmedAtMs?: number | null;
+  presenceDemoHelperEnabled?: boolean;
   cancelledByBuyerBlock?: boolean;
   cancellationReason?: OrderTerminationReason | null;
   cancelledBy?: OrderParty | "system" | null;

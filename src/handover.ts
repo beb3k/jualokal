@@ -6,6 +6,8 @@ export const HANDOVER_START_DEADLINE_MS = 7 * 24 * 60 * 60 * 1000;
 export const HANDOVER_COMPLETION_DEADLINE_MS = HANDOVER_START_DEADLINE_MS;
 export const LATE_CANCELLATION_CUTOFF_MS = 4 * 60 * 60 * 1000;
 export const NO_SHOW_GRACE_MS = 15 * 60 * 1000;
+export const PRESENCE_RADIUS_METERS = 10;
+export const MAX_USABLE_ACCURACY_METERS = 25;
 
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
 const HANDOVER_START_MINUTE = 7 * 60;
@@ -499,9 +501,11 @@ export function recordHandoverPresence(
     input.locationAvailable &&
     input.accuracyState === "usable" &&
     input.accuracyM !== null &&
+    input.accuracyM > 0 &&
+    input.accuracyM <= MAX_USABLE_ACCURACY_METERS &&
     input.distanceFromPointM !== null &&
     input.distanceFromPointM >= 0 &&
-    input.distanceFromPointM <= 100;
+    input.distanceFromPointM <= PRESENCE_RADIUS_METERS;
   const evidence = Object.freeze({
     eligible,
     timestampMs: input.timestampMs,

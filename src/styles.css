@@ -9630,6 +9630,35 @@ textarea:focus-visible,
   justify-items: start;
 }
 
+.order-presence-panel {
+  width: 100%;
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(23, 60, 43, 0.04);
+  border: 1px solid rgba(23, 60, 43, 0.12);
+}
+
+.order-presence-list {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 0.85rem;
+  color: #173c2b;
+}
+
+.order-demo-presence-helper {
+  width: 100%;
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px dashed rgba(180, 83, 9, 0.45);
+  background: rgba(254, 243, 199, 0.35);
+}
+
 .order-completed-banner {
   display: flex;
   align-items: flex-start;

@@ -8,6 +8,7 @@ import {
   hasProfileTierBlocker,
   isIdentityVerifiedStatus,
   isMemberSuspended,
+  isPresenceDemoHelperAllowedOnServer,
   marketplaceOrdersCollection,
   memberProfileRef,
   resolveMemberTier,
@@ -21,8 +22,10 @@ import {
   mapOrderDocumentToItem,
   parseStoredAgreedSchedule,
   parseStoredPendingAdjustment,
+  parseStoredPresence,
   parseStoredRescheduleRequest,
   parseStoredScheduleProposal,
+  serializePresenceForDoc,
   serializeWindowForDoc,
 } from "./order-mapper.server";
 import {
@@ -41,6 +44,15 @@ import {
   type MarketplaceOrderItem,
 } from "@/buyer-domain";
 import { evaluateOrderExpiry } from "@/handover-lifecycle";
+import {
+  evaluateDemoPresenceHelperPreset,
+  evaluateDevicePresenceReading,
+  isPresenceEligibleForWindow,
+  isValidDemoPresencePreset,
+  isWithinAgreedHandoverWindow,
+  type DemoPresenceHelperPreset,
+  type HandoverPresenceRecord,
+} from "@/handover-presence";
 import type { HandoverPointSource } from "@/handover-places";
 import {
   HANDOVER_AGREEMENT_DEADLINE_MS,
@@ -1200,6 +1212,10 @@ export const reviewHandoverReschedule = createServerFn({ method: "POST" })
               handover_end_ms: nextWindow.endMs,
               agreed_schedule: nextAgreedDoc,
               reschedule_request: approvedReschedule,
+              buyer_presence: null,
+              seller_presence: null,
+              buyer_handover_confirmed_at_ms: null,
+              seller_handover_confirmed_at_ms: null,
               updated_at: FieldValue.serverTimestamp(),
             });
 
@@ -1209,6 +1225,10 @@ export const reviewHandoverReschedule = createServerFn({ method: "POST" })
               handoverEndTime: nextWindow.endTime,
               handoverStartMs: nextWindow.startMs,
               handoverEndMs: nextWindow.endMs,
+              buyerPresence: null,
+              sellerPresence: null,
+              buyerHandoverConfirmedAtMs: null,
+              sellerHandoverConfirmedAtMs: null,
               agreedSchedule: {
                 window: nextWindow,
                 agreedAtMs: nowMs,
@@ -1285,8 +1305,74 @@ export const cancelPaidOrder = createServerFn({ method: "POST" })
     },
   );
 
-export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" })
-  .validator(parseOrderIdOnly)
+type RecordPresenceInput = {
+  orderId: string;
+  reading: { lat: number; lng: number; accuracyM: number } | null;
+  permissionDenied: boolean;
+  demoPreset: DemoPresenceHelperPreset | null;
+};
+
+function parseRecordPresenceInput(raw: unknown): RecordPresenceInput {
+  if (typeof raw !== "object" || raw === null) {
+    throw new Error("Invalid presence check input.");
+  }
+  const data = raw as Record<string, unknown>;
+  const { orderId } = parseOrderIdOnly({ orderId: data.orderId });
+  const permissionDenied = data.permissionDenied === true;
+
+  let demoPreset: DemoPresenceHelperPreset | null = null;
+  if (data.demoPreset !== undefined && data.demoPreset !== null && data.demoPreset !== "") {
+    if (!isValidDemoPresencePreset(data.demoPreset)) {
+      throw new Error("Invalid classroom demo presence preset.");
+    }
+    demoPreset = data.demoPreset;
+  }
+
+  let reading: { lat: number; lng: number; accuracyM: number } | null = null;
+  if (data.reading !== undefined && data.reading !== null) {
+    if (typeof data.reading !== "object") {
+      throw new Error("Invalid device location reading.");
+    }
+    const r = data.reading as Record<string, unknown>;
+    if (
+      typeof r.lat !== "number" ||
+      !Number.isFinite(r.lat) ||
+      typeof r.lng !== "number" ||
+      !Number.isFinite(r.lng) ||
+      typeof r.accuracyM !== "number" ||
+      !Number.isFinite(r.accuracyM)
+    ) {
+      throw new Error("Device reading must include valid coordinates and accuracy.");
+    }
+    if (isValidMapPoint({ lat: r.lat, lng: r.lng })) {
+      reading = { lat: r.lat, lng: r.lng, accuracyM: r.accuracyM };
+    }
+  }
+
+  return { orderId, reading, permissionDenied, demoPreset };
+}
+
+function resolveAgreedWindowBounds(order: Partial<MarketplaceOrderDocument>): {
+  startMs: number;
+  endMs: number;
+} | null {
+  const agreed = parseStoredAgreedSchedule(order.agreed_schedule);
+  if (agreed) {
+    return { startMs: agreed.window.startMs, endMs: agreed.window.endMs };
+  }
+  if (
+    typeof order.handover_start_ms === "number" &&
+    Number.isFinite(order.handover_start_ms) &&
+    typeof order.handover_end_ms === "number" &&
+    Number.isFinite(order.handover_end_ms)
+  ) {
+    return { startMs: order.handover_start_ms, endMs: order.handover_end_ms };
+  }
+  return null;
+}
+
+export const recordOrderHandoverPresence = createServerFn({ method: "POST" })
+  .validator(parseRecordPresenceInput)
   .handler(
     async ({
       data,
@@ -1294,8 +1380,8 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
       | {
           ok: true;
           order: MarketplaceOrderItem;
-          sellerNextTier: MemberTier;
-          sellerHandoverCount: number;
+          presence: HandoverPresenceRecord;
+          message: string;
         }
       | { ok: false; message: string }
     > => {
@@ -1304,8 +1390,15 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
         return { ok: false, message: "Your session expired. Please sign in again." };
       }
 
-      const orderRef = marketplaceOrdersCollection().doc(data.orderId);
+      if (data.demoPreset !== null && !isPresenceDemoHelperAllowedOnServer()) {
+        return {
+          ok: false,
+          message:
+            "The local/demo classroom presence helper is not enabled on this server.",
+        };
+      }
 
+      const orderRef = marketplaceOrdersCollection().doc(data.orderId);
       try {
         const outcome = await getAdminFirestore().runTransaction(async (transaction) => {
           const orderSnap = await transaction.get(orderRef);
@@ -1313,12 +1406,26 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
             throw new Error("Order not found.");
           }
           const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
-          if (order.buyer_id !== user.id) {
-            throw new Error("Only the buyer of this order can confirm receipt.");
+          if (
+            !order.listing_snapshot ||
+            typeof order.buyer_id !== "string" ||
+            typeof order.seller_id !== "string"
+          ) {
+            throw new Error("Order data is incomplete.");
+          }
+
+          const actorRole: "buyer" | "seller" | null =
+            order.buyer_id === user.id
+              ? "buyer"
+              : order.seller_id === user.id
+                ? "seller"
+                : null;
+          if (actorRole === null) {
+            throw new Error("Only the buyer or seller of this order can check presence.");
           }
           if (order.safety_hold_active) {
             throw new Error(
-              "This order is under a Safety Hold and cannot be completed while safety review is active.",
+              "This order is under a Safety Hold. Presence checks are paused while safety review is active.",
             );
           }
           if (order.escrow_status !== "held") {
@@ -1326,75 +1433,74 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
           }
           if (normalizeOrderStatus(order.status) !== "handover_scheduled") {
             throw new Error(
-              "This order is not currently scheduled for handover or has already been settled.",
+              "Presence can only be checked after a handover schedule has been agreed.",
             );
           }
+
           const nowMs = Date.now();
           if (evaluateOrderExpiry(buildLifecycleSnapshot(order, nowMs), nowMs) !== null) {
             throw new Error(
               "This order passed its handover deadline and is pending Scheduling Expiry settlement.",
             );
           }
-          if (
-            !order.listing_snapshot ||
-            typeof order.seller_id !== "string" ||
-            typeof order.listing_id !== "string"
-          ) {
-            throw new Error("Order data is incomplete.");
+
+          const windowBounds = resolveAgreedWindowBounds(order);
+          if (!windowBounds) {
+            throw new Error("An agreed handover window is required before checking presence.");
+          }
+          if (!isValidMapPoint(order.handover_point)) {
+            throw new Error("An agreed Handover Point is required before checking presence.");
           }
 
-          const buyerRef = memberProfileRef(user.id);
-          const sellerRef = memberProfileRef(order.seller_id);
-          const listingRef = sellerListingsCollection().doc(order.listing_id);
-          const [buyerSnap, sellerSnap, listingSnap] = await Promise.all([
-            transaction.get(buyerRef),
-            transaction.get(sellerRef),
-            transaction.get(listingRef),
-          ]);
+          const counterpartyId =
+            actorRole === "buyer" ? order.seller_id : order.buyer_id;
+          const counterpartySnap = await transaction.get(memberProfileRef(counterpartyId));
+          const counterparty = counterpartySnap.data() as MemberProfile | undefined;
 
-          const buyer = buyerSnap.data() as MemberProfile | undefined;
-          const seller = sellerSnap.data() as MemberProfile | undefined;
-          const sellerProgress = seller
-            ? buildHandoverProfileUpdate(seller, user.id)
-            : null;
-          const buyerProgress = buyer
-            ? buildHandoverProfileUpdate(buyer, order.seller_id)
-            : null;
+          const evaluation =
+            data.demoPreset !== null
+              ? evaluateDemoPresenceHelperPreset({
+                  preset: data.demoPreset,
+                  windowStartMs: windowBounds.startMs,
+                  windowEndMs: windowBounds.endMs,
+                  nowMs,
+                })
+              : evaluateDevicePresenceReading({
+                  handoverPoint: order.handover_point,
+                  devicePoint: data.reading
+                    ? { lat: data.reading.lat, lng: data.reading.lng }
+                    : null,
+                  accuracyM: data.reading ? data.reading.accuracyM : null,
+                  permissionDenied: data.permissionDenied,
+                  windowStartMs: windowBounds.startMs,
+                  windowEndMs: windowBounds.endMs,
+                  nowMs,
+                });
+
+          // Store ONLY presence result, timestamp, and reported accuracy (never raw lat/lng).
+          const presenceField =
+            actorRole === "buyer" ? "buyer_presence" : "seller_presence";
+          const serialized = serializePresenceForDoc(evaluation.record);
 
           transaction.update(orderRef, {
-            status: "completed",
-            escrow_status: "released",
-            buyer_satisfied: true,
-            completed_at: FieldValue.serverTimestamp(),
+            [presenceField]: serialized,
             updated_at: FieldValue.serverTimestamp(),
           });
 
-          if (listingSnap.exists) {
-            transaction.update(listingRef, {
-              status: "sold",
-              updated_at: FieldValue.serverTimestamp(),
-            });
-          }
-
-          if (sellerSnap.exists && sellerProgress) {
-            transaction.update(sellerRef, sellerProgress.update);
-          }
-
-          if (buyerSnap.exists && buyerProgress) {
-            transaction.update(buyerRef, buyerProgress.update);
-          }
-
-          const updatedOrder = mapOrderDocumentToItem(orderRef.id, order, "buyer", seller, {
-            escrowStatus: "released",
-            status: "completed",
-            completedAtMs: nowMs,
-            buyerSatisfied: true,
-          });
+          const updatedOrder = mapOrderDocumentToItem(
+            orderRef.id,
+            { ...order, [presenceField]: serialized },
+            actorRole,
+            counterparty,
+            actorRole === "buyer"
+              ? { buyerPresence: evaluation.record }
+              : { sellerPresence: evaluation.record },
+          );
 
           return {
             order: updatedOrder,
-            sellerNextTier: sellerProgress?.nextTier ?? "basic",
-            sellerHandoverCount: sellerProgress?.nextHandoverCount ?? 0,
+            presence: evaluation.record,
+            message: evaluation.message,
           };
         });
 
@@ -1405,11 +1511,321 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
           message:
             error instanceof Error
               ? error.message
-              : "Could not confirm item receipt. Please try again.",
+              : "Could not record presence check. Please try again.",
         };
       }
     },
   );
+
+type HandoverConfirmationOutcome =
+  | {
+      ok: true;
+      completed: boolean;
+      alreadySettled: boolean;
+      message: string;
+      order: MarketplaceOrderItem;
+      sellerNextTier: MemberTier;
+      sellerHandoverCount: number;
+    }
+  | { ok: false; message: string };
+
+async function runMutualHandoverConfirmation(params: {
+  orderId: string;
+  actorId: string;
+  requiredRole?: "buyer" | "seller";
+}): Promise<HandoverConfirmationOutcome> {
+  const orderRef = marketplaceOrdersCollection().doc(params.orderId);
+
+  try {
+    const outcome = await getAdminFirestore().runTransaction(async (transaction) => {
+      const orderSnap = await transaction.get(orderRef);
+      if (!orderSnap.exists) {
+        throw new Error("Order not found.");
+      }
+      const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
+      if (
+        !order.listing_snapshot ||
+        typeof order.buyer_id !== "string" ||
+        typeof order.seller_id !== "string" ||
+        typeof order.listing_id !== "string"
+      ) {
+        throw new Error("Order data is incomplete.");
+      }
+
+      const actorRole: "buyer" | "seller" | null =
+        order.buyer_id === params.actorId
+          ? "buyer"
+          : order.seller_id === params.actorId
+            ? "seller"
+            : null;
+      if (actorRole === null) {
+        throw new Error("Only the buyer or seller of this order can confirm handover.");
+      }
+      if (params.requiredRole && actorRole !== params.requiredRole) {
+        throw new Error(
+          params.requiredRole === "buyer"
+            ? "Only the buyer of this order can confirm receipt."
+            : "Only the seller of this order can confirm item transfer.",
+        );
+      }
+
+      const buyerRef = memberProfileRef(order.buyer_id);
+      const sellerRef = memberProfileRef(order.seller_id);
+      const listingRef = sellerListingsCollection().doc(order.listing_id);
+      const [buyerSnap, sellerSnap, listingSnap] = await Promise.all([
+        transaction.get(buyerRef),
+        transaction.get(sellerRef),
+        transaction.get(listingRef),
+      ]);
+
+      const buyer = buyerSnap.data() as MemberProfile | undefined;
+      const seller = sellerSnap.data() as MemberProfile | undefined;
+      const counterparty = actorRole === "buyer" ? seller : buyer;
+      const currentSellerTier = resolveMemberTier(seller);
+      const currentSellerHandovers =
+        typeof seller?.successful_handover_count === "number" &&
+        Number.isFinite(seller.successful_handover_count)
+          ? seller.successful_handover_count
+          : 0;
+
+      // Idempotent handling for repeated taps or simultaneous final confirmations.
+      if (
+        normalizeOrderStatus(order.status) === "completed" &&
+        order.escrow_status === "released"
+      ) {
+        return {
+          completed: true,
+          alreadySettled: true,
+          message: "Handover is already completed and Simulated Escrow has been released.",
+          order: mapOrderDocumentToItem(orderRef.id, order, actorRole, counterparty),
+          sellerNextTier: currentSellerTier,
+          sellerHandoverCount: currentSellerHandovers,
+        };
+      }
+
+      if (order.safety_hold_active) {
+        throw new Error(
+          "This order is under a Safety Hold and cannot be completed while safety review is active.",
+        );
+      }
+      if (order.escrow_status !== "held") {
+        throw new Error("This order has already been settled.");
+      }
+      if (normalizeOrderStatus(order.status) !== "handover_scheduled") {
+        throw new Error(
+          "This order is not currently scheduled for handover or has already been settled.",
+        );
+      }
+
+      const nowMs = Date.now();
+      if (evaluateOrderExpiry(buildLifecycleSnapshot(order, nowMs), nowMs) !== null) {
+        throw new Error(
+          "This order passed its handover deadline and is pending Scheduling Expiry settlement.",
+        );
+      }
+
+      const windowBounds = resolveAgreedWindowBounds(order);
+      if (!windowBounds) {
+        throw new Error(
+          "An agreed 30-minute handover window is required before confirming handover.",
+        );
+      }
+      if (!isWithinAgreedHandoverWindow(windowBounds.startMs, windowBounds.endMs, nowMs)) {
+        throw new Error(
+          "Handover confirmation is only available during the agreed 30-minute handover window.",
+        );
+      }
+
+      const buyerPresence = parseStoredPresence(order.buyer_presence);
+      const sellerPresence = parseStoredPresence(order.seller_presence);
+      const buyerPresent = isPresenceEligibleForWindow(
+        buyerPresence,
+        windowBounds.startMs,
+        windowBounds.endMs,
+      );
+      const sellerPresent = isPresenceEligibleForWindow(
+        sellerPresence,
+        windowBounds.startMs,
+        windowBounds.endMs,
+      );
+
+      if (!buyerPresent && !sellerPresent) {
+        throw new Error(
+          "Both Buyer and Seller must complete an eligible presence check within 10 m during the agreed handover window before confirming.",
+        );
+      }
+      if (!buyerPresent) {
+        throw new Error(
+          "Buyer must complete an eligible presence check within 10 m during the agreed handover window before confirming.",
+        );
+      }
+      if (!sellerPresent) {
+        throw new Error(
+          "Seller must complete an eligible presence check within 10 m during the agreed handover window before confirming.",
+        );
+      }
+
+      const existingBuyerConfirmedAtMs =
+        typeof order.buyer_handover_confirmed_at_ms === "number" &&
+        Number.isFinite(order.buyer_handover_confirmed_at_ms)
+          ? order.buyer_handover_confirmed_at_ms
+          : null;
+      const existingSellerConfirmedAtMs =
+        typeof order.seller_handover_confirmed_at_ms === "number" &&
+        Number.isFinite(order.seller_handover_confirmed_at_ms)
+          ? order.seller_handover_confirmed_at_ms
+          : null;
+
+      // Repeated tap by the same party while waiting for counterparty -> idempotent no-op.
+      if (
+        (actorRole === "buyer" && existingBuyerConfirmedAtMs !== null) ||
+        (actorRole === "seller" && existingSellerConfirmedAtMs !== null)
+      ) {
+        return {
+          completed: false,
+          alreadySettled: false,
+          message:
+            actorRole === "buyer"
+              ? "Your inspection and acceptance confirmation is already recorded as evidence. Simulated Escrow remains held until the Seller confirms transfer."
+              : "Your transfer confirmation is already recorded as evidence. Simulated Escrow remains held until the Buyer confirms inspection and acceptance.",
+          order: mapOrderDocumentToItem(orderRef.id, order, actorRole, counterparty),
+          sellerNextTier: currentSellerTier,
+          sellerHandoverCount: currentSellerHandovers,
+        };
+      }
+
+      const nextBuyerConfirmedAtMs =
+        actorRole === "buyer" ? nowMs : existingBuyerConfirmedAtMs;
+      const nextSellerConfirmedAtMs =
+        actorRole === "seller" ? nowMs : existingSellerConfirmedAtMs;
+      const bothConfirmed =
+        nextBuyerConfirmedAtMs !== null && nextSellerConfirmedAtMs !== null;
+
+      if (!bothConfirmed) {
+        // ADR 0018: A single unmatched declaration is preserved as evidence with Escrow held.
+        const singleUpdate: Record<string, unknown> = {
+          updated_at: FieldValue.serverTimestamp(),
+        };
+        if (actorRole === "buyer") {
+          singleUpdate.buyer_handover_confirmed_at_ms = nowMs;
+          singleUpdate.buyer_satisfied = true;
+        } else {
+          singleUpdate.seller_handover_confirmed_at_ms = nowMs;
+        }
+        transaction.update(orderRef, singleUpdate);
+
+        const updatedOrder = mapOrderDocumentToItem(orderRef.id, order, actorRole, counterparty, {
+          buyerSatisfied: actorRole === "buyer" ? true : Boolean(order.buyer_satisfied),
+          buyerHandoverConfirmedAtMs: nextBuyerConfirmedAtMs,
+          sellerHandoverConfirmedAtMs: nextSellerConfirmedAtMs,
+        });
+
+        return {
+          completed: false,
+          alreadySettled: false,
+          message:
+            actorRole === "buyer"
+              ? "Buyer inspection and acceptance recorded as evidence. Simulated Escrow remains held until the Seller confirms transfer."
+              : "Seller transfer confirmation recorded as evidence. Simulated Escrow remains held until the Buyer confirms inspection and acceptance.",
+          order: updatedOrder,
+          sellerNextTier: currentSellerTier,
+          sellerHandoverCount: currentSellerHandovers,
+        };
+      }
+
+      // Both declarations match -> finalize immediately, release Escrow, mark Sold, and credit both members ONCE.
+      const sellerProgress = seller
+        ? buildHandoverProfileUpdate(seller, order.buyer_id)
+        : null;
+      const buyerProgress = buyer
+        ? buildHandoverProfileUpdate(buyer, order.seller_id)
+        : null;
+
+      transaction.update(orderRef, {
+        status: "completed",
+        escrow_status: "released",
+        buyer_satisfied: true,
+        buyer_handover_confirmed_at_ms: nextBuyerConfirmedAtMs,
+        seller_handover_confirmed_at_ms: nextSellerConfirmedAtMs,
+        handover_credited_at_ms: nowMs,
+        completed_at: FieldValue.serverTimestamp(),
+        updated_at: FieldValue.serverTimestamp(),
+      });
+
+      if (listingSnap.exists) {
+        transaction.update(listingRef, {
+          status: "sold",
+          updated_at: FieldValue.serverTimestamp(),
+        });
+      }
+
+      if (sellerSnap.exists && sellerProgress) {
+        transaction.update(sellerRef, sellerProgress.update);
+      }
+
+      if (buyerSnap.exists && buyerProgress) {
+        transaction.update(buyerRef, buyerProgress.update);
+      }
+
+      const updatedOrder = mapOrderDocumentToItem(orderRef.id, order, actorRole, counterparty, {
+        escrowStatus: "released",
+        status: "completed",
+        completedAtMs: nowMs,
+        buyerSatisfied: true,
+        buyerHandoverConfirmedAtMs: nextBuyerConfirmedAtMs,
+        sellerHandoverConfirmedAtMs: nextSellerConfirmedAtMs,
+      });
+
+      return {
+        completed: true,
+        alreadySettled: false,
+        message: `Matching handover confirmations recorded. Simulated Escrow released to Seller, listing marked Sold, and both Member Tier counters updated.`,
+        order: updatedOrder,
+        sellerNextTier: sellerProgress?.nextTier ?? currentSellerTier,
+        sellerHandoverCount: sellerProgress?.nextHandoverCount ?? currentSellerHandovers,
+      };
+    });
+
+    return { ok: true, ...outcome };
+  } catch (error) {
+    return {
+      ok: false,
+      message:
+        error instanceof Error
+          ? error.message
+          : "Could not confirm handover. Please try again.",
+    };
+  }
+}
+
+export const confirmOrderHandoverDeclaration = createServerFn({ method: "POST" })
+  .validator(parseOrderIdOnly)
+  .handler(async ({ data }): Promise<HandoverConfirmationOutcome> => {
+    const user = await getSessionUser();
+    if (user === null) {
+      return { ok: false, message: "Your session expired. Please sign in again." };
+    }
+    return runMutualHandoverConfirmation({
+      orderId: data.orderId,
+      actorId: user.id,
+    });
+  });
+
+// Legacy buyer completion entry point — enforces the exact same 10 m presence
+// and mutual-confirmation rules so a buyer declaration alone cannot release Escrow.
+export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" })
+  .validator(parseOrderIdOnly)
+  .handler(async ({ data }): Promise<HandoverConfirmationOutcome> => {
+    const user = await getSessionUser();
+    if (user === null) {
+      return { ok: false, message: "Your session expired. Please sign in again." };
+    }
+    return runMutualHandoverConfirmation({
+      orderId: data.orderId,
+      actorId: user.id,
+      requiredRole: "buyer",
+    });
+  });
 
 export const submitOrderComplaint = createServerFn({ method: "POST" })
   .validator(parseSubmitComplaintInput)

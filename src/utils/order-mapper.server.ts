@@ -11,6 +11,11 @@ import {
   type CompletionPauseInterval,
   type OrderTerminationReason,
 } from "@/handover-lifecycle";
+import type {
+  HandoverPresenceRecord,
+  PresenceResultCode,
+  PresenceSource,
+} from "@/handover-presence";
 import {
   getOrderHandoverDeadlines,
   type HandoverAdjustmentRequest,
@@ -26,6 +31,7 @@ import {
   listingPhotos,
 } from "@/seller-domain";
 import {
+  isPresenceDemoHelperAllowedOnServer,
   resolveMemberTier,
   type MarketplaceOrderDocument,
   type MemberProfile,
@@ -172,6 +178,50 @@ export function parseStoredRescheduleRequest(raw: unknown): HandoverRescheduleRe
         ? data.reviewed_at_ms
         : null,
     reviewedBy: typeof data.reviewed_by === "string" ? data.reviewed_by : null,
+  };
+}
+
+export function parseStoredPresence(raw: unknown): HandoverPresenceRecord | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const data = raw as Record<string, unknown>;
+  const validResults: readonly PresenceResultCode[] = [
+    "eligible",
+    "outside_radius",
+    "poor_accuracy",
+    "permission_denied",
+    "unavailable",
+    "outside_window",
+  ];
+  const result = validResults.includes(data.result as PresenceResultCode)
+    ? (data.result as PresenceResultCode)
+    : data.eligible === true
+      ? "eligible"
+      : "unavailable";
+  if (typeof data.timestamp_ms !== "number" || !Number.isFinite(data.timestamp_ms)) {
+    return null;
+  }
+  const accuracyM =
+    typeof data.accuracy_m === "number" && Number.isFinite(data.accuracy_m)
+      ? data.accuracy_m
+      : null;
+  const source: PresenceSource =
+    data.source === "demo_helper" ? "demo_helper" : "device";
+  return {
+    eligible: Boolean(data.eligible),
+    result,
+    timestampMs: data.timestamp_ms,
+    accuracyM,
+    source,
+  };
+}
+
+export function serializePresenceForDoc(record: HandoverPresenceRecord) {
+  return {
+    eligible: record.eligible,
+    result: record.result,
+    timestamp_ms: record.timestampMs,
+    accuracy_m: record.accuracyM,
+    source: record.source,
   };
 }
 
@@ -359,6 +409,29 @@ export function mapOrderDocumentToItem(
     acceptedAtMs: order.accepted_at?.toMillis?.() ?? null,
     completedAtMs: order.completed_at?.toMillis?.() ?? null,
     buyerSatisfied: Boolean(order.buyer_satisfied),
+    buyerPresence:
+      overrides.buyerPresence !== undefined
+        ? overrides.buyerPresence
+        : parseStoredPresence(order.buyer_presence),
+    sellerPresence:
+      overrides.sellerPresence !== undefined
+        ? overrides.sellerPresence
+        : parseStoredPresence(order.seller_presence),
+    buyerHandoverConfirmedAtMs:
+      overrides.buyerHandoverConfirmedAtMs !== undefined
+        ? overrides.buyerHandoverConfirmedAtMs
+        : typeof order.buyer_handover_confirmed_at_ms === "number" &&
+            Number.isFinite(order.buyer_handover_confirmed_at_ms)
+          ? order.buyer_handover_confirmed_at_ms
+          : null,
+    sellerHandoverConfirmedAtMs:
+      overrides.sellerHandoverConfirmedAtMs !== undefined
+        ? overrides.sellerHandoverConfirmedAtMs
+        : typeof order.seller_handover_confirmed_at_ms === "number" &&
+            Number.isFinite(order.seller_handover_confirmed_at_ms)
+          ? order.seller_handover_confirmed_at_ms
+          : null,
+    presenceDemoHelperEnabled: isPresenceDemoHelperAllowedOnServer(),
     cancelledByBuyerBlock: order.cancellation_reason === "buyer_contact_block",
     cancellationReason,
     cancelledBy:

@@ -2672,13 +2672,13 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
     const partyName = party === "buyer" ? "Buyer" : "Seller";
     const notice =
       simulation.value === "boundary" && result.ok && result.state.buyerPresence?.eligible
-        ? "Buyer eligible at the 100 m boundary."
+        ? "Buyer eligible at the 10 m boundary."
         : simulation.value === "poor"
-          ? `${partyName} not eligible: reported accuracy is poor.`
+          ? `${partyName} not eligible: reported accuracy is poor (over 25 m). Step outdoors and retry.`
           : simulation.value === "unavailable"
             ? `${partyName} not eligible: location is unavailable.`
             : simulation.value === "outside"
-              ? `${partyName} not eligible: outside the 100 m area.`
+              ? `${partyName} not eligible: outside the 10 m area.`
               : `${partyName} Presence Check recorded.`;
     applyHandoverResult(result, notice);
   }

@@ -114,7 +114,7 @@ function withPartyPresence(
       locationAvailable: true,
       accuracyState: "usable",
       accuracyM: 10,
-      distanceFromPointM: 20,
+      distanceFromPointM: 5,
     }),
   );
 }
@@ -127,7 +127,7 @@ function withBothPresence(state = acceptedState()) {
       locationAvailable: true,
       accuracyState: "usable",
       accuracyM: 10,
-      distanceFromPointM: 20,
+      distanceFromPointM: 5,
     }),
   );
   return must(
@@ -137,7 +137,7 @@ function withBothPresence(state = acceptedState()) {
       locationAvailable: true,
       accuracyState: "usable",
       accuracyM: 8,
-      distanceFromPointM: 30,
+      distanceFromPointM: 6,
     }),
   );
 }
@@ -612,7 +612,7 @@ test("approved schedule change clears earlier presence and buyer confirmation", 
       locationAvailable: true,
       accuracyState: "usable",
       accuracyM: 10,
-      distanceFromPointM: 20,
+      distanceFromPointM: 5,
     }),
   );
   state = must(
@@ -622,7 +622,7 @@ test("approved schedule change clears earlier presence and buyer confirmation", 
       locationAvailable: true,
       accuracyState: "usable",
       accuracyM: 8,
-      distanceFromPointM: 30,
+      distanceFromPointM: 6,
     }),
   );
   state = must(
@@ -649,7 +649,7 @@ test("approved schedule change clears earlier presence and buyer confirmation", 
   expect(state.sellerConfirmedAtMs).toBeNull();
 });
 
-test("presence at exactly 100 m is eligible and stores no raw location", () => {
+test("presence at exactly 10 m is eligible and stores no raw location", () => {
   const state = acceptedState();
   const withinWindow = state.schedule!.window.startsAtMs;
 
@@ -659,7 +659,7 @@ test("presence at exactly 100 m is eligible and stores no raw location", () => {
     locationAvailable: true,
     accuracyState: "usable",
     accuracyM: 12,
-    distanceFromPointM: 100,
+    distanceFromPointM: 10,
   });
   const buyerPresent = must(buyerResult);
   expect(buyerPresent.buyerPresence).toEqual({
@@ -679,7 +679,7 @@ test("presence at exactly 100 m is eligible and stores no raw location", () => {
     locationAvailable: true,
     accuracyState: "usable",
     accuracyM: 9,
-    distanceFromPointM: 100.01,
+    distanceFromPointM: 10.01,
   });
   expect(must(outside).sellerPresence?.eligible).toBe(false);
 
@@ -688,13 +688,13 @@ test("presence at exactly 100 m is eligible and stores no raw location", () => {
     timestampMs: withinWindow,
     locationAvailable: true,
     accuracyState: "poor",
-    accuracyM: 250,
-    distanceFromPointM: 20,
+    accuracyM: 35,
+    distanceFromPointM: 5,
   });
   expect(must(poor).sellerPresence).toEqual({
     eligible: false,
     timestampMs: withinWindow,
-    accuracyM: 250,
+    accuracyM: 35,
   });
 
   const unavailable = recordHandoverPresence(buyerPresent, {
@@ -1122,7 +1122,7 @@ test("presence is eligible at exact schedule and distance boundaries only", () =
         locationAvailable: true,
         accuracyState: "usable",
         accuracyM: 5,
-        distanceFromPointM: 100,
+        distanceFromPointM: 10,
       }),
     ).toMatchObject({ ok: true, state: { buyerPresence: { eligible: true } } });
   }
@@ -1134,7 +1134,7 @@ test("presence is eligible at exact schedule and distance boundaries only", () =
         locationAvailable: true,
         accuracyState: "usable",
         accuracyM: 5,
-        distanceFromPointM: 100,
+        distanceFromPointM: 10,
       }),
     ).toMatchObject({ ok: false, reason: "presence-outside-schedule" });
   }

@@ -141,7 +141,7 @@ test("buyer and seller complete the location-supported handover in order", async
     .getByRole("combobox", { name: "Buyer simulated handover location" })
     .selectOption("boundary");
   await panel.getByRole("button", { name: "Record buyer Presence Check" }).click();
-  await expect(panel).toContainText("Buyer eligible at the 100 m boundary");
+  await expect(panel).toContainText("Buyer eligible at the 10 m boundary");
 
   await switchAccount(page, "seller-dimas");
   panel = page.getByRole("region", {
@@ -441,14 +441,14 @@ test("presence and accepted-window controls enforce their exact inclusive bounda
     .getByRole("combobox", { name: "Buyer simulated handover location" })
     .selectOption("boundary");
   await panel.getByRole("button", { name: "Record buyer Presence Check" }).click();
-  await expect(panel).toContainText("Buyer eligible at the 100 m boundary");
+  await expect(panel).toContainText("Buyer eligible at the 10 m boundary");
   await switchAccount(page, "seller-dimas");
   panel = basketHandover(page);
   await panel
     .getByRole("combobox", { name: "Seller simulated handover location" })
     .selectOption("outside");
   await panel.getByRole("button", { name: "Record seller Presence Check" }).click();
-  await expect(panel).toContainText("Seller not eligible: outside the 100 m area");
+  await expect(panel).toContainText("Seller not eligible: outside the 10 m area");
   await panel
     .getByRole("combobox", { name: "Seller simulated handover location" })
     .selectOption("inside");

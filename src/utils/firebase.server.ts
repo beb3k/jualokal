@@ -10,6 +10,7 @@ import type {
   OrderParty,
   OrderTerminationReason,
 } from "@/handover-lifecycle";
+import type { PresenceResultCode, PresenceSource } from "@/handover-presence";
 import type { MapPoint } from "@/map-points";
 import type {
   SellerListingCategory,
@@ -43,6 +44,21 @@ export type CompletionPauseIntervalDocument = {
   started_at_ms: number;
   ended_at_ms: number | null;
 };
+
+export type HandoverPresenceDocument = {
+  eligible: boolean;
+  result: PresenceResultCode;
+  timestamp_ms: number;
+  accuracy_m: number | null;
+  source: PresenceSource;
+};
+
+export function isPresenceDemoHelperAllowedOnServer(): boolean {
+  return (
+    useFirebaseEmulators ||
+    process.env.JUALOKAL_ALLOW_DEMO_PRESENCE_HELPER === "true"
+  );
+}
 
 // Firestore document `member_profiles/{memberId}`.
 // Protected account fields (`member_tier`, `identity_verification_status`,
@@ -280,6 +296,11 @@ export type MarketplaceOrderDocument = {
   accepted_at: Timestamp | null;
   completed_at: Timestamp | null;
   buyer_satisfied: boolean;
+  buyer_presence?: HandoverPresenceDocument | null;
+  seller_presence?: HandoverPresenceDocument | null;
+  buyer_handover_confirmed_at_ms?: number | null;
+  seller_handover_confirmed_at_ms?: number | null;
+  handover_credited_at_ms?: number | null;
   cancellation_reason?: OrderTerminationReason;
   cancelled_by?: OrderParty | "system" | null;
   strike_party?: OrderParty | null;

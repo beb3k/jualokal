@@ -40,6 +40,15 @@ import {
   HANDOVER_LATE_CANCELLATION_CUTOFF_MS,
   isLateCancellation,
 } from "@/handover-lifecycle";
+import {
+  DEMO_PRESENCE_HELPER_PRESETS,
+  HANDOVER_MAX_USABLE_ACCURACY_METERS,
+  HANDOVER_PRESENCE_RADIUS_METERS,
+  isPresenceEligibleForWindow,
+  isWithinAgreedHandoverWindow,
+  type DemoPresenceHelperPreset,
+  type HandoverPresenceRecord,
+} from "@/handover-presence";
 import { HandoverLocationMap } from "@/components/handover-location-map";
 import { ChatPanel } from "@/components/chat-panel";
 import { Badge } from "@/components/ui/badge";
@@ -78,9 +87,10 @@ import {
   acceptProposedHandoverWindow,
   approveOrderRefund,
   cancelPaidOrder,
-  confirmOrderReceivedAndSatisfied,
+  confirmOrderHandoverDeclaration,
   escalateOrderDispute,
   proposeHandoverSchedule,
+  recordOrderHandoverPresence,
   requestHandoverReschedule,
   requestHandoverScheduleAdjustment,
   reviewHandoverReschedule,
@@ -306,6 +316,12 @@ export function OrdersWorkspace({
   const [disputePhotoError, setDisputePhotoError] = useState<string | null>(null);
   const [submittingComplaint, setSubmittingComplaint] = useState(false);
   const disputePhotoInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Handover presence verification state
+  const [checkingPresenceOrderId, setCheckingPresenceOrderId] = useState<string | null>(null);
+  const [demoPresencePresetByOrder, setDemoPresencePresetByOrder] = useState<
+    Record<string, DemoPresenceHelperPreset>
+  >({});
 
   // Order cancellation state
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
@@ -1027,11 +1043,166 @@ export function OrdersWorkspace({
     }
   }
 
-  async function handleBuyerConfirmSatisfied(order: MarketplaceOrderItem) {
+  function formatPresenceStatusText(
+    presence: HandoverPresenceRecord | null | undefined,
+    windowStartMs: number | null,
+    windowEndMs: number | null,
+  ): string {
+    if (!presence) return "Not checked yet";
+    const timeText = formatWibDateTime(presence.timestampMs);
+    const accText =
+      presence.accuracyM !== null ? ` · reported accuracy ${presence.accuracyM} m` : "";
+    const helperTag = presence.source === "demo_helper" ? " (Classroom helper)" : "";
+    if (
+      presence.eligible &&
+      windowStartMs !== null &&
+      windowEndMs !== null &&
+      isPresenceEligibleForWindow(presence, windowStartMs, windowEndMs)
+    ) {
+      return `Verified within ${HANDOVER_PRESENCE_RADIUS_METERS} m at ${timeText}${accText}${helperTag}`;
+    }
+    if (presence.result === "poor_accuracy") {
+      return `Poor accuracy${accText} at ${timeText} — step outdoors and retry${helperTag}`;
+    }
+    if (presence.result === "outside_radius") {
+      return `Outside ${HANDOVER_PRESENCE_RADIUS_METERS} m zone at ${timeText}${accText}${helperTag}`;
+    }
+    if (presence.result === "permission_denied") {
+      return `Location permission denied at ${timeText} — confirmation unavailable${helperTag}`;
+    }
+    if (presence.result === "outside_window") {
+      return `Checked outside the agreed handover window at ${timeText}${helperTag}`;
+    }
+    return `Location unavailable at ${timeText}${helperTag}`;
+  }
+
+  async function handleDevicePresenceCheck(order: MarketplaceOrderItem) {
+    setOrderNotice(null);
+    setCheckingPresenceOrderId(order.id);
+    try {
+      if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
+        const result = await recordOrderHandoverPresence({
+          data: {
+            orderId: order.id,
+            reading: null,
+            permissionDenied: false,
+            demoPreset: null,
+          },
+        });
+        if (!result.ok) {
+          setOrderNotice({ kind: "error", text: result.message });
+          return;
+        }
+        onOrdersChange(
+          orders.map((item) => (item.id === result.order.id ? result.order : item)),
+        );
+        setOrderNotice({ kind: "error", text: result.message });
+        return;
+      }
+
+      const geoResult = await new Promise<
+        | { ok: true; lat: number; lng: number; accuracyM: number }
+        | { ok: false; permissionDenied: boolean }
+      >((resolve) => {
+        navigator.geolocation.getCurrentPosition(
+          (position) => {
+            resolve({
+              ok: true,
+              lat: position.coords.latitude,
+              lng: position.coords.longitude,
+              accuracyM: position.coords.accuracy,
+            });
+          },
+          (error) => {
+            resolve({
+              ok: false,
+              permissionDenied: error.code === 1,
+            });
+          },
+          {
+            enableHighAccuracy: true,
+            timeout: 10_000,
+            maximumAge: 0,
+          },
+        );
+      });
+
+      const result = await recordOrderHandoverPresence({
+        data: {
+          orderId: order.id,
+          reading: geoResult.ok
+            ? {
+                lat: geoResult.lat,
+                lng: geoResult.lng,
+                accuracyM: geoResult.accuracyM,
+              }
+            : null,
+          permissionDenied: !geoResult.ok && geoResult.permissionDenied,
+          demoPreset: null,
+        },
+      });
+      if (!result.ok) {
+        setOrderNotice({ kind: "error", text: result.message });
+        return;
+      }
+      onOrdersChange(
+        orders.map((item) => (item.id === result.order.id ? result.order : item)),
+      );
+      window.dispatchEvent(new Event("jualokal-orders-changed"));
+      setOrderNotice({
+        kind: result.presence.eligible ? "success" : "error",
+        text: result.message,
+      });
+    } catch {
+      setOrderNotice({
+        kind: "error",
+        text: "Could not complete the one-time presence check. Please try again.",
+      });
+    } finally {
+      setCheckingPresenceOrderId(null);
+    }
+  }
+
+  async function handleDemoPresenceHelper(order: MarketplaceOrderItem) {
+    setOrderNotice(null);
+    setCheckingPresenceOrderId(order.id);
+    const preset = demoPresencePresetByOrder[order.id] ?? "eligible_5m";
+    try {
+      const result = await recordOrderHandoverPresence({
+        data: {
+          orderId: order.id,
+          reading: null,
+          permissionDenied: false,
+          demoPreset: preset,
+        },
+      });
+      if (!result.ok) {
+        setOrderNotice({ kind: "error", text: result.message });
+        return;
+      }
+      onOrdersChange(
+        orders.map((item) => (item.id === result.order.id ? result.order : item)),
+      );
+      window.dispatchEvent(new Event("jualokal-orders-changed"));
+      setOrderNotice({
+        kind: result.presence.eligible ? "success" : "error",
+        text: result.message,
+      });
+    } catch {
+      setOrderNotice({
+        kind: "error",
+        text: "Could not run the classroom presence helper. Please try again.",
+      });
+    } finally {
+      setCheckingPresenceOrderId(null);
+    }
+  }
+
+  async function handleConfirmHandoverDeclaration(order: MarketplaceOrderItem) {
     setOrderNotice(null);
     setConfirmingOrderId(order.id);
     try {
-      const result = await confirmOrderReceivedAndSatisfied({
+      const result = await confirmOrderHandoverDeclaration({
         data: { orderId: order.id },
       });
       if (!result.ok) {
@@ -1042,15 +1213,20 @@ export function OrdersWorkspace({
       onOrdersChange(
         orders.map((item) => (item.id === result.order.id ? result.order : item)),
       );
-      if (complainingOrderId === order.id) setComplainingOrderId(null);
+      window.dispatchEvent(new Event("jualokal-orders-changed"));
+      if (complainingOrderId === order.id && result.completed) {
+        setComplainingOrderId(null);
+      }
       setOrderNotice({
         kind: "success",
-        text: `Transaction completed. Simulated Escrow released to Seller ${result.order.counterpartyName} (Member Tier: ${formatMemberTierLabel(result.sellerNextTier)}, ${result.sellerHandoverCount} successful handovers).`,
+        text: result.completed
+          ? `${result.message} (Seller Member Tier: ${formatMemberTierLabel(result.sellerNextTier)}, ${result.sellerHandoverCount} successful handovers).`
+          : result.message,
       });
     } catch {
       setOrderNotice({
         kind: "error",
-        text: "Could not confirm receipt. Please try again.",
+        text: "Could not record your handover confirmation. Please try again.",
       });
     } finally {
       setConfirmingOrderId(null);
@@ -2446,172 +2622,414 @@ export function OrdersWorkspace({
                           </>
                         ) : null}
 
-                        {order.role === "buyer" && !order.safetyHoldActive ? (
-                          <div className="order-buyer-confirm-box">
-                            <p className="seller-helper-text">
-                              Inspect the item in person against the Purchase Snapshot before
-                              confirming receipt, or open a dispute if there is a Material Mismatch.
-                            </p>
-                            <div className="order-buyer-actions-row">
-                              <Button
-                                disabled={confirmingOrderId === order.id || submittingComplaint}
-                                onClick={() => void handleBuyerConfirmSatisfied(order)}
-                                size="lg"
-                                type="button"
-                              >
-                                <CheckCircle2 aria-hidden="true" className="size-4" />
-                                {confirmingOrderId === order.id
-                                  ? "Completing transaction…"
-                                  : "Confirm Item Received"}
-                              </Button>
+                        {!order.safetyHoldActive
+                          ? (() => {
+                              const nowCheck = Math.max(clockNowMs, Date.now());
+                              const windowStartMs =
+                                order.agreedSchedule?.window.startMs ??
+                                order.handoverStartMs ??
+                                null;
+                              const windowEndMs =
+                                order.agreedSchedule?.window.endMs ??
+                                order.handoverEndMs ??
+                                null;
+                              const inWindow =
+                                windowStartMs !== null &&
+                                windowEndMs !== null &&
+                                isWithinAgreedHandoverWindow(
+                                  windowStartMs,
+                                  windowEndMs,
+                                  nowCheck,
+                                );
+                              const windowUpcoming =
+                                windowStartMs !== null && nowCheck < windowStartMs;
+                              const buyerPresent =
+                                windowStartMs !== null &&
+                                windowEndMs !== null &&
+                                isPresenceEligibleForWindow(
+                                  order.buyerPresence,
+                                  windowStartMs,
+                                  windowEndMs,
+                                );
+                              const sellerPresent =
+                                windowStartMs !== null &&
+                                windowEndMs !== null &&
+                                isPresenceEligibleForWindow(
+                                  order.sellerPresence,
+                                  windowStartMs,
+                                  windowEndMs,
+                                );
+                              const bothPresent = buyerPresent && sellerPresent;
+                              const myConfirmed =
+                                order.role === "buyer"
+                                  ? order.buyerHandoverConfirmedAtMs !== null &&
+                                    order.buyerHandoverConfirmedAtMs !== undefined
+                                  : order.sellerHandoverConfirmedAtMs !== null &&
+                                    order.sellerHandoverConfirmedAtMs !== undefined;
+                              const otherConfirmed =
+                                order.role === "buyer"
+                                  ? order.sellerHandoverConfirmedAtMs !== null &&
+                                    order.sellerHandoverConfirmedAtMs !== undefined
+                                  : order.buyerHandoverConfirmedAtMs !== null &&
+                                    order.buyerHandoverConfirmedAtMs !== undefined;
+                              const canConfirmNow =
+                                inWindow && bothPresent && !myConfirmed;
+                              const selectedPreset =
+                                demoPresencePresetByOrder[order.id] ?? "eligible_5m";
 
-                              <Button
-                                className="order-complain-trigger-btn"
-                                disabled={confirmingOrderId === order.id || submittingComplaint}
-                                onClick={() =>
-                                  complainingOrderId === order.id
-                                    ? setComplainingOrderId(null)
-                                    : openComplaintForm(order.id)
-                                }
-                                size="lg"
-                                type="button"
-                                variant="outline"
-                              >
-                                <AlertTriangle aria-hidden="true" className="size-4" />
-                                {complainingOrderId === order.id
-                                  ? "Close Dispute Form"
-                                  : "Open Dispute"}
-                              </Button>
-                            </div>
-
-                            {complainingOrderId === order.id ? (
-                              <form
-                                className="order-complaint-form"
-                                onSubmit={(event) => void handleSubmitComplaint(event, order.id)}
-                              >
-                                <p className="eyebrow">Dispute & Escrow Hold Form</p>
-
-                                <div className="seller-field-group">
-                                  <Label htmlFor={`dispute-reason-${order.id}`}>
-                                    Dispute reason
-                                  </Label>
-                                  <select
-                                    className="seller-select"
-                                    id={`dispute-reason-${order.id}`}
-                                    onChange={(event) =>
-                                      setDisputeReason(event.target.value as DisputeReason)
-                                    }
-                                    value={disputeReason}
-                                  >
-                                    {DISPUTE_REASONS.map((reasonOption) => (
-                                      <option key={reasonOption} value={reasonOption}>
-                                        {reasonOption}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-
-                                <div className="seller-field-group">
-                                  <Label htmlFor={`dispute-note-${order.id}`}>Details</Label>
-                                  <textarea
-                                    className="seller-textarea"
-                                    id={`dispute-note-${order.id}`}
-                                    maxLength={600}
-                                    minLength={5}
-                                    onChange={(event) => setDisputeNote(event.target.value)}
-                                    placeholder="Describe the issue clearly (e.g. undisclosed defect or missing item)."
-                                    required
-                                    rows={3}
-                                    value={disputeNote}
-                                  />
-                                </div>
-
-                                <div className="seller-field-group">
-                                  <Label htmlFor={`dispute-photo-${order.id}`}>
-                                    Evidence photo (optional)
-                                  </Label>
-                                  <div className="seller-photo-field">
-                                    <div className="seller-photo-preview">
-                                      {disputePhotoUrl ? (
-                                        <img alt="Evidence photo preview" src={disputePhotoUrl} />
-                                      ) : (
-                                        <span>
-                                          <ImageIcon
-                                            aria-hidden="true"
-                                            className="seller-inline-icon"
-                                          />
-                                          {disputePhotoProcessing ? "Processing…" : "Optional"}
-                                        </span>
-                                      )}
+                              return (
+                                <div className="order-buyer-confirm-box">
+                                  <div className="order-presence-panel">
+                                    <div className="seller-field-header">
+                                      <p className="eyebrow">
+                                        In-Person Presence & Mutual Handover ({HANDOVER_PRESENCE_RADIUS_METERS} m)
+                                      </p>
+                                      <span className="schedule-point-kind-pill">
+                                        {inWindow
+                                          ? "Handover window open"
+                                          : windowUpcoming
+                                            ? "Before handover window"
+                                            : "Handover window ended"}
+                                      </span>
                                     </div>
-                                    <div className="seller-photo-actions">
-                                      <input
-                                        accept="image/*"
-                                        capture="environment"
-                                        className="visually-hidden"
-                                        id={`dispute-photo-${order.id}`}
-                                        onChange={(event) =>
-                                          void handleDisputePhotoChange(event.target.files?.[0])
-                                        }
-                                        ref={disputePhotoInputRef}
-                                        type="file"
-                                      />
+
+                                    <p className="seller-helper-text">
+                                      During the agreed 30-minute window, both Buyer and Seller take
+                                      a one-time location reading within{" "}
+                                      <strong>{HANDOVER_PRESENCE_RADIUS_METERS} m</strong> (usable
+                                      accuracy up to{" "}
+                                      <strong>{HANDOVER_MAX_USABLE_ACCURACY_METERS} m</strong>).
+                                      Only the pass/fail result, timestamp, and reported accuracy
+                                      are saved—never raw GPS coordinates. Location supports the
+                                      claim and never replaces matching confirmations.
+                                    </p>
+
+                                    <ul className="order-presence-list">
+                                      <li>
+                                        <strong>Buyer presence:</strong>{" "}
+                                        {formatPresenceStatusText(
+                                          order.buyerPresence,
+                                          windowStartMs,
+                                          windowEndMs,
+                                        )}
+                                      </li>
+                                      <li>
+                                        <strong>Seller presence:</strong>{" "}
+                                        {formatPresenceStatusText(
+                                          order.sellerPresence,
+                                          windowStartMs,
+                                          windowEndMs,
+                                        )}
+                                      </li>
+                                      <li>
+                                        <strong>Handover declarations:</strong>{" "}
+                                        {order.buyerHandoverConfirmedAtMs
+                                          ? `Buyer confirmed (${formatWibDateTime(order.buyerHandoverConfirmedAtMs)})`
+                                          : "Buyer not yet confirmed"}{" "}
+                                        ·{" "}
+                                        {order.sellerHandoverConfirmedAtMs
+                                          ? `Seller confirmed (${formatWibDateTime(order.sellerHandoverConfirmedAtMs)})`
+                                          : "Seller not yet confirmed"}
+                                      </li>
+                                    </ul>
+
+                                    <div className="order-buyer-actions-row">
                                       <Button
-                                        disabled={disputePhotoProcessing}
-                                        onClick={() => disputePhotoInputRef.current?.click()}
+                                        disabled={
+                                          checkingPresenceOrderId === order.id || !inWindow
+                                        }
+                                        onClick={() => void handleDevicePresenceCheck(order)}
+                                        size="sm"
                                         type="button"
                                         variant="outline"
                                       >
-                                        <Camera aria-hidden="true" className="size-4" />
-                                        {disputePhotoUrl
-                                          ? "Replace Evidence Photo"
-                                          : "Upload Evidence Photo"}
+                                        <MapPin aria-hidden="true" className="size-4" />
+                                        {checkingPresenceOrderId === order.id
+                                          ? "Checking device location…"
+                                          : `Check My Presence (${HANDOVER_PRESENCE_RADIUS_METERS} m)`}
                                       </Button>
-                                      {disputePhotoUrl ? (
-                                        <button
-                                          className="seller-photo-remove"
-                                          onClick={() => setDisputePhotoUrl(null)}
-                                          type="button"
-                                        >
-                                          Remove photo
-                                        </button>
-                                      ) : null}
                                     </div>
+
+                                    {order.presenceDemoHelperEnabled ? (
+                                      <div
+                                        className="order-demo-presence-helper"
+                                        role="region"
+                                        aria-label="Local / Demo Classroom Presence Helper"
+                                      >
+                                        <p className="schedule-adjustment-title">
+                                          Local / Demo Classroom Presence Helper (Server-enforced,
+                                          dev/demo only)
+                                        </p>
+                                        <div className="order-buyer-actions-row">
+                                          <select
+                                            aria-label="Classroom presence reading"
+                                            className="seller-select"
+                                            onChange={(event) =>
+                                              setDemoPresencePresetByOrder((prev) => ({
+                                                ...prev,
+                                                [order.id]: event.target
+                                                  .value as DemoPresenceHelperPreset,
+                                              }))
+                                            }
+                                            value={selectedPreset}
+                                          >
+                                            {DEMO_PRESENCE_HELPER_PRESETS.map((preset) => (
+                                              <option key={preset.value} value={preset.value}>
+                                                {preset.label}
+                                              </option>
+                                            ))}
+                                          </select>
+                                          <Button
+                                            disabled={
+                                              checkingPresenceOrderId === order.id || !inWindow
+                                            }
+                                            onClick={() => void handleDemoPresenceHelper(order)}
+                                            size="sm"
+                                            type="button"
+                                            variant="outline"
+                                          >
+                                            {checkingPresenceOrderId === order.id
+                                              ? "Recording…"
+                                              : "Run Classroom Presence Check"}
+                                          </Button>
+                                        </div>
+                                      </div>
+                                    ) : null}
                                   </div>
-                                  {disputePhotoError ? (
-                                    <p className="seller-feedback-error" role="alert">
-                                      {disputePhotoError}
+
+                                  {myConfirmed ? (
+                                    <div
+                                      className="schedule-adjustment-card is-pending"
+                                      role="status"
+                                    >
+                                      <p className="schedule-adjustment-title">
+                                        Your confirmation is recorded as evidence · Simulated Escrow
+                                        remains held
+                                      </p>
+                                      <p className="seller-helper-text">
+                                        {order.role === "buyer"
+                                          ? `Waiting for Seller ${order.counterpartyName} to independently confirm item transfer. Simulated Escrow releases immediately once both declarations match.`
+                                          : `Waiting for Buyer ${order.counterpartyName} to independently confirm inspection and acceptance against the Purchase Snapshot. Simulated Escrow releases immediately once both declarations match.`}
+                                      </p>
+                                    </div>
+                                  ) : otherConfirmed ? (
+                                    <div
+                                      className="schedule-adjustment-card is-pending"
+                                      role="status"
+                                    >
+                                      <p className="schedule-adjustment-title">
+                                        {order.role === "buyer"
+                                          ? "Seller confirmed transfer · Your confirmation completes the sale"
+                                          : "Buyer confirmed inspection & acceptance · Your confirmation completes the sale"}
+                                      </p>
+                                      <p className="seller-helper-text">
+                                        Simulated Escrow is still held until your matching
+                                        confirmation is recorded.
+                                      </p>
+                                    </div>
+                                  ) : null}
+
+                                  <p className="seller-helper-text">
+                                    {order.role === "buyer"
+                                      ? "Inspect the item in person against the Purchase Snapshot before confirming inspection and acceptance, or open a dispute if there is a Material Mismatch."
+                                      : "Confirm item transfer only after handing over the item in person at the agreed Handover Point."}
+                                  </p>
+
+                                  {!inWindow ? (
+                                    <p className="seller-helper-text">
+                                      Presence checks and handover confirmation unlock during the
+                                      agreed 30-minute handover window.
+                                    </p>
+                                  ) : !bothPresent ? (
+                                    <p className="seller-helper-text">
+                                      Both Buyer and Seller must pass the{" "}
+                                      {HANDOVER_PRESENCE_RADIUS_METERS} m presence check before
+                                      confirming handover.
                                     </p>
                                   ) : null}
-                                </div>
 
-                                <div className="seller-form-actions">
-                                  <Button
-                                    disabled={submittingComplaint || disputePhotoProcessing}
-                                    type="submit"
-                                  >
-                                    {submittingComplaint
-                                      ? "Submitting dispute…"
-                                      : "Submit Dispute & Hold Escrow"}
-                                  </Button>
-                                  <Button
-                                    disabled={submittingComplaint}
-                                    onClick={() => setComplainingOrderId(null)}
-                                    type="button"
-                                    variant="outline"
-                                  >
-                                    Cancel
-                                  </Button>
+                                  <div className="order-buyer-actions-row">
+                                    <Button
+                                      disabled={
+                                        confirmingOrderId === order.id ||
+                                        submittingComplaint ||
+                                        !canConfirmNow
+                                      }
+                                      onClick={() =>
+                                        void handleConfirmHandoverDeclaration(order)
+                                      }
+                                      size="lg"
+                                      type="button"
+                                    >
+                                      <CheckCircle2 aria-hidden="true" className="size-4" />
+                                      {confirmingOrderId === order.id
+                                        ? "Recording confirmation…"
+                                        : myConfirmed
+                                          ? order.role === "buyer"
+                                            ? "Inspection & Acceptance Recorded"
+                                            : "Transfer Recorded"
+                                          : order.role === "buyer"
+                                            ? "Confirm Inspection & Acceptance"
+                                            : "Confirm Item Transfer"}
+                                    </Button>
+
+                                    {order.role === "buyer" ? (
+                                      <Button
+                                        className="order-complain-trigger-btn"
+                                        disabled={
+                                          confirmingOrderId === order.id || submittingComplaint
+                                        }
+                                        onClick={() =>
+                                          complainingOrderId === order.id
+                                            ? setComplainingOrderId(null)
+                                            : openComplaintForm(order.id)
+                                        }
+                                        size="lg"
+                                        type="button"
+                                        variant="outline"
+                                      >
+                                        <AlertTriangle aria-hidden="true" className="size-4" />
+                                        {complainingOrderId === order.id
+                                          ? "Close Dispute Form"
+                                          : "Open Dispute"}
+                                      </Button>
+                                    ) : null}
+                                  </div>
+
+                                  {order.role === "buyer" && complainingOrderId === order.id ? (
+                                    <form
+                                      className="order-complaint-form"
+                                      onSubmit={(event) =>
+                                        void handleSubmitComplaint(event, order.id)
+                                      }
+                                    >
+                                      <p className="eyebrow">Dispute & Escrow Hold Form</p>
+
+                                      <div className="seller-field-group">
+                                        <Label htmlFor={`dispute-reason-${order.id}`}>
+                                          Dispute reason
+                                        </Label>
+                                        <select
+                                          className="seller-select"
+                                          id={`dispute-reason-${order.id}`}
+                                          onChange={(event) =>
+                                            setDisputeReason(event.target.value as DisputeReason)
+                                          }
+                                          value={disputeReason}
+                                        >
+                                          {DISPUTE_REASONS.map((reasonOption) => (
+                                            <option key={reasonOption} value={reasonOption}>
+                                              {reasonOption}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </div>
+
+                                      <div className="seller-field-group">
+                                        <Label htmlFor={`dispute-note-${order.id}`}>Details</Label>
+                                        <textarea
+                                          className="seller-textarea"
+                                          id={`dispute-note-${order.id}`}
+                                          maxLength={600}
+                                          minLength={5}
+                                          onChange={(event) => setDisputeNote(event.target.value)}
+                                          placeholder="Describe the issue clearly (e.g. undisclosed defect or missing item)."
+                                          required
+                                          rows={3}
+                                          value={disputeNote}
+                                        />
+                                      </div>
+
+                                      <div className="seller-field-group">
+                                        <Label htmlFor={`dispute-photo-${order.id}`}>
+                                          Evidence photo (optional)
+                                        </Label>
+                                        <div className="seller-photo-field">
+                                          <div className="seller-photo-preview">
+                                            {disputePhotoUrl ? (
+                                              <img
+                                                alt="Evidence photo preview"
+                                                src={disputePhotoUrl}
+                                              />
+                                            ) : (
+                                              <span>
+                                                <ImageIcon
+                                                  aria-hidden="true"
+                                                  className="seller-inline-icon"
+                                                />
+                                                {disputePhotoProcessing
+                                                  ? "Processing…"
+                                                  : "Optional"}
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div className="seller-photo-actions">
+                                            <input
+                                              accept="image/*"
+                                              capture="environment"
+                                              className="visually-hidden"
+                                              id={`dispute-photo-${order.id}`}
+                                              onChange={(event) =>
+                                                void handleDisputePhotoChange(
+                                                  event.target.files?.[0],
+                                                )
+                                              }
+                                              ref={disputePhotoInputRef}
+                                              type="file"
+                                            />
+                                            <Button
+                                              disabled={disputePhotoProcessing}
+                                              onClick={() => disputePhotoInputRef.current?.click()}
+                                              type="button"
+                                              variant="outline"
+                                            >
+                                              <Camera aria-hidden="true" className="size-4" />
+                                              {disputePhotoUrl
+                                                ? "Replace Evidence Photo"
+                                                : "Upload Evidence Photo"}
+                                            </Button>
+                                            {disputePhotoUrl ? (
+                                              <button
+                                                className="seller-photo-remove"
+                                                onClick={() => setDisputePhotoUrl(null)}
+                                                type="button"
+                                              >
+                                                Remove photo
+                                              </button>
+                                            ) : null}
+                                          </div>
+                                        </div>
+                                        {disputePhotoError ? (
+                                          <p className="seller-feedback-error" role="alert">
+                                            {disputePhotoError}
+                                          </p>
+                                        ) : null}
+                                      </div>
+
+                                      <div className="seller-form-actions">
+                                        <Button
+                                          disabled={submittingComplaint || disputePhotoProcessing}
+                                          type="submit"
+                                        >
+                                          {submittingComplaint
+                                            ? "Submitting dispute…"
+                                            : "Submit Dispute & Hold Escrow"}
+                                        </Button>
+                                        <Button
+                                          disabled={submittingComplaint}
+                                          onClick={() => setComplainingOrderId(null)}
+                                          type="button"
+                                          variant="outline"
+                                        >
+                                          Cancel
+                                        </Button>
+                                      </div>
+                                    </form>
+                                  ) : null}
                                 </div>
-                              </form>
-                            ) : null}
-                          </div>
-                        ) : !order.safetyHoldActive ? (
-                          <p className="seller-helper-text">
-                            Waiting for Buyer <strong>{order.counterpartyName}</strong> to inspect
-                            and confirm receipt at handover.
-                          </p>
-                        ) : null}
+                              );
+                            })()
+                          : null}
                       </div>
                     </div>
                   ) : null}
