@@ -14,8 +14,7 @@
     "typecheck": "tsc --noEmit",
     "test": "firebase emulators:exec --project demo-jualokal --only auth,firestore \"playwright test\"",
     "emulators": "firebase emulators:start --project demo-jualokal --only auth,firestore",
-    "seed:local": "node scripts/seed-local.mjs",
-    "seed:demo-class": "node scripts/seed-local.mjs --demo-class"
+    "seed:local": "node scripts/seed-local.mjs"
   },
   "dependencies": {
     "@radix-ui/react-slot": "1.3.0",

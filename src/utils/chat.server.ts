@@ -1,15 +1,14 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { FieldValue, type Transaction } from "firebase-admin/firestore";
 import { chatPrompts, legacyHandoverStart, sellerReply, type ChatTarget, type ChatView } from "@/chat";
 import { blockedMemberIds, contactBlockRef, cancelBuyerBlockedHandovers, pendingHandover } from "./contact-block.server";
-import { isActiveOrderStatus, normalizeOrderStatus } from "@/buyer-domain";
+import { isActiveOrderStatus } from "@/buyer-domain";
 import {
   getAdminFirestore,
   memberProfileRef,
   marketplaceOrdersCollection,
   orderMessagesCollection,
   sellerListingsCollection,
-  type MarketplaceOrderDocument,
 } from "./firebase.server";
 import { getSessionUser } from "./session.server";
 
@@ -216,91 +215,19 @@ export async function stopContact(
       tx, uid, uid === chat.buyerId ? chat.sellerId : chat.buyerId,
     );
     if (report) {
-      const reportId = key(chat.block.id, uid, target.kind, target.id);
-      const reportRef = db.collection("safety_reports").doc(reportId);
-      const immediateDanger = report.category === "immediate-physical-danger";
-      const nowMs = Date.now();
-      const stamp = FieldValue.serverTimestamp();
-      const [existingReportSnap, orderSnap, buyerOrdersSnap, sellerOrdersSnap] =
-        await Promise.all([
-          tx.get(reportRef),
-          immediateDanger && target.kind === "order"
-            ? tx.get(marketplaceOrdersCollection().doc(target.id))
-            : Promise.resolve(null),
-          immediateDanger && target.kind === "listing"
-            ? tx.get(
-                marketplaceOrdersCollection()
-                  .where("buyer_id", "==", chat.buyerId)
-                  .where("seller_id", "==", chat.sellerId)
-                  .where("escrow_status", "==", "held"),
-              )
-            : Promise.resolve(null),
-          immediateDanger && target.kind === "listing"
-            ? tx.get(
-                marketplaceOrdersCollection()
-                  .where("buyer_id", "==", chat.sellerId)
-                  .where("seller_id", "==", chat.buyerId)
-                  .where("escrow_status", "==", "held"),
-              )
-            : Promise.resolve(null),
-        ]);
-
-      let safetyHoldApplied = false;
-      if (immediateDanger) {
-        const orderDocs = orderSnap?.exists
-          ? [orderSnap]
-          : [...(buyerOrdersSnap?.docs ?? []), ...(sellerOrdersSnap?.docs ?? [])];
-        for (const doc of orderDocs) {
-          const raw = doc.data() as Partial<MarketplaceOrderDocument>;
-          const status = normalizeOrderStatus(raw.status);
-          if (raw.escrow_status === "held" && isActiveOrderStatus(status)) {
-            safetyHoldApplied = true;
-            const nextStatus =
-              status === "awaiting_seller" || status === "handover_scheduled"
-                ? "under_review"
-                : status;
-            const baseHistory = Array.isArray(raw.settlement_history)
-              ? raw.settlement_history
-              : [];
-            tx.update(doc.ref, {
-              safety_hold: true,
-              safety_report_id: reportId,
-              escrow_status: "held",
-              status: nextStatus,
-              settlement_history: [
-                ...baseHistory,
-                {
-                  eventId: `evt_${randomUUID().slice(0, 12)}`,
-                  status: "safety_hold",
-                  midtransTransactionStatus: "settlement",
-                  source: "server_safety_hold",
-                  note: "Safety Hold aktif karena laporan bahaya mendesak; Escrow ditahan dan kontak diblokir.",
-                  atMs: nowMs,
-                },
-              ],
-              updated_at: stamp,
-            });
-          }
-        }
-      }
-
-      if (!existingReportSnap.exists) {
+      const reportRef = db
+        .collection("safety_reports")
+        .doc(key(chat.block.id, uid, target.kind, target.id));
+      if (!(await tx.get(reportRef)).exists) {
         tx.create(reportRef, {
           ...report,
           reporter_id: uid,
           reported_member_id: uid === chat.sellerId ? chat.buyerId : chat.sellerId,
-          order_id: target.kind === "order" ? target.id : null,
           subject_id: target.id,
           kind: target.kind,
           pair_id: chat.block.id,
-          credible_immediate_danger: immediateDanger,
-          safety_hold_applied: safetyHoldApplied,
           status: "pending",
-          review: null,
-          appeal: null,
-          created_at_ms: nowMs,
-          created_at: stamp,
-          updated_at: stamp,
+          created_at: FieldValue.serverTimestamp(),
         });
       }
     }
