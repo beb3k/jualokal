@@ -7,6 +7,11 @@ import {
   type OrderStatus,
 } from "@/buyer-domain";
 import {
+  computeCompletionClock,
+  type CompletionPauseInterval,
+  type OrderTerminationReason,
+} from "@/handover-lifecycle";
+import {
   getOrderHandoverDeadlines,
   type HandoverAdjustmentRequest,
   type HandoverAgreedSchedule,
@@ -170,6 +175,38 @@ export function parseStoredRescheduleRequest(raw: unknown): HandoverRescheduleRe
   };
 }
 
+export function parseStoredPauseIntervals(raw: unknown): CompletionPauseInterval[] {
+  if (!Array.isArray(raw)) return [];
+  const parsed: CompletionPauseInterval[] = [];
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null) continue;
+    const data = item as Record<string, unknown>;
+    const kind =
+      data.kind === "active_dispute" || data.kind === "safety_hold"
+        ? data.kind
+        : null;
+    if (
+      !kind ||
+      typeof data.started_at_ms !== "number" ||
+      !Number.isFinite(data.started_at_ms)
+    ) {
+      continue;
+    }
+    const endedAtMs =
+      data.ended_at_ms === null || data.ended_at_ms === undefined
+        ? null
+        : typeof data.ended_at_ms === "number" && Number.isFinite(data.ended_at_ms)
+          ? data.ended_at_ms
+          : null;
+    parsed.push({
+      kind,
+      startedAtMs: data.started_at_ms,
+      endedAtMs,
+    });
+  }
+  return parsed;
+}
+
 export function mapOrderDocumentToItem(
   orderId: string,
   order: Partial<MarketplaceOrderDocument>,
@@ -248,6 +285,34 @@ export function mapOrderDocumentToItem(
     scheduleProposal === null &&
     Boolean(handoverTime || handoverStartMs);
 
+  const safetyHoldActive =
+    overrides.safetyHoldActive !== undefined
+      ? overrides.safetyHoldActive
+      : Boolean(order.safety_hold_active);
+  const pauseIntervals = parseStoredPauseIntervals(order.completion_pause_intervals);
+  const completionClock = computeCompletionClock(
+    {
+      checkoutMs: createdAtMs,
+      status,
+      safetyHoldActive,
+      pauseIntervals,
+    },
+    nowMs,
+  );
+
+  const cancellationReason: OrderTerminationReason | null =
+    overrides.cancellationReason !== undefined
+      ? overrides.cancellationReason
+      : typeof order.cancellation_reason === "string"
+        ? (order.cancellation_reason as OrderTerminationReason)
+        : null;
+
+  const isStruckViewer =
+    order.strike_party === role ||
+    (!order.strike_party &&
+      role === "buyer" &&
+      order.cancellation_reason === "buyer_contact_block");
+
   return {
     id: orderId,
     listingId: order.listing_id ?? "",
@@ -286,13 +351,30 @@ export function mapOrderDocumentToItem(
     legacySellerEnteredSchedule,
     proposalDeadlineMs: deadlines.proposalDeadlineMs,
     agreementDeadlineMs: deadlines.agreementDeadlineMs,
-    completionDeadlineMs: deadlines.completionDeadlineMs,
+    completionDeadlineMs: completionClock.effectiveDeadlineMs,
+    effectiveCompletionDeadlineMs: completionClock.effectiveDeadlineMs,
+    completionClockPaused: completionClock.paused,
+    pausedDurationMs: completionClock.pausedDurationMs,
+    safetyHoldActive,
     acceptedAtMs: order.accepted_at?.toMillis?.() ?? null,
     completedAtMs: order.completed_at?.toMillis?.() ?? null,
     buyerSatisfied: Boolean(order.buyer_satisfied),
     cancelledByBuyerBlock: order.cancellation_reason === "buyer_contact_block",
-    ...(role === "buyer" && order.strike_expires_ms
-      ? { strikeExpiresMs: order.strike_expires_ms }
+    cancellationReason,
+    cancelledBy:
+      overrides.cancelledBy !== undefined
+        ? overrides.cancelledBy
+        : order.cancelled_by ?? null,
+    relistOutcome:
+      overrides.relistOutcome !== undefined
+        ? overrides.relistOutcome
+        : order.relist_outcome ?? null,
+    ...(isStruckViewer && order.strike_expires_ms
+      ? {
+          strikeExpiresMs: order.strike_expires_ms,
+          strikeReason:
+            typeof order.strike_reason === "string" ? order.strike_reason : null,
+        }
       : {}),
     disputeReason: typeof order.dispute_reason === "string" ? order.dispute_reason : null,
     disputeNote: typeof order.dispute_note === "string" ? order.dispute_note : null,

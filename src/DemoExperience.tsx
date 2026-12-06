@@ -64,6 +64,7 @@ import {
   sellerProposeHandover,
   sellerProposeRepeatHandover,
   HANDOVER_START_DEADLINE_MS,
+  LATE_CANCELLATION_CUTOFF_MS,
   NO_SHOW_GRACE_MS,
   SCHEDULE_AGREEMENT_DEADLINE_MS,
   SELLER_PROPOSAL_DEADLINE_MS,
@@ -2511,8 +2512,8 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
       "agreement-after": agreementDeadlineBase + SCHEDULE_AGREEMENT_DEADLINE_MS + 1,
       "handover-exact": visibleHandoverState.committedAtMs + HANDOVER_START_DEADLINE_MS,
       "handover-after": visibleHandoverState.committedAtMs + HANDOVER_START_DEADLINE_MS + 1,
-      "cancel-before": (scheduleStart ?? 0) - SELLER_PROPOSAL_DEADLINE_MS - 1,
-      "cancel-exact": (scheduleStart ?? 0) - SELLER_PROPOSAL_DEADLINE_MS,
+      "cancel-before": (scheduleStart ?? 0) - LATE_CANCELLATION_CUTOFF_MS - 1,
+      "cancel-exact": (scheduleStart ?? 0) - LATE_CANCELLATION_CUTOFF_MS,
       "no-show-exact": (scheduleStart ?? 0) + NO_SHOW_GRACE_MS,
       "no-show-after": (scheduleStart ?? 0) + NO_SHOW_GRACE_MS + 1,
     };
@@ -2557,7 +2558,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
       point,
       windows: createDemoHandoverWindows(visibleHandoverState.committedAtMs).proposed,
     });
-    applyHandoverResult(result, "Seller proposal recorded within the simulated two-hour deadline.");
+    applyHandoverResult(result, "Seller proposal recorded within the simulated four-hour deadline.");
   }
 
   function acceptVisibleHandover(windowId: string) {

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
   HANDOVER_START_DEADLINE_MS,
+  LATE_CANCELLATION_CUTOFF_MS,
   NO_SHOW_GRACE_MS,
   SCHEDULE_AGREEMENT_DEADLINE_MS,
   SELLER_PROPOSAL_DEADLINE_MS,
@@ -141,20 +142,20 @@ function withBothPresence(state = acceptedState()) {
   );
 }
 
-test("exact proposal, agreement, and 48-hour boundaries remain eligible", () => {
+test("exact proposal, agreement, and 7-day boundaries remain eligible", () => {
   const exactStart = committedAtMs + HANDOVER_START_DEADLINE_MS;
   const proposed = sellerProposeHandover(initialState(), {
     proposedAtMs: committedAtMs + SELLER_PROPOSAL_DEADLINE_MS,
     point: publicPoint(),
     windows: [
       window("next-day", wibTimestamp(1, 10), wibTimestamp(1, 10, 30)),
-      window("exact-48-hours", exactStart, exactStart + 30 * 60 * 1000),
+      window("exact-7-days", exactStart, exactStart + 30 * 60 * 1000),
     ],
   });
   expect(proposed.ok).toBe(true);
 
   const accepted = buyerAcceptHandover(must(proposed), {
-    windowId: "exact-48-hours",
+    windowId: "exact-7-days",
     acceptedAtMs: committedAtMs + SCHEDULE_AGREEMENT_DEADLINE_MS,
   });
   expect(accepted.ok).toBe(true);
@@ -320,14 +321,14 @@ test("mutually incompatible availability expires without a Reliability Strike", 
   });
 });
 
-test("cancellation strikes start exactly two hours before the accepted schedule", () => {
+test("cancellation strikes start exactly four hours before the accepted schedule", () => {
   const state = acceptedState();
   const scheduleStartMs = state.schedule!.window.startsAtMs;
 
   const early = must(
     cancelHandover(state, {
       party: "buyer",
-      cancelledAtMs: scheduleStartMs - SELLER_PROPOSAL_DEADLINE_MS - 1,
+      cancelledAtMs: scheduleStartMs - LATE_CANCELLATION_CUTOFF_MS - 1,
     }),
   );
   expect(early.failureRecord).toMatchObject({
@@ -339,8 +340,8 @@ test("cancellation strikes start exactly two hours before the accepted schedule"
   });
 
   for (const cancelledAtMs of [
-    scheduleStartMs - SELLER_PROPOSAL_DEADLINE_MS,
-    scheduleStartMs - SELLER_PROPOSAL_DEADLINE_MS + 1,
+    scheduleStartMs - LATE_CANCELLATION_CUTOFF_MS,
+    scheduleStartMs - LATE_CANCELLATION_CUTOFF_MS + 1,
   ]) {
     const cancelled = must(
       cancelHandover(state, { party: "seller", cancelledAtMs }),

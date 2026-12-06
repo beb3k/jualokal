@@ -1,5 +1,7 @@
 import { blockedMemberIds, contactBlockRef } from "./contact-block.server";
+import { evaluateOrderExpiry } from "@/handover-lifecycle";
 import { mapOrderDocumentToItem } from "./order-mapper.server";
+import { buildLifecycleSnapshot, expireOrderById } from "./order-lifecycle.server";
 import { CHECKOUT_HOLD_MS } from "@/checkout";
 import { createServerFn } from "@tanstack/react-start";
 import { deleteCookie, getCookie } from "@tanstack/react-start/server";
@@ -551,6 +553,22 @@ export const getMyOrders = createServerFn({ method: "GET" }).handler(
     }
 
     if (rawEntries.length === 0) return [];
+
+    const nowMs = Date.now();
+    for (const entry of rawEntries) {
+      if (
+        evaluateOrderExpiry(buildLifecycleSnapshot(entry.raw, nowMs), nowMs) !==
+        null
+      ) {
+        const result = await expireOrderById(entry.id, nowMs);
+        if (result.settled) {
+          const refreshed = await ordersCol.doc(entry.id).get();
+          if (refreshed.exists) {
+            entry.raw = refreshed.data() as MarketplaceOrderDocument;
+          }
+        }
+      }
+    }
 
     const profiles = await fetchProfilesByIds(rawEntries.map((entry) => entry.counterpartyId));
     const orders: MarketplaceOrderItem[] = rawEntries.map(({ id, role, raw, counterpartyId }) =>

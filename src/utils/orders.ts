@@ -26,6 +26,12 @@ import {
   serializeWindowForDoc,
 } from "./order-mapper.server";
 import {
+  appendOpenPauseInterval,
+  buildLifecycleSnapshot,
+  cancelPaidOrderByMember,
+  closeOpenPauseIntervals,
+} from "./order-lifecycle.server";
+import {
   COD_HANDOVER_MAX_RADIUS_KM,
   formatDistanceKm,
   haversineDistanceKm,
@@ -34,6 +40,7 @@ import {
   type DisputeReason,
   type MarketplaceOrderItem,
 } from "@/buyer-domain";
+import { evaluateOrderExpiry } from "@/handover-lifecycle";
 import type { HandoverPointSource } from "@/handover-places";
 import {
   HANDOVER_AGREEMENT_DEADLINE_MS,
@@ -1258,6 +1265,26 @@ export const reviewHandoverReschedule = createServerFn({ method: "POST" })
     },
   );
 
+export const cancelPaidOrder = createServerFn({ method: "POST" })
+  .validator(parseOrderIdOnly)
+  .handler(
+    async ({
+      data,
+    }): Promise<
+      | { ok: true; alreadySettled: boolean; order: MarketplaceOrderItem }
+      | { ok: false; message: string }
+    > => {
+      const user = await getSessionUser();
+      if (user === null) {
+        return { ok: false, message: "Your session expired. Please sign in again." };
+      }
+      return cancelPaidOrderByMember({
+        orderId: data.orderId,
+        actorId: user.id,
+      });
+    },
+  );
+
 export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" })
   .validator(parseOrderIdOnly)
   .handler(
@@ -1274,7 +1301,7 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
     > => {
       const user = await getSessionUser();
       if (user === null) {
-        return { ok: false, message: "Sesi login berakhir. Silakan masuk kembali." };
+        return { ok: false, message: "Your session expired. Please sign in again." };
       }
 
       const orderRef = marketplaceOrdersCollection().doc(data.orderId);
@@ -1283,15 +1310,29 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
         const outcome = await getAdminFirestore().runTransaction(async (transaction) => {
           const orderSnap = await transaction.get(orderRef);
           if (!orderSnap.exists) {
-            throw new Error("Pesanan tidak ditemukan.");
+            throw new Error("Order not found.");
           }
           const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
           if (order.buyer_id !== user.id) {
-            throw new Error("Hanya pembeli pesanan ini yang dapat mengonfirmasi penerimaan.");
+            throw new Error("Only the buyer of this order can confirm receipt.");
+          }
+          if (order.safety_hold_active) {
+            throw new Error(
+              "This order is under a Safety Hold and cannot be completed while safety review is active.",
+            );
+          }
+          if (order.escrow_status !== "held") {
+            throw new Error("This order has already been settled.");
           }
           if (normalizeOrderStatus(order.status) !== "handover_scheduled") {
             throw new Error(
-              "Pesanan belum berada pada tahap jadwal serah-terima COD atau sudah selesai.",
+              "This order is not currently scheduled for handover or has already been settled.",
+            );
+          }
+          const nowMs = Date.now();
+          if (evaluateOrderExpiry(buildLifecycleSnapshot(order, nowMs), nowMs) !== null) {
+            throw new Error(
+              "This order passed its handover deadline and is pending Scheduling Expiry settlement.",
             );
           }
           if (
@@ -1299,7 +1340,7 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
             typeof order.seller_id !== "string" ||
             typeof order.listing_id !== "string"
           ) {
-            throw new Error("Data pesanan tidak lengkap.");
+            throw new Error("Order data is incomplete.");
           }
 
           const buyerRef = memberProfileRef(user.id);
@@ -1319,7 +1360,6 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
           const buyerProgress = buyer
             ? buildHandoverProfileUpdate(buyer, order.seller_id)
             : null;
-          const nowMs = Date.now();
 
           transaction.update(orderRef, {
             status: "completed",
@@ -1365,7 +1405,7 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
           message:
             error instanceof Error
               ? error.message
-              : "Konfirmasi penerimaan barang gagal diproses. Coba lagi.",
+              : "Could not confirm item receipt. Please try again.",
         };
       }
     },
@@ -1407,12 +1447,19 @@ export const submitOrderComplaint = createServerFn({ method: "POST" })
           const seller = sellerSnap.data() as MemberProfile | undefined;
           const nowMs = Date.now();
 
+          const nextPauseIntervals = appendOpenPauseInterval(
+            order.completion_pause_intervals,
+            "active_dispute",
+            nowMs,
+          );
+
           transaction.update(orderRef, {
             status: "disputed",
             escrow_status: "held",
             dispute_reason: data.reason,
             dispute_note: data.note,
             dispute_photo_url: data.photoDataUrl,
+            completion_pause_intervals: nextPauseIntervals,
             disputed_at: FieldValue.serverTimestamp(),
             updated_at: FieldValue.serverTimestamp(),
           });
@@ -1434,14 +1481,21 @@ export const submitOrderComplaint = createServerFn({ method: "POST" })
             });
           }
 
-          return mapOrderDocumentToItem(orderRef.id, order, "buyer", seller, {
-            status: "disputed",
-            escrowStatus: "held",
-            disputeReason: data.reason,
-            disputeNote: data.note,
-            disputePhotoUrl: data.photoDataUrl,
-            disputedAtMs: nowMs,
-          });
+          return mapOrderDocumentToItem(
+            orderRef.id,
+            { ...order, completion_pause_intervals: nextPauseIntervals },
+            "buyer",
+            seller,
+            {
+              status: "disputed",
+              escrowStatus: "held",
+              disputeReason: data.reason,
+              disputeNote: data.note,
+              disputePhotoUrl: data.photoDataUrl,
+              disputedAtMs: nowMs,
+              completionClockPaused: true,
+            },
+          );
         });
 
         return { ok: true, order: updatedOrder };
@@ -1516,9 +1570,16 @@ export const approveOrderRefund = createServerFn({ method: "POST" })
           const seller = sellerSnap.data() as MemberProfile | undefined;
           const nowMs = Date.now();
 
+          const closedPauseIntervals = closeOpenPauseIntervals(
+            order.completion_pause_intervals,
+            nowMs,
+            "active_dispute",
+          );
+
           transaction.update(orderRef, {
             status: "refunded",
             escrow_status: "refunded",
+            completion_pause_intervals: closedPauseIntervals,
             resolved_at: FieldValue.serverTimestamp(),
             updated_at: FieldValue.serverTimestamp(),
           });

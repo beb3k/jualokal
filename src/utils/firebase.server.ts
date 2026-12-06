@@ -5,6 +5,11 @@ import type { Timestamp, Transaction } from "firebase-admin/firestore";
 
 import { firebaseEmulatorHosts, getFirebaseProjectId, useFirebaseEmulators } from "./firebase-config";
 import type { EscrowStatus, OrderStatus, PaymentMethod } from "@/buyer-domain";
+import type {
+  CompletionPauseKind,
+  OrderParty,
+  OrderTerminationReason,
+} from "@/handover-lifecycle";
 import type { MapPoint } from "@/map-points";
 import type {
   SellerListingCategory,
@@ -23,6 +28,21 @@ export type { MemberTier };
 export function isIdentityVerifiedStatus(status: unknown): boolean {
   return status === "verified" || status === "simulated_verified";
 }
+
+export type ReliabilityStrikeDocument = {
+  id: string;
+  order_id: string;
+  reason: string;
+  issued_at_ms: number;
+  expires_at_ms: number;
+  cleared_at_ms: number | null;
+};
+
+export type CompletionPauseIntervalDocument = {
+  kind: CompletionPauseKind;
+  started_at_ms: number;
+  ended_at_ms: number | null;
+};
 
 // Firestore document `member_profiles/{memberId}`.
 // Protected account fields (`member_tier`, `identity_verification_status`,
@@ -43,6 +63,7 @@ export type MemberProfile = {
   member_tier?: MemberTier;
   is_admin?: boolean;
   active_strike_count?: number;
+  reliability_strikes?: ReliabilityStrikeDocument[];
   suspended_until_ms?: number | null;
   has_tier_blocker?: boolean;
   buyer_strike_expires_ms?: number;
@@ -72,29 +93,58 @@ export type SellerPrivateProfileDocument = {
   updated_at: Timestamp;
 };
 
+export function getActiveReliabilityStrikes(
+  profile: Partial<MemberProfile> | undefined,
+  nowMs = Date.now(),
+): ReliabilityStrikeDocument[] {
+  if (!Array.isArray(profile?.reliability_strikes)) return [];
+  return profile.reliability_strikes.filter(
+    (strike) =>
+      strike &&
+      typeof strike.id === "string" &&
+      strike.cleared_at_ms === null &&
+      typeof strike.expires_at_ms === "number" &&
+      Number.isFinite(strike.expires_at_ms) &&
+      strike.expires_at_ms > nowMs,
+  );
+}
+
 export function isMemberSuspended(
   profile: Partial<MemberProfile> | undefined,
   nowMs = Date.now(),
 ): boolean {
-  return (
+  const suspendedUntil = Math.max(
     typeof profile?.suspended_until_ms === "number" &&
-    Number.isFinite(profile.suspended_until_ms) &&
-    profile.suspended_until_ms > nowMs
+      Number.isFinite(profile.suspended_until_ms)
+      ? profile.suspended_until_ms
+      : 0,
+    typeof profile?.trade_suspended_until_ms === "number" &&
+      Number.isFinite(profile.trade_suspended_until_ms)
+      ? profile.trade_suspended_until_ms
+      : 0,
   );
+  return suspendedUntil > nowMs;
 }
 
 export function hasProfileTierBlocker(
   profile: Partial<MemberProfile> | undefined,
+  nowMs = Date.now(),
 ): boolean {
+  if (profile?.has_tier_blocker) return true;
+  if (Array.isArray(profile?.reliability_strikes)) {
+    return getActiveReliabilityStrikes(profile, nowMs).length > 0;
+  }
   return Boolean(
-    profile?.has_tier_blocker ||
-      (typeof profile?.active_strike_count === "number" &&
-        profile.active_strike_count > 0),
+    (typeof profile?.active_strike_count === "number" &&
+      profile.active_strike_count > 0) ||
+      (typeof profile?.buyer_strike_expires_ms === "number" &&
+        profile.buyer_strike_expires_ms > nowMs),
   );
 }
 
 export function resolveMemberTier(
   profile: Partial<MemberProfile> | undefined,
+  nowMs = Date.now(),
 ): MemberTier {
   if (!profile) return "basic";
   const identityVerified = isIdentityVerifiedStatus(
@@ -102,7 +152,7 @@ export function resolveMemberTier(
   );
   if (!identityVerified) return "basic";
 
-  if (hasProfileTierBlocker(profile)) return "verified";
+  if (hasProfileTierBlocker(profile, nowMs)) return "verified";
 
   if (Array.isArray(profile.qualifying_partner_ids)) {
     return deriveMemberTier({
@@ -230,8 +280,14 @@ export type MarketplaceOrderDocument = {
   accepted_at: Timestamp | null;
   completed_at: Timestamp | null;
   buyer_satisfied: boolean;
-  cancellation_reason?: "buyer_contact_block";
+  cancellation_reason?: OrderTerminationReason;
+  cancelled_by?: OrderParty | "system" | null;
+  strike_party?: OrderParty | null;
+  strike_reason?: string | null;
   strike_expires_ms?: number;
+  relist_outcome?: "active" | "paused" | null;
+  safety_hold_active?: boolean;
+  completion_pause_intervals?: CompletionPauseIntervalDocument[];
   dispute_reason?: string | null;
   dispute_note?: string | null;
   dispute_photo_url?: string | null;

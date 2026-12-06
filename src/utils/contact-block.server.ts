@@ -18,6 +18,7 @@ export async function blockedMemberIds(viewerId: string, counterpartIds: Iterabl
 
 export function pendingHandover(order: DocumentData) {
   return order.escrow_status === "held" &&
+    !order.safety_hold_active &&
     ["awaiting_seller", "schedule_proposed", "handover_scheduled", "scheduled"].includes(order.status);
 }
 
@@ -27,7 +28,7 @@ export async function cancelBuyerBlockedHandovers(tx: Transaction, buyerId: stri
       .where("buyer_id", "==", buyerId)
       .where("seller_id", "==", sellerId)
       .where("escrow_status", "==", "held")
-      .select("listing_id", "status", "escrow_status"),
+      .select("listing_id", "status", "escrow_status", "safety_hold_active"),
   );
   const pending = snapshot.docs.filter(order => (!orderId || order.id === orderId) && pendingHandover(order.data()));
   if (!pending.length) return 0;

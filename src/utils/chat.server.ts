@@ -9,7 +9,9 @@ import {
   marketplaceOrdersCollection,
   orderMessagesCollection,
   sellerListingsCollection,
+  type MarketplaceOrderDocument,
 } from "./firebase.server";
+import { appendOpenPauseInterval } from "./order-lifecycle.server";
 import { getSessionUser } from "./session.server";
 
 const unavailable = "This conversation is unavailable.";
@@ -214,11 +216,20 @@ export async function stopContact(
     const cancelled = report || chat.safetyBlocked ? 0 : await cancelBuyerBlockedHandovers(
       tx, uid, uid === chat.buyerId ? chat.sellerId : chat.buyerId,
     );
+    const heldOrdersForSafetyHold = report
+      ? await tx.get(
+          marketplaceOrdersCollection()
+            .where("buyer_id", "==", chat.buyerId)
+            .where("seller_id", "==", chat.sellerId)
+            .where("escrow_status", "==", "held"),
+        )
+      : null;
     if (report) {
       const reportRef = db
         .collection("safety_reports")
         .doc(key(chat.block.id, uid, target.kind, target.id));
-      if (!(await tx.get(reportRef)).exists) {
+      const reportExists = (await tx.get(reportRef)).exists;
+      if (!reportExists) {
         tx.create(reportRef, {
           ...report,
           reporter_id: uid,
@@ -228,6 +239,26 @@ export async function stopContact(
           pair_id: chat.block.id,
           status: "pending",
           created_at: FieldValue.serverTimestamp(),
+        });
+      }
+      const nowMs = Date.now();
+      for (const orderDoc of heldOrdersForSafetyHold?.docs ?? []) {
+        const orderData = orderDoc.data() as Partial<MarketplaceOrderDocument>;
+        if (
+          orderData.status === "completed" ||
+          orderData.status === "cancelled" ||
+          orderData.status === "refunded"
+        ) {
+          continue;
+        }
+        tx.update(orderDoc.ref, {
+          safety_hold_active: true,
+          completion_pause_intervals: appendOpenPauseInterval(
+            orderData.completion_pause_intervals,
+            "safety_hold",
+            nowMs,
+          ),
+          updated_at: FieldValue.serverTimestamp(),
         });
       }
     }

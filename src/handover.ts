@@ -1,8 +1,10 @@
 import type { MemberTierLabel } from "./trust";
 
-export const SELLER_PROPOSAL_DEADLINE_MS = 2 * 60 * 60 * 1000;
-export const SCHEDULE_AGREEMENT_DEADLINE_MS = 6 * 60 * 60 * 1000;
-export const HANDOVER_START_DEADLINE_MS = 48 * 60 * 60 * 1000;
+export const SELLER_PROPOSAL_DEADLINE_MS = 4 * 60 * 60 * 1000;
+export const SCHEDULE_AGREEMENT_DEADLINE_MS = 24 * 60 * 60 * 1000;
+export const HANDOVER_START_DEADLINE_MS = 7 * 24 * 60 * 60 * 1000;
+export const HANDOVER_COMPLETION_DEADLINE_MS = HANDOVER_START_DEADLINE_MS;
+export const LATE_CANCELLATION_CUTOFF_MS = 4 * 60 * 60 * 1000;
 export const NO_SHOW_GRACE_MS = 15 * 60 * 1000;
 
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -948,7 +950,7 @@ export function cancelHandover(
 
   const isLate =
     input.cancelledAtMs >=
-    state.schedule.window.startsAtMs - SELLER_PROPOSAL_DEADLINE_MS;
+    state.schedule.window.startsAtMs - LATE_CANCELLATION_CUTOFF_MS;
   return endHandover(state, {
     reason: input.party === "buyer" ? "Buyer Cancellation" : "Seller Cancellation",
     listingStatus: "For Sale",

@@ -270,9 +270,9 @@ export default function HandoverPanel({
       {!handover.successRecord && !handover.failureRecord ? (
         <section aria-label="Transaction deadlines" className="checkout-panel">
           <h3>Transaction deadlines</h3>
-          <p>Seller proposal (2 hours): {formatRemaining(handover.committedAtMs + SELLER_PROPOSAL_DEADLINE_MS, nowMs)}</p>
-          <p>Accepted schedule (6 hours): {formatRemaining(agreementDeadlineBase + SCHEDULE_AGREEMENT_DEADLINE_MS, nowMs)}</p>
-          <p>Latest handover start (48 hours): {formatRemaining(handover.committedAtMs + HANDOVER_START_DEADLINE_MS, nowMs)}</p>
+          <p>Seller proposal (4 hours): {formatRemaining(handover.committedAtMs + SELLER_PROPOSAL_DEADLINE_MS, nowMs)}</p>
+          <p>Accepted schedule (24 hours): {formatRemaining(agreementDeadlineBase + SCHEDULE_AGREEMENT_DEADLINE_MS, nowMs)}</p>
+          <p>Handover completion limit (7 days): {formatRemaining(handover.committedAtMs + HANDOVER_START_DEADLINE_MS, nowMs)}</p>
           <label>
             Demo time boundary
             <select aria-label="Demo time boundary" value={boundaryTime} onChange={(event) => setBoundaryTime(event.target.value)}>
@@ -280,10 +280,10 @@ export default function HandoverPanel({
               <option value="proposal-after">Proposal deadline - +1 ms</option>
               <option value="agreement-exact">Agreement deadline - exact</option>
               <option value="agreement-after">Agreement deadline - +1 ms</option>
-              <option value="handover-exact">Latest handover start - exact 48 hours</option>
-              <option value="handover-after">Latest handover start - +1 ms</option>
-              {handover.schedule ? <option value="cancel-before">Cancellation - more than 2 hours before</option> : null}
-              {handover.schedule ? <option value="cancel-exact">Cancellation - exactly 2 hours before</option> : null}
+              <option value="handover-exact">Handover completion limit - exact 7 days</option>
+              <option value="handover-after">Handover completion limit - +1 ms</option>
+              {handover.schedule ? <option value="cancel-before">Cancellation - more than 4 hours before</option> : null}
+              {handover.schedule ? <option value="cancel-exact">Cancellation - exactly 4 hours before</option> : null}
               {handover.schedule ? <option value="no-show-exact">No-show - exactly 15 minutes</option> : null}
               {handover.schedule ? <option value="no-show-after">No-show - +1 ms after 15 minutes</option> : null}
             </select>
@@ -765,7 +765,7 @@ export default function HandoverPanel({
               <div className="listing-actions">
                 {!handover.proposal || handover.pendingAdjustment ? <button className="button button-outline" onClick={() => onExpireScheduling("seller")}>Expire: seller response overdue</button> : null}
                 {handover.proposal && !handover.pendingAdjustment ? <button className="button button-outline" onClick={() => onExpireScheduling("buyer")}>Expire: buyer response overdue</button> : null}
-                {handover.proposal ? <button className="button button-outline" onClick={() => onExpireScheduling(null)}>Demo both responded: no compatible time within 48 hours</button> : null}
+                {handover.proposal ? <button className="button button-outline" onClick={() => onExpireScheduling(null)}>Demo both responded: no compatible time within 7 days</button> : null}
               </div>
             ) : (
               <div className="listing-actions">

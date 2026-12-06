@@ -9620,7 +9620,8 @@ textarea:focus-visible,
   color: #173c2b;
 }
 
-.order-buyer-confirm-box {
+.order-buyer-confirm-box,
+.order-cancel-section {
   margin-top: 6px;
   padding-top: 12px;
   border-top: 1px solid rgba(23, 60, 43, 0.12);

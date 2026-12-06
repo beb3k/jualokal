@@ -26,6 +26,7 @@ import {
 import {
   COD_HANDOVER_MAX_RADIUS_KM,
   DISPUTE_REASONS,
+  formatCancellationReasonLabel,
   formatDistanceKm,
   formatEscrowStatusLabel,
   formatOrderStatusLabel,
@@ -35,6 +36,10 @@ import {
   type MarketplaceOrderItem,
   type OrderStatus,
 } from "@/buyer-domain";
+import {
+  HANDOVER_LATE_CANCELLATION_CUTOFF_MS,
+  isLateCancellation,
+} from "@/handover-lifecycle";
 import { HandoverLocationMap } from "@/components/handover-location-map";
 import { ChatPanel } from "@/components/chat-panel";
 import { Badge } from "@/components/ui/badge";
@@ -72,6 +77,7 @@ import { getMyOrders } from "@/utils/buyer";
 import {
   acceptProposedHandoverWindow,
   approveOrderRefund,
+  cancelPaidOrder,
   confirmOrderReceivedAndSatisfied,
   escalateOrderDispute,
   proposeHandoverSchedule,
@@ -300,6 +306,10 @@ export function OrdersWorkspace({
   const [disputePhotoError, setDisputePhotoError] = useState<string | null>(null);
   const [submittingComplaint, setSubmittingComplaint] = useState(false);
   const disputePhotoInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Order cancellation state
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const [submittingCancelOrderId, setSubmittingCancelOrderId] = useState<string | null>(null);
 
   // Seller dispute resolution state
   const [resolvingDisputeOrderId, setResolvingDisputeOrderId] = useState<string | null>(null);
@@ -977,6 +987,43 @@ export function OrdersWorkspace({
       });
     } finally {
       setReviewingRescheduleKey(null);
+    }
+  }
+
+  async function handleCancelOrder(order: MarketplaceOrderItem) {
+    setOrderNotice(null);
+    setSubmittingCancelOrderId(order.id);
+    try {
+      const result = await cancelPaidOrder({ data: { orderId: order.id } });
+      if (!result.ok) {
+        setOrderNotice({ kind: "error", text: result.message });
+        return;
+      }
+      onOrdersChange(
+        orders.map((item) => (item.id === result.order.id ? result.order : item)),
+      );
+      setCancellingOrderId(null);
+      window.dispatchEvent(new Event("jualokal-orders-changed"));
+      const relistText =
+        result.order.relistOutcome === "active"
+          ? " The listing returned to sale."
+          : result.order.relistOutcome === "paused"
+            ? " The listing was paused based on seller listing capacity or account status."
+            : "";
+      const strikeText = result.order.strikeExpiresMs
+        ? " A private 30-day Reliability Strike was recorded on your account."
+        : "";
+      setOrderNotice({
+        kind: "success",
+        text: `${formatCancellationReasonLabel(result.order.cancellationReason)}. Simulated Escrow refunded to the Buyer.${relistText}${strikeText}`,
+      });
+    } catch {
+      setOrderNotice({
+        kind: "error",
+        text: "Could not cancel this order. Please try again.",
+      });
+    } finally {
+      setSubmittingCancelOrderId(null);
     }
   }
 
@@ -1807,24 +1854,51 @@ export function OrdersWorkspace({
                   </div>
 
                   {order.status === "cancelled" ? (
-                    <div className="seller-privacy-banner">
+                    <div className="seller-privacy-banner" role="status">
                       <p>
-                        {order.cancelledByBuyerBlock
-                          ? "Order cancelled after buyer contact block. Escrow refunded. The listing returned to sale."
-                          : "Order cancelled."}
-                        {order.strikeExpiresMs && order.role === "buyer" && (
-                          <>
-                            {" "}
-                            Your Reliability Strike{" "}
-                            {order.strikeExpiresMs > Date.now() ? "expires" : "expired"} on{" "}
-                            {new Date(order.strikeExpiresMs).toLocaleDateString("en-GB")}.
-                          </>
-                        )}
+                        <strong>{formatCancellationReasonLabel(order.cancellationReason)}.</strong>{" "}
+                        Simulated Escrow refunded to the Buyer.{" "}
+                        {order.relistOutcome === "active"
+                          ? "The listing returned to sale."
+                          : order.relistOutcome === "paused"
+                            ? "The listing was paused based on seller listing capacity or account status."
+                            : order.cancelledByBuyerBlock
+                              ? "The listing returned to sale."
+                              : null}
                       </p>
+                      {order.strikeExpiresMs ? (
+                        <p className="seller-helper-text">
+                          <strong>Private notice (visible only to you):</strong> A Reliability
+                          Strike was recorded on your account and{" "}
+                          {order.strikeExpiresMs > Date.now() ? "expires" : "expired"} on{" "}
+                          {new Date(order.strikeExpiresMs).toLocaleDateString("en-GB")}.
+                          {order.strikeReason ? ` Reason: ${order.strikeReason}` : ""}
+                        </p>
+                      ) : null}
                     </div>
                   ) : (
                     <OrderStepper status={order.status} />
                   )}
+
+                  {order.safetyHoldActive &&
+                  order.status !== "cancelled" &&
+                  order.status !== "completed" &&
+                  order.status !== "refunded" ? (
+                    <div className="order-dispute-banner" role="alert">
+                      <div className="order-dispute-header">
+                        <AlertTriangle aria-hidden="true" className="size-5" />
+                        <div>
+                          <strong>Safety Hold Active · Completion Clock Paused</strong>
+                          <p>
+                            A safety report placed this order under a Safety Hold. The 7-day
+                            handover completion clock is paused while review is active, and
+                            cancellation or completion actions are locked to prevent conflicting
+                            settlement.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
 
                   {/* Seller POV: Propose Handover Point & Schedule */}
                   {order.role === "seller" && order.status === "awaiting_seller" ? (
@@ -2133,6 +2207,20 @@ export function OrdersWorkspace({
                               </strong>
                             </p>
                             <p className="seller-helper-text">
+                              <Calendar aria-hidden="true" className="seller-inline-icon" />{" "}
+                              Completion deadline (7d):{" "}
+                              <strong>
+                                {formatWibDateTime(
+                                  order.effectiveCompletionDeadlineMs ?? order.completionDeadlineMs,
+                                )}
+                              </strong>
+                              {order.completionClockPaused
+                                ? " (paused while review is active)"
+                                : order.pausedDurationMs && order.pausedDurationMs > 0
+                                  ? ` (extended by ${Math.round(order.pausedDurationMs / (60 * 60 * 1000))}h paused time)`
+                                  : ""}
+                            </p>
+                            <p className="seller-helper-text">
                               {order.agreedSchedule.agreedBy === "buyer"
                                 ? "Agreed by Buyer from the seller's proposed windows."
                                 : order.agreedSchedule.agreedBy === "seller_approved_reschedule"
@@ -2358,7 +2446,7 @@ export function OrdersWorkspace({
                           </>
                         ) : null}
 
-                        {order.role === "buyer" ? (
+                        {order.role === "buyer" && !order.safetyHoldActive ? (
                           <div className="order-buyer-confirm-box">
                             <p className="seller-helper-text">
                               Inspect the item in person against the Purchase Snapshot before
@@ -2518,14 +2606,101 @@ export function OrdersWorkspace({
                               </form>
                             ) : null}
                           </div>
-                        ) : (
+                        ) : !order.safetyHoldActive ? (
                           <p className="seller-helper-text">
                             Waiting for Buyer <strong>{order.counterpartyName}</strong> to inspect
                             and confirm receipt at handover.
                           </p>
-                        )}
+                        ) : null}
                       </div>
                     </div>
+                  ) : null}
+
+                  {/* Cancel Paid Order controls (protected against Safety Hold, Dispute, Under Review, Completed, Refunded, Cancelled) */}
+                  {(order.status === "awaiting_seller" ||
+                    order.status === "schedule_proposed" ||
+                    order.status === "handover_scheduled") &&
+                  order.escrowStatus === "held" &&
+                  !order.safetyHoldActive ? (
+                    (() => {
+                      const nowCheck = Math.max(clockNowMs, Date.now());
+                      const agreedStartMs =
+                        order.agreedSchedule?.window.startMs ?? order.handoverStartMs ?? null;
+                      const willStrike =
+                        order.status === "handover_scheduled" &&
+                        agreedStartMs !== null &&
+                        isLateCancellation(agreedStartMs, nowCheck);
+                      const lateCutoffMs =
+                        agreedStartMs !== null
+                          ? agreedStartMs - HANDOVER_LATE_CANCELLATION_CUTOFF_MS
+                          : null;
+
+                      return (
+                        <div className="order-cancel-section">
+                          {cancellingOrderId === order.id ? (
+                            <div className="schedule-adjustment-card is-pending" role="region">
+                              <p className="schedule-adjustment-title">
+                                {willStrike
+                                  ? "Confirm Late Cancellation (Private Reliability Strike Applies)"
+                                  : "Confirm Order Cancellation (No Reliability Strike)"}
+                              </p>
+                              <p className="seller-helper-text">
+                                {willStrike
+                                  ? `You are cancelling at or within 4 hours of the agreed handover start (${lateCutoffMs ? `cutoff was ${formatWibDateTime(lateCutoffMs)}` : "within 4 hours"}). Simulated Escrow will be refunded in full to the Buyer, the listing will return to sale if quota allows, and a private 30-day Reliability Strike will be recorded on your account.`
+                                  : "Simulated Escrow will be refunded in full to the Buyer with no Reliability Strike for either party, and the listing will return to sale if the seller's active listing quota allows."}
+                              </p>
+                              <div className="order-buyer-actions-row">
+                                <Button
+                                  disabled={submittingCancelOrderId === order.id}
+                                  onClick={() => void handleCancelOrder(order)}
+                                  size="sm"
+                                  type="button"
+                                >
+                                  {submittingCancelOrderId === order.id
+                                    ? "Cancelling order…"
+                                    : willStrike
+                                      ? "Confirm Late Cancellation"
+                                      : "Confirm Cancellation"}
+                                </Button>
+                                <Button
+                                  disabled={submittingCancelOrderId === order.id}
+                                  onClick={() => setCancellingOrderId(null)}
+                                  size="sm"
+                                  type="button"
+                                  variant="outline"
+                                >
+                                  Keep Order
+                                </Button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="order-buyer-actions-row">
+                              <Button
+                                onClick={() => setCancellingOrderId(order.id)}
+                                size="sm"
+                                type="button"
+                                variant="outline"
+                              >
+                                <Trash2 aria-hidden="true" className="size-3.5" />
+                                Cancel Order
+                              </Button>
+                              {order.status === "handover_scheduled" && lateCutoffMs !== null ? (
+                                <span className="seller-helper-text">
+                                  {willStrike
+                                    ? "Cancelling now (within 4 hours of handover) applies a private Reliability Strike."
+                                    : `Free cancellation without strike until ${formatWibDateTime(lateCutoffMs)} (more than 4 hours before handover).`}
+                                </span>
+                              ) : (
+                                <span className="seller-helper-text">
+                                  Cancel anytime before a handover schedule is agreed for a full
+                                  refund with no strike.
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()
                   ) : null}
 
                   {/* Disputed status banner */}
@@ -2540,8 +2715,8 @@ export function OrdersWorkspace({
                           </strong>
                           <p>
                             {order.role === "seller"
-                              ? `Buyer ${order.counterpartyName} opened a dispute. Review the details and approve a refund or escalate to Jualokal review.`
-                              : "Your dispute was submitted. Simulated Escrow remains held while the Seller responds."}
+                              ? `Buyer ${order.counterpartyName} opened a dispute. Review the details and approve a refund or escalate to Jualokal review. The 7-day handover completion clock is paused while this Active Dispute is open.`
+                              : "Your dispute was submitted. Simulated Escrow remains held and the 7-day handover completion clock is paused while this Active Dispute is open."}
                           </p>
                         </div>
                       </div>
@@ -2593,7 +2768,8 @@ export function OrdersWorkspace({
                           <strong>Simulated Escrow Held — Under Jualokal Admin Review</strong>
                           <p>
                             This dispute ({order.disputeReason ?? "Transaction issue"}) is under
-                            review. Simulated Escrow remains held until a decision is recorded.
+                            review. Simulated Escrow remains held and the 7-day handover completion
+                            clock stays paused until a decision is recorded.
                           </p>
                         </div>
                       </div>

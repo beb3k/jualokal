@@ -736,15 +736,15 @@ test("deadline controls expose exact boundaries and scheduling expiry outcome", 
   await purchaseBasket(page);
   const panel = basketHandover(page);
   const deadlines = panel.getByRole("region", { name: "Transaction deadlines" });
-  await expect(deadlines).toContainText("Seller proposal (2 hours)");
-  await expect(deadlines).toContainText("Accepted schedule (6 hours)");
-  await expect(deadlines).toContainText("Latest handover start (48 hours)");
+  await expect(deadlines).toContainText("Seller proposal (4 hours)");
+  await expect(deadlines).toContainText("Accepted schedule (24 hours)");
+  await expect(deadlines).toContainText("Handover completion limit (7 days)");
   await deadlines.getByRole("combobox", { name: "Demo time boundary" }).selectOption("agreement-exact");
   await deadlines.getByRole("button", { name: "Set demo boundary time" }).click();
-  await expect(deadlines).toContainText("Accepted schedule (6 hours): 0h 0m remaining");
+  await expect(deadlines).toContainText("Accepted schedule (24 hours): 0h 0m remaining");
   await deadlines.getByRole("combobox", { name: "Demo time boundary" }).selectOption("handover-exact");
   await deadlines.getByRole("button", { name: "Set demo boundary time" }).click();
-  await expect(deadlines).toContainText("Latest handover start (48 hours): 0h 0m remaining");
+  await expect(deadlines).toContainText("Handover completion limit (7 days): 0h 0m remaining");
   await deadlines.getByRole("combobox", { name: "Demo time boundary" }).selectOption("proposal-exact");
   await deadlines.getByRole("button", { name: "Set demo boundary time" }).click();
   await panel.getByRole("button", { name: "Expire: seller response overdue" }).click();
@@ -769,7 +769,7 @@ test("buyer cancellation ends with a full refund and private late strike", async
   await expect(panel).toContainText("Your private Reliability Strike: late cancellation");
 });
 
-test("seller cancellation ends without a strike more than two hours before", async ({ page }) => {
+test("seller cancellation ends without a strike more than four hours before", async ({ page }) => {
   await openDemo(page);
   await purchaseBasket(page);
   await arrangeHandover(page);
@@ -832,7 +832,7 @@ test("seller unavailability removes the listing while hiding the reason from buy
   await expect(commitment).toContainText("Simulated payout: Not paid");
 });
 
-test("buyer overdue expiry strikes only the buyer after the six-hour boundary", async ({ page }) => {
+test("buyer overdue expiry strikes only the buyer after the 24-hour boundary", async ({ page }) => {
   await openDemo(page);
   await purchaseBasket(page);
   await switchAccount(page, "seller-dimas");
@@ -857,7 +857,7 @@ test("incompatible availability ends neutrally with the listing for sale", async
   await panel.getByRole("button", { name: "Propose two handover windows" }).click();
   await switchAccount(page, "buyer-ayu");
   panel = basketHandover(page);
-  await panel.getByRole("button", { name: "Demo both responded: no compatible time within 48 hours" }).click();
+  await panel.getByRole("button", { name: "Demo both responded: no compatible time within 7 days" }).click();
   const outcome = panel.getByRole("region", { name: "Ended transaction outcome" });
   await expect(outcome).toContainText("Scheduling Expiry");
   await expect(outcome).toContainText("Listing status: For Sale");

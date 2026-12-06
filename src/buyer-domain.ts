@@ -11,6 +11,7 @@ import {
   type HandoverRescheduleRequest,
   type HandoverScheduleProposal,
 } from "./handover-schedule";
+import type { OrderParty, OrderTerminationReason } from "./handover-lifecycle";
 import type { MapPoint } from "./map-points";
 import type {
   SellerListingCategory,
@@ -160,11 +161,19 @@ export type MarketplaceOrderItem = {
   proposalDeadlineMs: number;
   agreementDeadlineMs: number;
   completionDeadlineMs: number;
+  effectiveCompletionDeadlineMs?: number;
+  completionClockPaused?: boolean;
+  pausedDurationMs?: number;
+  safetyHoldActive?: boolean;
   acceptedAtMs: number | null;
   completedAtMs: number | null;
   buyerSatisfied: boolean;
   cancelledByBuyerBlock?: boolean;
+  cancellationReason?: OrderTerminationReason | null;
+  cancelledBy?: OrderParty | "system" | null;
+  relistOutcome?: "active" | "paused" | null;
   strikeExpiresMs?: number;
+  strikeReason?: string | null;
   disputeReason: string | null;
   disputeNote: string | null;
   disputePhotoUrl: string | null;
@@ -267,6 +276,26 @@ export function formatEscrowStatusLabel(status: EscrowStatus): string {
   if (status === "held") return "Simulated Escrow Held";
   if (status === "released") return "Simulated Escrow Released";
   return "Simulated Escrow Refunded";
+}
+
+export function formatCancellationReasonLabel(
+  reason: OrderTerminationReason | null | undefined,
+): string {
+  if (reason === "buyer_cancellation") return "Cancelled by Buyer";
+  if (reason === "seller_cancellation") return "Cancelled by Seller";
+  if (reason === "scheduling_expiry_proposal") {
+    return "Scheduling Expiry (4-hour proposal deadline missed)";
+  }
+  if (reason === "scheduling_expiry_agreement") {
+    return "Scheduling Expiry (24-hour mutual agreement deadline missed)";
+  }
+  if (reason === "scheduling_expiry_completion") {
+    return "Scheduling Expiry (7-day handover completion deadline missed)";
+  }
+  if (reason === "buyer_contact_block") {
+    return "Cancelled after buyer contact block";
+  }
+  return "Order cancelled";
 }
 
 export function isActiveOrderStatus(status: OrderStatus): boolean {
