@@ -33,6 +33,7 @@ import {
 } from "@/buyer-domain";
 import { DISCOVERY_CATEGORIES, type DiscoveryCategory } from "@/discovery";
 import type { MapPoint } from "@/map-points";
+import { isPhotoId, photoUrl } from "@/photo-domain";
 import {
   listingPhotos,
   isValidListingPhotoDataUrl,
@@ -424,8 +425,22 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
               condition: listing.condition as SellerListingCondition,
             },
             payment_method: data.paymentMethod,
+            payment_id: null,
+            midtrans_order_id: `JLK-DIRECT-${nowMs}`,
+            settlement_history: [
+              {
+                eventId: `evt_direct_${nowMs}`,
+                status: "escrow_held",
+                midtransTransactionStatus: "settlement",
+                source: "server_webhook_sandbox",
+                note: "Pembayaran tercatat server-side; Escrow ditahan aman.",
+                atMs: nowMs,
+              },
+            ],
             escrow_status: "held",
             status: "awaiting_seller",
+            safety_hold: false,
+            safety_report_id: null,
             handover_point: null,
             handover_address: null,
             handover_landmark: null,
@@ -436,6 +451,11 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
             dispute_reason: null,
             dispute_note: null,
             dispute_photo_url: null,
+            dispute_photo_urls: [],
+            dispute_photo_ids: [],
+            dispute_resolution_decision: null,
+            dispute_resolution_reason: null,
+            dispute_resolved_by: null,
             disputed_at: null,
             resolved_at: null,
             created_at: FieldValue.serverTimestamp(),
@@ -457,8 +477,23 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
               condition: listing.condition as SellerListingCondition,
             },
             paymentMethod: data.paymentMethod,
+            paymentId: null,
+            midtransOrderId: `JLK-DIRECT-${nowMs}`,
+            paymentVerifiedAtMs: nowMs,
+            settlementHistory: [
+              {
+                eventId: `evt_direct_${nowMs}`,
+                status: "escrow_held",
+                midtransTransactionStatus: "settlement",
+                source: "server_webhook_sandbox",
+                note: "Pembayaran tercatat server-side; Escrow ditahan aman.",
+                atMs: nowMs,
+              },
+            ],
             escrowStatus: "held",
             status: "awaiting_seller",
+            safetyHold: false,
+            safetyReportId: null,
             handoverPoint: null,
             handoverAddress: null,
             handoverLandmark: null,
@@ -469,6 +504,10 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
             disputeReason: null,
             disputeNote: null,
             disputePhotoUrl: null,
+            disputePhotoUrls: [],
+            disputePhotoIds: [],
+            disputeResolutionDecision: null,
+            disputeResolutionReason: null,
             disputedAtMs: null,
             resolvedAtMs: null,
             createdAtMs: nowMs,
@@ -537,44 +576,84 @@ export const getMyOrders = createServerFn({ method: "GET" }).handler(
     if (rawEntries.length === 0) return [];
 
     const profiles = await fetchProfilesByIds(rawEntries.map((entry) => entry.counterpartyId));
-    const orders: MarketplaceOrderItem[] = rawEntries.map(({ id, role, raw, counterpartyId }) => ({
-      id,
-      listingId: raw.listing_id,
-      buyerId: raw.buyer_id,
-      sellerId: raw.seller_id,
-      role,
-      counterpartyName: formatPublicIdentity(profiles.get(counterpartyId)),
-      listingSnapshot: {
-        title: raw.listing_snapshot.title,
-        photoDataUrl: listingPhotos(raw.listing_snapshot)[0] ?? null,
-        priceIdr: raw.listing_snapshot.price_idr,
-        category: raw.listing_snapshot.category,
-        condition: raw.listing_snapshot.condition,
-      },
-      paymentMethod: isValidPaymentMethod(raw.payment_method) ? raw.payment_method : "qris",
-      escrowStatus: (raw.escrow_status ?? "held") as EscrowStatus,
-      status: normalizeOrderStatus(raw.status),
-      handoverPoint: isValidMapPoint(raw.handover_point) ? raw.handover_point : null,
-      handoverAddress:
-        typeof raw.handover_address === "string" ? raw.handover_address : null,
-      handoverLandmark:
-        typeof raw.handover_landmark === "string" ? raw.handover_landmark : null,
-      handoverDate: raw.handover_start_ms ? wibDate(raw.handover_start_ms) : null,
-      handoverTime: typeof raw.handover_time === "string" ? raw.handover_time : null,
-      acceptedAtMs: raw.accepted_at?.toMillis?.() ?? null,
-      completedAtMs: raw.completed_at?.toMillis?.() ?? null,
-      buyerSatisfied: Boolean(raw.buyer_satisfied),
-      cancelledByBuyerBlock: raw.cancellation_reason === "buyer_contact_block",
-      ...(role === "buyer" && raw.strike_expires_ms ? { strikeExpiresMs: raw.strike_expires_ms } : {}),
-      disputeReason: typeof raw.dispute_reason === "string" ? raw.dispute_reason : null,
-      disputeNote: typeof raw.dispute_note === "string" ? raw.dispute_note : null,
-      disputePhotoUrl: isValidListingPhotoDataUrl(raw.dispute_photo_url)
-        ? raw.dispute_photo_url
-        : null,
-      disputedAtMs: raw.disputed_at?.toMillis?.() ?? null,
-      resolvedAtMs: raw.resolved_at?.toMillis?.() ?? null,
-      createdAtMs: raw.created_at?.toMillis?.() ?? Date.now(),
-    }));
+    const orders: MarketplaceOrderItem[] = rawEntries.map(({ id, role, raw, counterpartyId }) => {
+      const disputePhotoIds = Array.isArray(raw.dispute_photo_ids)
+        ? raw.dispute_photo_ids.filter((photoId): photoId is string => isPhotoId(photoId))
+        : [];
+      const rawUrls = Array.isArray(raw.dispute_photo_urls)
+        ? raw.dispute_photo_urls.filter(
+            (url): url is string =>
+              typeof url === "string" &&
+              (url.startsWith("/api/photos?id=") || isValidListingPhotoDataUrl(url)),
+          )
+        : [];
+      const fallbackLegacy = isValidListingPhotoDataUrl(raw.dispute_photo_url)
+        ? [raw.dispute_photo_url]
+        : [];
+      const disputePhotoUrls = Array.from(
+        new Set([...disputePhotoIds.map(photoUrl), ...rawUrls, ...fallbackLegacy]),
+      ).slice(0, 5);
+
+      return {
+        id,
+        listingId: raw.listing_id,
+        buyerId: raw.buyer_id,
+        sellerId: raw.seller_id,
+        role,
+        counterpartyName: formatPublicIdentity(profiles.get(counterpartyId)),
+        listingSnapshot: {
+          title: raw.listing_snapshot.title,
+          photoDataUrl: listingPhotos(raw.listing_snapshot)[0] ?? null,
+          priceIdr: raw.listing_snapshot.price_idr,
+          category: raw.listing_snapshot.category,
+          condition: raw.listing_snapshot.condition,
+        },
+        paymentMethod: isValidPaymentMethod(raw.payment_method) ? raw.payment_method : "qris",
+        paymentId: typeof raw.payment_id === "string" ? raw.payment_id : null,
+        midtransOrderId:
+          typeof raw.midtrans_order_id === "string" ? raw.midtrans_order_id : null,
+        paymentVerifiedAtMs: raw.payment_verified_at?.toMillis?.() ?? null,
+        settlementHistory: Array.isArray(raw.settlement_history)
+          ? raw.settlement_history
+          : [],
+        escrowStatus: (raw.escrow_status ?? "held") as EscrowStatus,
+        status: normalizeOrderStatus(raw.status),
+        safetyHold: Boolean(raw.safety_hold),
+        safetyReportId:
+          typeof raw.safety_report_id === "string" ? raw.safety_report_id : null,
+        handoverPoint: isValidMapPoint(raw.handover_point) ? raw.handover_point : null,
+        handoverAddress:
+          typeof raw.handover_address === "string" ? raw.handover_address : null,
+        handoverLandmark:
+          typeof raw.handover_landmark === "string" ? raw.handover_landmark : null,
+        handoverDate: raw.handover_start_ms ? wibDate(raw.handover_start_ms) : null,
+        handoverTime: typeof raw.handover_time === "string" ? raw.handover_time : null,
+        acceptedAtMs: raw.accepted_at?.toMillis?.() ?? null,
+        completedAtMs: raw.completed_at?.toMillis?.() ?? null,
+        buyerSatisfied: Boolean(raw.buyer_satisfied),
+        cancelledByBuyerBlock: raw.cancellation_reason === "buyer_contact_block",
+        ...(role === "buyer" && raw.strike_expires_ms
+          ? { strikeExpiresMs: raw.strike_expires_ms }
+          : {}),
+        disputeReason: typeof raw.dispute_reason === "string" ? raw.dispute_reason : null,
+        disputeNote: typeof raw.dispute_note === "string" ? raw.dispute_note : null,
+        disputePhotoUrl: disputePhotoUrls[0] ?? null,
+        disputePhotoUrls,
+        disputePhotoIds,
+        disputeResolutionDecision:
+          raw.dispute_resolution_decision === "refund_buyer" ||
+          raw.dispute_resolution_decision === "release_seller"
+            ? raw.dispute_resolution_decision
+            : null,
+        disputeResolutionReason:
+          typeof raw.dispute_resolution_reason === "string"
+            ? raw.dispute_resolution_reason
+            : null,
+        disputedAtMs: raw.disputed_at?.toMillis?.() ?? null,
+        resolvedAtMs: raw.resolved_at?.toMillis?.() ?? null,
+        createdAtMs: raw.created_at?.toMillis?.() ?? Date.now(),
+      };
+    });
 
     orders.sort((a, b) => b.createdAtMs - a.createdAtMs);
     return orders;

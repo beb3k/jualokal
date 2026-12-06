@@ -6,7 +6,11 @@ import { join } from "node:path";
 import { v2 as cloudinary } from "cloudinary";
 import sharp from "sharp";
 import { getSessionUser } from "./session.server";
-import { getAdminFirestore, marketplaceOrdersCollection } from "./firebase.server";
+import {
+  getAdminFirestore,
+  marketplaceOrdersCollection,
+  memberProfileRef,
+} from "./firebase.server";
 import { useFirebaseEmulators } from "./firebase-config";
 import {
   isPhotoId,
@@ -177,7 +181,21 @@ export async function handlePhotoRequest(request: Request): Promise<Response> {
     if (!photo) throw new PhotoError(404, "Photo not found.");
     const blockedListing = photo.state === "listing" && photo.owner !== user.id &&
       (await contactBlockRef(user.id, photo.owner).get()).get("active") === true;
-    if (photo.state === "detached" || blockedListing) {
+    if (photo.state === "complaint") {
+      if (photo.owner !== user.id) {
+        const orderSnap =
+          typeof photo.orderId === "string" && photo.orderId
+            ? await marketplaceOrdersCollection().doc(photo.orderId).get()
+            : null;
+        const viewerSnap = await memberProfileRef(user.id).get();
+        const isAdmin =
+          viewerSnap.get("is_admin") === true && viewerSnap.get("is_restricted") !== true;
+        const isParticipant =
+          Boolean(orderSnap?.exists) &&
+          (orderSnap?.get("buyer_id") === user.id || orderSnap?.get("seller_id") === user.id);
+        if (!isParticipant && !isAdmin) throw new PhotoError(404, "Photo not found.");
+      }
+    } else if (photo.state === "detached" || blockedListing) {
       // Order participants retain their original receipt photo.
       const orders = await marketplaceOrdersCollection().where("listing_id", "==", photo.listingId).get();
       const inOwnOrder = orders.docs.some(order =>
