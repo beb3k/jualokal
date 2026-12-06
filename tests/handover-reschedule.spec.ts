@@ -31,10 +31,23 @@ async function stubExternalMapRequests(page: Page) {
 }
 
 async function openOrders(page: Page) {
-  await page.goto("/dashboard?mode=orders", { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("heading", { name: /^Orders \(/ })).toBeVisible({
-    timeout: 15_000,
-  });
+  await page.goto("/dashboard", { waitUntil: "load" });
+  const ordersBtn = page.getByRole("button", { name: /^Orders/ });
+  if (!(await ordersBtn.isVisible().catch(() => false))) {
+    await page.waitForTimeout(1000);
+    if (!(await ordersBtn.isVisible().catch(() => false))) {
+      await page.reload({ waitUntil: "load" });
+    }
+  }
+  await expect(ordersBtn).toBeVisible({ timeout: 15_000 });
+  await expect(async () => {
+    if (await ordersBtn.isVisible()) {
+      await ordersBtn.click();
+    }
+    await expect(page.getByRole("heading", { name: /^Orders \(/ })).toBeVisible({
+      timeout: 2000,
+    });
+  }).toPass({ timeout: 15_000 });
 }
 
 test("order reschedule and predefined chat share the exact strictly-over-12-hour cutoff", () => {
