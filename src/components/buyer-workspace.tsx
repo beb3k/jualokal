@@ -200,6 +200,7 @@ export function BuyerWorkspace({
         return;
       }
       setSnapSession(result.session);
+      setPaymentMethod(result.session.paymentMethod);
       setSnapNotice(
         "Sesi Midtrans Snap Sandbox dibuat. Status masih pending hingga verifikasi server-side.",
       );

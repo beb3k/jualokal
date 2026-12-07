@@ -337,6 +337,14 @@ export function paymentSessionsCollection() {
   return getAdminFirestore().collection(PAYMENT_SESSIONS);
 }
 
+export function pendingPaymentsForHold(listingId: string, buyerId: string, holdUntil: number) {
+  return paymentSessionsCollection()
+    .where("listing_id", "==", listingId)
+    .where("buyer_id", "==", buyerId)
+    .where("hold_until_ms", "==", holdUntil)
+    .where("status", "==", "pending");
+}
+
 export function paymentSessionRef(paymentId: string) {
   return paymentSessionsCollection().doc(paymentId);
 }

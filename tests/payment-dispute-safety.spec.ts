@@ -70,6 +70,82 @@ async function signInAdminPage(page: Page, email: string) {
   await expect(page).toHaveURL(/\/dashboard$/, { timeout: 15_000 });
 }
 
+test("leaving checkout keeps the original hold while payment is pending", async ({
+  browser,
+  context,
+  page,
+  baseURL,
+}) => {
+  const buyer = await signIn(context);
+  const otherContext = await browser.newContext({ baseURL });
+  try {
+    await signIn(otherContext);
+    const seller = await browser.newContext();
+    let sellerId: string;
+    try {
+      sellerId = (await signIn(seller)).uid;
+    } finally {
+      await seller.close();
+    }
+    const listing = buyer.db.collection("listings").doc();
+    await listing.set({
+      seller_id: sellerId,
+      title: "Pending checkout hold",
+      price_idr: 90000,
+      revision: 0,
+      status: "active",
+    });
+    const target = { listingId: listing.id, revision: 0 };
+    const otherPage = await otherContext.newPage();
+    await Promise.all([page.goto("/dashboard"), otherPage.goto("/dashboard")]);
+
+    // A buyer can still leave an unpaid checkout before starting a payment.
+    const unusedHold = await callServer<number>(otherPage, "buyer", "startListingHold", target);
+    await callServer(otherPage, "buyer", "cancelListingHold", { listingId: listing.id, until: unusedHold });
+
+    const until = await callServer<number>(page, "buyer", "startListingHold", target);
+    const beginPayment = (paymentMethod: string) =>
+      callServer<{ ok: boolean; session: { paymentId: string; paymentMethod: string } }>(
+        page, "payments", "createSnapPaymentSession",
+        { listingId: listing.id, paymentMethod, holdUntil: until },
+      );
+    const [payment, concurrent] = await Promise.all([beginPayment("qris"), beginPayment("qris")]);
+    expect(payment.ok).toBe(true);
+    expect(concurrent.session.paymentId).toBe(payment.session.paymentId);
+    await callServer(page, "payments", "recordSnapBrowserReturn", {
+      paymentId: payment.session.paymentId, reportedStatus: "settlement",
+    });
+    // Orders navigation calls this server action when checkout unmounts.
+    await callServer(page, "buyer", "cancelListingHold", { listingId: listing.id, until });
+    await expect(callServer(otherPage, "buyer", "startListingHold", target)).rejects.toThrow(
+      "Another buyer is checking out.",
+    );
+    expect(await callServer(page, "buyer", "startListingHold", target)).toBe(until);
+    expect((await beginPayment("virtual_account")).session).toMatchObject({
+      paymentId: payment.session.paymentId, paymentMethod: "qris",
+    });
+
+    // Older revisions could create more than one pending attempt for the same hold.
+    const sessions = buyer.db.collection("payment_sessions");
+    const original = await sessions.doc(payment.session.paymentId).get();
+    const legacy = sessions.doc();
+    await legacy.set({ ...original.data(), payment_id: legacy.id });
+    await callServer(page, "payments", "verifySnapPayment", {
+      paymentId: legacy.id, simulatedOutcome: "expire",
+    });
+    await expect(callServer(otherPage, "buyer", "startListingHold", target)).rejects.toThrow(
+      "Another buyer is checking out.",
+    );
+
+    await callServer(page, "payments", "verifySnapPayment", {
+      paymentId: payment.session.paymentId, simulatedOutcome: "expire",
+    });
+    expect(await callServer<number>(otherPage, "buyer", "startListingHold", target)).toBeGreaterThan(Date.now());
+  } finally {
+    await otherContext.close();
+  }
+});
+
 test("payment-domain classifies on-time, exact boundary, late, expired, denied, and cancelled Snap outcomes", () => {
   expect(
     classifySnapVerificationTiming({
@@ -174,12 +250,24 @@ test("G3-1 & G3-2: Midtrans Snap Sandbox enforces server-side verification acros
     await expect(snapSection).toContainText("Paid server-side: Belum");
     await expect(snapSection).toContainText("Menunggu Verifikasi Server-Side");
 
+    const orderId = await snapSection.getByText(/^JLK-SNAP-/).innerText();
+    await buyerPage.getByRole("button", { name: /^Orders/ }).click();
+    await buyerPage.getByRole("button", { name: "Riwayat Snap" }).click();
+    await expect(buyerPage.getByRole("region", { name: "Midtrans Snap Settlement History" })).toContainText(orderId);
+    await buyerPage.goto("/dashboard?mode=buy");
+    await buyerPage.getByRole("button").filter({ hasText: listingTitle }).click();
+    await buyerPage.getByRole("button", { name: "Buy now" }).click();
+    await buyerPage.getByRole("button", { name: "Bayar via Midtrans Snap Sandbox" }).click();
+    await expect(snapSection).toContainText(orderId);
+    await expect(buyerPage.getByLabel(/Virtual Account/)).toBeChecked();
+
     // 2. Simulate expiry -> hold is released, no order created.
     await buyerPage
       .getByText("Simulasi Edge Case Midtrans Sandbox (Late / Expiry)")
       .click();
     await buyerPage.getByRole("button", { name: "Simulasi Pembayaran Expired" }).click();
-    await expect(buyerPage.getByRole("alert")).toContainText("kedaluwarsa");
+    const checkoutAlert = buyerPage.getByRole("region", { name: "Checkout Escrow" }).getByRole("alert");
+    await expect(checkoutAlert).toContainText("kedaluwarsa");
     await expect(
       (await seller.db.collection("orders").where("listing_id", "==", listingRef.id).get()).empty,
     ).toBe(true);
@@ -196,7 +284,7 @@ test("G3-1 & G3-2: Midtrans Snap Sandbox enforces server-side verification acros
     await buyerPage
       .getByRole("button", { name: "Simulasi Late Settlement (Setelah Expiry)" })
       .click();
-    await expect(buyerPage.getByRole("alert")).toContainText("terlambat");
+    await expect(checkoutAlert).toContainText("terlambat");
     await expect(
       (await seller.db.collection("orders").where("listing_id", "==", listingRef.id).get()).empty,
     ).toBe(true);

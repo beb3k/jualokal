@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createServerFn } from "@tanstack/react-start";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 
@@ -32,6 +32,7 @@ import {
   memberProfileRef,
   paymentSessionRef,
   paymentSessionsCollection,
+  pendingPaymentsForHold,
   resolveMemberTier,
   sellerListingsCollection,
   type MarketplaceOrderDocument,
@@ -257,7 +258,17 @@ export const createSnapPaymentSession = createServerFn({ method: "POST" })
             throw new Error("Barang ini sedang tidak tersedia.");
           }
 
-          const paymentId = `pay_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
+          // Concurrent requests for the same hold must read and create the same document.
+          const holdKey = JSON.stringify([listingRef.id, user.id, data.holdUntil]);
+          const paymentId = "pay_" + createHash("sha256").update(holdKey).digest("hex");
+          const payRef = paymentSessionRef(paymentId);
+          const existing = await tx.get(payRef);
+          if (existing.exists) return toSnapSessionView(existing.data() as PaymentSessionDocument);
+
+          // Earlier sessions have random IDs. Resume one if this hold already has a payment.
+          const older = await tx.get(pendingPaymentsForHold(listingRef.id, user.id, data.holdUntil).limit(1));
+          if (!older.empty) return toSnapSessionView(older.docs[0].data() as PaymentSessionDocument);
+
           const midtransOrderId = `JLK-SNAP-${nowMs}-${randomUUID().slice(0, 6).toUpperCase()}`;
           const snapToken = `snap_sandbox_${randomUUID().replace(/-/g, "").slice(0, 24)}`;
           const snapRedirectUrl = `/dashboard?mode=buy&snap_return=1&payment_id=${paymentId}&transaction_status=settlement`;
@@ -299,7 +310,7 @@ export const createSnapPaymentSession = createServerFn({ method: "POST" })
             updated_at: Timestamp.fromMillis(nowMs),
           };
 
-          tx.create(paymentSessionRef(paymentId), docData);
+          tx.create(payRef, docData);
           return toSnapSessionView(docData);
         });
 
@@ -484,7 +495,11 @@ export const verifySnapPayment = createServerFn({ method: "POST" })
               tx.get(ordersCol.where("buyer_id", "==", raw.buyer_id)),
             ]);
 
-          const releaseHoldIfOwned = () => {
+          const releaseHoldIfOwned = async () => {
+            const pending = await tx.get(
+              pendingPaymentsForHold(raw.listing_id, raw.buyer_id, raw.hold_until_ms).limit(2),
+            );
+            if (pending.docs.some(doc => doc.id !== payRef.id)) return;
             if (
               listingSnap.exists &&
               listingSnap.get("hold_buyer_id") === raw.buyer_id &&
@@ -508,16 +523,16 @@ export const verifySnapPayment = createServerFn({ method: "POST" })
           };
 
           if (timing.kind !== "on_time") {
-            releaseHoldIfOwned();
+            await releaseHoldIfOwned();
             const noteByKind: Record<Exclude<typeof timing.kind, "on_time">, string> = {
               expired:
-                "Sesi Midtrans Snap Sandbox kedaluwarsa sebelum pembayaran selesai. Checkout Hold dilepas.",
+                "Sesi Midtrans Snap Sandbox kedaluwarsa sebelum pembayaran selesai.",
               late:
                 "Settlement Midtrans diterima terlambat setelah batas Checkout Hold 5 menit berakhir. Pesanan ditolak dan dana disimulasikan dikembalikan.",
               failed:
-                "Transaksi ditolak oleh Midtrans Snap Sandbox (deny). Checkout Hold dilepas.",
+                "Transaksi ditolak oleh Midtrans Snap Sandbox (deny).",
               cancelled:
-                "Transaksi dibatalkan di Midtrans Snap Sandbox (cancel). Checkout Hold dilepas.",
+                "Transaksi dibatalkan di Midtrans Snap Sandbox (cancel).",
             };
             const txStatusByKind: Record<
               Exclude<typeof timing.kind, "on_time">,
@@ -573,7 +588,7 @@ export const verifySnapPayment = createServerFn({ method: "POST" })
             raw.hold_until_ms > effectiveVerifiedAtMs;
 
           if (!holdStillValid) {
-            releaseHoldIfOwned();
+            await releaseHoldIfOwned();
             const lateEntry = buildSettlementEntry({
               status: "late_settlement",
               midtransTransactionStatus: "settlement",

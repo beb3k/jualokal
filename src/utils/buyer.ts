@@ -11,6 +11,7 @@ import {
   isMemberSuspended,
   marketplaceOrdersCollection,
   memberProfileRef,
+  pendingPaymentsForHold,
   resolveMemberTier,
   sellerListingsCollection,
   sellerPrivateProfileRef,
@@ -299,6 +300,9 @@ export const cancelListingHold = createServerFn({ method: "POST" })
     const buyerRef = memberProfileRef(user.id);
     await getAdminFirestore().runTransaction(async tx => {
       const [listing, buyer] = await tx.getAll(ref, buyerRef);
+      const pendingPayment = await tx.get(pendingPaymentsForHold(ref.id, user.id, data.until).limit(1));
+      if (!pendingPayment.empty) return;
+
       if (listing.get("hold_buyer_id") === user.id && listing.get("hold_until_ms") === data.until) {
         tx.update(ref, { hold_buyer_id: FieldValue.delete(), hold_until_ms: FieldValue.delete() });
       }
