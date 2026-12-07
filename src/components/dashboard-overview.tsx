@@ -1,7 +1,10 @@
+import { Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
+  ArrowDownLeft,
   ArrowLeftRight,
   ArrowRight,
+  ArrowUpRight,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -18,6 +21,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 import { isActiveOrderStatus, type MarketplaceOrderItem } from "@/buyer-domain";
+import type { InboxThread } from "@/chat";
 import type { SellerListingItem } from "@/seller-domain";
 import {
   MEMBER_TIER_LIMITS,
@@ -25,7 +29,9 @@ import {
   formatMemberTierLabel,
   type MemberTier,
 } from "@/trust";
+import { getInbox } from "@/utils/chat";
 import type { MemberVerificationRequestSummary } from "@/utils/verification";
+import { useInboxValue } from "./use-inbox-value";
 
 type HandoverFilter = "all" | "buy" | "sell";
 
@@ -317,7 +323,13 @@ export function DashboardOverview({
 }: DashboardOverviewProps) {
   const [handoverFilter, setHandoverFilter] = useState<HandoverFilter>("all");
   const [identitySlide, setIdentitySlide] = useState<0 | 1 | 2>(0);
+  const [slideDirection, setSlideDirection] = useState<"next" | "prev">("next");
   const [verifyModalOpen, setVerifyModalOpen] = useState(false);
+  const {
+    value: inboxThreads,
+    error: inboxError,
+    retry: retryInbox,
+  } = useInboxValue(getInbox);
 
   const tierLabel = formatMemberTierLabel(currentMemberTier);
   const initials = getInitials(publicIdentity);
@@ -337,8 +349,21 @@ export function DashboardOverview({
     (item) => item.status === "active" || item.status === "reserved",
   ).length;
 
-  const totalUsedCapacity = activeBuyerOrderCount + activeSellerListingCount;
-  const totalCapacityLimit = currentPurchaseLimit + currentListingLimit;
+  const incomingThreads: InboxThread[] = (inboxThreads ?? []).filter(
+    (thread) =>
+      thread.lastMessageDirection === "incoming" ||
+      (thread.lastMessageDirection == null && thread.unread),
+  );
+  const outgoingThreads: InboxThread[] = (inboxThreads ?? []).filter(
+    (thread) => thread.lastMessageDirection === "outgoing",
+  );
+
+  const totalUsedCapacity = sellerActivated
+    ? activeBuyerOrderCount + activeSellerListingCount
+    : activeBuyerOrderCount;
+  const totalCapacityLimit = sellerActivated
+    ? currentPurchaseLimit + currentListingLimit
+    : currentPurchaseLimit;
   const filledBars =
     totalCapacityLimit > 0
       ? Math.min(
@@ -467,15 +492,17 @@ export function DashboardOverview({
             </div>
 
             <div className="jl-hero-footer">
-              <div className="jl-hero-trust-note">
-                <span aria-hidden="true" className="jl-hero-trust-icon">
-                  <Lock className="size-5" />
-                </span>
-                <div>
-                  <strong>Home Anchor private</strong>
-                  <span>In-person handovers · Escrow protected</span>
+              {sellerActivated ? (
+                <div className="jl-hero-trust-note">
+                  <span aria-hidden="true" className="jl-hero-trust-icon">
+                    <Lock className="size-5" />
+                  </span>
+                  <div>
+                    <strong>Home Anchor private</strong>
+                    <span>In-person handovers · Escrow protected</span>
+                  </div>
                 </div>
-              </div>
+              ) : null}
 
               <div className="jl-hero-cta-group">
                 {sellerActivated ? (
@@ -574,7 +601,7 @@ export function DashboardOverview({
                 ))}
               </div>
 
-              <div className="jl-giant-metric">
+              <div className="jl-giant-metric" key={handoverFilter}>
                 <strong>{displayedHandoverMetric.value}</strong>
                 <span>{displayedHandoverMetric.unit}</span>
               </div>
@@ -600,56 +627,156 @@ export function DashboardOverview({
               </div>
             </div>
 
-            {identitySlide === 0 ? (
-              <>
-                <span className="jl-dark-tag">
-                  <UserCheck aria-hidden="true" className="size-3.5" />
-                  <span>Trust Summary</span>
-                </span>
-                <section aria-label="Trust Summary" className="jl-trust-grid">
-                  <article className="jl-trust-cell">
-                    <small>Identity</small>
-                    <strong>{currentIdentityVerified ? "Verified" : "Not verified"}</strong>
-                  </article>
-                  <article className="jl-trust-cell">
-                    <small>Handovers</small>
-                    <strong>{currentHandoverCount} successful handovers</strong>
-                  </article>
-                  <article className="jl-trust-cell">
-                    <small>Partners</small>
-                    <strong>{currentPartnerCount} different partners</strong>
-                  </article>
-                  <article className="jl-trust-cell">
-                    <small>Member Tier</small>
-                    <strong>{tierLabel}</strong>
-                  </article>
+            <div
+              className={`jl-slide-stage jl-slide-stage--${slideDirection}`}
+              key={identitySlide}
+            >
+              {identitySlide === 0 ? (
+                <>
+                  <span className="jl-dark-tag">
+                    <UserCheck aria-hidden="true" className="size-3.5" />
+                    <span>Trust Summary</span>
+                  </span>
+                  <section aria-label="Trust Summary" className="jl-trust-grid">
+                    <article className="jl-trust-cell">
+                      <small>Identity</small>
+                      <strong>{currentIdentityVerified ? "Verified" : "Not verified"}</strong>
+                    </article>
+                    <article className="jl-trust-cell">
+                      <small>Handovers</small>
+                      <strong>{currentHandoverCount} successful handovers</strong>
+                    </article>
+                    <article className="jl-trust-cell">
+                      <small>Partners</small>
+                      <strong>{currentPartnerCount} different partners</strong>
+                    </article>
+                    <article className="jl-trust-cell">
+                      <small>Member Tier</small>
+                      <strong>{tierLabel}</strong>
+                    </article>
+                  </section>
+                </>
+              ) : identitySlide === 1 ? (
+                <section aria-label="Incoming messages" className="jl-msg-slide">
+                  <div className="jl-msg-slide-head">
+                    <span className="jl-dark-tag">
+                      <ArrowDownLeft aria-hidden="true" className="size-3.5" />
+                      <span>Incoming messages</span>
+                      <span className="jl-tag-count">{incomingThreads.length}</span>
+                    </span>
+                    <Link
+                      className="jl-msg-open-link"
+                      search={{ mode: "messages" }}
+                      to="/dashboard"
+                    >
+                      Open inbox
+                    </Link>
+                  </div>
+
+                  {inboxError ? (
+                    <div className="jl-msg-empty" role="alert">
+                      <p>{inboxError}</p>
+                      <button
+                        className="jl-verify-strip-btn"
+                        onClick={retryInbox}
+                        type="button"
+                      >
+                        Try again
+                      </button>
+                    </div>
+                  ) : inboxThreads === null ? (
+                    <p className="jl-slide-copy" role="status">
+                      Loading incoming messages…
+                    </p>
+                  ) : incomingThreads.length === 0 ? (
+                    <p className="jl-slide-copy">
+                      No incoming messages yet. Replies from nearby members will appear here.
+                    </p>
+                  ) : (
+                    <ul className="jl-msg-list">
+                      {incomingThreads.slice(0, 2).map((thread) => (
+                        <li key={thread.id}>
+                          <Link
+                            className="jl-msg-row"
+                            search={{ mode: "messages" }}
+                            to="/dashboard"
+                          >
+                            <div className="jl-msg-row-top">
+                              <strong>{thread.title}</strong>
+                              {thread.unread ? (
+                                <span aria-label="Unread" className="jl-msg-dot" />
+                              ) : null}
+                            </div>
+                            <span className="jl-msg-meta">{thread.memberName}</span>
+                            <span className="jl-msg-preview">
+                              {thread.preview ?? "Conversation started"}
+                            </span>
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </section>
-              </>
-            ) : identitySlide === 1 ? (
-              <>
-                <span className="jl-dark-tag">
-                  <Lock aria-hidden="true" className="size-3.5" />
-                  <span>Privacy Boundaries</span>
-                </span>
-                <p className="jl-slide-copy">
-                  Public Identity uses only your first name and optional last initial. Your email,
-                  full legal name, private Home Anchor, Tier Progress, verification notes, and
-                  enforcement history stay hidden from other members.
-                </p>
-              </>
-            ) : (
-              <>
-                <span className="jl-dark-tag">
-                  <Handshake aria-hidden="true" className="size-3.5" />
-                  <span>Handover Rules</span>
-                </span>
-                <p className="jl-slide-copy">
-                  Trade portable secondhand items at public Handover Points between 07:00 and 22:00
-                  WIB. Both parties confirm presence within 100 m and verify the item against the
-                  Purchase Snapshot before releasing escrow.
-                </p>
-              </>
-            )}
+              ) : (
+                <section aria-label="Outgoing messages" className="jl-msg-slide">
+                  <div className="jl-msg-slide-head">
+                    <span className="jl-dark-tag">
+                      <ArrowUpRight aria-hidden="true" className="size-3.5" />
+                      <span>Outgoing messages</span>
+                      <span className="jl-tag-count">{outgoingThreads.length}</span>
+                    </span>
+                    <Link
+                      className="jl-msg-open-link"
+                      search={{ mode: "messages" }}
+                      to="/dashboard"
+                    >
+                      Open inbox
+                    </Link>
+                  </div>
+
+                  {inboxError ? (
+                    <div className="jl-msg-empty" role="alert">
+                      <p>{inboxError}</p>
+                      <button
+                        className="jl-verify-strip-btn"
+                        onClick={retryInbox}
+                        type="button"
+                      >
+                        Try again
+                      </button>
+                    </div>
+                  ) : inboxThreads === null ? (
+                    <p className="jl-slide-copy" role="status">
+                      Loading outgoing messages…
+                    </p>
+                  ) : outgoingThreads.length === 0 ? (
+                    <p className="jl-slide-copy">
+                      No outgoing messages yet. Questions or replies you send will appear here.
+                    </p>
+                  ) : (
+                    <ul className="jl-msg-list">
+                      {outgoingThreads.slice(0, 2).map((thread) => (
+                        <li key={thread.id}>
+                          <Link
+                            className="jl-msg-row"
+                            search={{ mode: "messages" }}
+                            to="/dashboard"
+                          >
+                            <div className="jl-msg-row-top">
+                              <strong>{thread.title}</strong>
+                            </div>
+                            <span className="jl-msg-meta">To {thread.memberName}</span>
+                            <span className="jl-msg-preview">
+                              {thread.preview ?? "Message sent"}
+                            </span>
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              )}
+            </div>
 
             <div className="jl-b1-footer">
               <span className="jl-pager-count">
@@ -657,21 +784,23 @@ export function DashboardOverview({
               </span>
               <div className="jl-pager-controls">
                 <button
-                  aria-label="Previous guide slide"
+                  aria-label="Previous card slide"
                   className="jl-dash-pager-btn"
-                  onClick={() =>
-                    setIdentitySlide((current) => ((current + 2) % 3) as 0 | 1 | 2)
-                  }
+                  onClick={() => {
+                    setSlideDirection("prev");
+                    setIdentitySlide((current) => ((current + 2) % 3) as 0 | 1 | 2);
+                  }}
                   type="button"
                 >
                   <ChevronLeft aria-hidden="true" className="size-4" />
                 </button>
                 <button
-                  aria-label="Next guide slide"
+                  aria-label="Next card slide"
                   className="jl-dash-pager-btn"
-                  onClick={() =>
-                    setIdentitySlide((current) => ((current + 1) % 3) as 0 | 1 | 2)
-                  }
+                  onClick={() => {
+                    setSlideDirection("next");
+                    setIdentitySlide((current) => ((current + 1) % 3) as 0 | 1 | 2);
+                  }}
                   type="button"
                 >
                   <ChevronRight aria-hidden="true" className="size-4" />
@@ -724,7 +853,11 @@ export function DashboardOverview({
               </div>
             </div>
 
-            <div className="jl-b2-macros">
+            <div
+              className={`jl-b2-macros${
+                sellerActivated ? " jl-b2-macros--two" : " jl-b2-macros--single"
+              }`}
+            >
               <div>
                 <strong>
                   {activeBuyerOrderCount} / {currentPurchaseLimit}
@@ -734,16 +867,14 @@ export function DashboardOverview({
                   {currentPurchaseLimit === 1 ? "Commitment" : "Commitments"}
                 </span>
               </div>
-              <div>
-                <strong>
-                  {activeSellerListingCount} / {currentListingLimit}
-                </strong>
-                <span>{currentListingLimit} active listings</span>
-              </div>
-              <div>
-                <strong>1 max</strong>
-                <span>5-min Checkout Hold</span>
-              </div>
+              {sellerActivated ? (
+                <div>
+                  <strong>
+                    {activeSellerListingCount} / {currentListingLimit}
+                  </strong>
+                  <span>{currentListingLimit} active listings</span>
+                </div>
+              ) : null}
             </div>
           </section>
 

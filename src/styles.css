@@ -10273,6 +10273,8 @@ textarea:focus-visible,
   --jl-dash-rail-w: 98px;
   --jl-dash-r-lg: 34px;
   --jl-dash-r-md: 30px;
+  --jl-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --jl-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
   display: flex;
   min-height: 100dvh;
@@ -10329,12 +10331,11 @@ textarea:focus-visible,
   font-size: 1.35rem;
   letter-spacing: -0.04em;
   box-shadow: 0 8px 20px rgba(23, 60, 43, 0.22);
-  transition: transform 160ms ease, background-color 160ms ease;
+  transition: transform 150ms var(--jl-ease-out), background-color 150ms ease;
 }
 
-.jl-dash-logo-btn:hover {
-  transform: translateY(-1px);
-  background: var(--jl-dash-forest-mid);
+.jl-dash-logo-btn:active {
+  transform: scale(0.96);
 }
 
 .jl-dash-nav {
@@ -10362,12 +10363,15 @@ textarea:focus-visible,
   background: transparent;
   color: var(--jl-dash-muted);
   text-decoration: none;
-  transition: background-color 160ms ease, color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    transform 140ms var(--jl-ease-out),
+    box-shadow 180ms var(--jl-ease-out);
 }
 
-.jl-rail-btn:hover {
-  background: var(--jl-dash-chip);
-  color: var(--jl-dash-forest);
+.jl-rail-btn:active:not(:disabled) {
+  transform: scale(0.95);
 }
 
 .jl-rail-btn.is-active {
@@ -10423,11 +10427,11 @@ textarea:focus-visible,
   font-size: 0.88rem;
   font-weight: 800;
   letter-spacing: 0.02em;
-  transition: transform 160ms ease;
+  transition: transform 150ms var(--jl-ease-out);
 }
 
-.jl-dash-avatar-btn:hover {
-  transform: scale(1.04);
+.jl-dash-avatar-btn:active {
+  transform: scale(0.95);
 }
 
 /* Mobile-only chrome hidden on desktop */
@@ -10537,12 +10541,11 @@ textarea:focus-visible,
   font-weight: 600;
   text-decoration: none;
   box-shadow: var(--jl-dash-shadow);
-  transition: transform 160ms ease, background-color 160ms ease;
+  transition: transform 150ms var(--jl-ease-out), background-color 150ms ease;
 }
 
-.jl-dash-admin-pill:hover {
-  transform: translateY(-1px);
-  background: var(--jl-dash-chip);
+.jl-dash-admin-pill:active {
+  transform: scale(0.97);
 }
 
 .jl-dash-action-pill {
@@ -10559,12 +10562,11 @@ textarea:focus-visible,
   font-weight: 600;
   letter-spacing: -0.01em;
   box-shadow: 0 10px 26px rgba(20, 28, 24, 0.18);
-  transition: transform 160ms ease, background-color 160ms ease;
+  transition: transform 150ms var(--jl-ease-out), background-color 150ms ease;
 }
 
-.jl-dash-action-pill:hover {
-  transform: translateY(-1px);
-  background: #1d2b24;
+.jl-dash-action-pill:active {
+  transform: scale(0.97);
 }
 
 /* Conditional private enforcement alert banner */
@@ -10728,6 +10730,7 @@ textarea:focus-visible,
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  margin-left: auto;
 }
 
 .jl-hero-primary-cta {
@@ -10743,12 +10746,11 @@ textarea:focus-visible,
   font-size: 0.94rem;
   font-weight: 600;
   box-shadow: 0 12px 28px rgba(10, 20, 15, 0.34);
-  transition: transform 160ms ease, background-color 160ms ease;
+  transition: transform 150ms var(--jl-ease-out), background-color 150ms ease;
 }
 
-.jl-hero-primary-cta:hover {
-  transform: translateY(-1px);
-  background: #1b2621;
+.jl-hero-primary-cta:active {
+  transform: scale(0.97);
 }
 
 .jl-hero-primary-cta:focus-visible,
@@ -10768,6 +10770,7 @@ textarea:focus-visible,
   background: #ffffff;
   color: #121815;
   flex: none;
+  transition: transform 180ms var(--jl-ease-out);
 }
 
 .jl-hero-secondary-cta {
@@ -10783,12 +10786,11 @@ textarea:focus-visible,
   color: #ffffff;
   font-size: 0.9rem;
   font-weight: 600;
-  transition: transform 160ms ease, background-color 160ms ease;
+  transition: transform 150ms var(--jl-ease-out), background-color 150ms ease;
 }
 
-.jl-hero-secondary-cta:hover {
-  transform: translateY(-1px);
-  background: rgba(255, 253, 248, 0.25);
+.jl-hero-secondary-cta:active {
+  transform: scale(0.97);
 }
 
 /* Row A Right — Featured Forest-Green Card */
@@ -10892,11 +10894,14 @@ textarea:focus-visible,
   color: #ffffff;
   font-size: 0.78rem;
   font-weight: 600;
-  transition: background-color 160ms ease, color 160ms ease, transform 160ms ease;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease,
+    transform 140ms var(--jl-ease-out);
 }
 
-.jl-dash-mode-toggle:hover {
-  background: rgba(255, 253, 248, 0.28);
+.jl-dash-mode-toggle:active {
+  transform: scale(0.95);
 }
 
 .jl-dash-mode-toggle[aria-pressed="true"] {
@@ -10911,6 +10916,18 @@ textarea:focus-visible,
   gap: 4px;
   line-height: 0.95;
   font-variant-numeric: tabular-nums;
+  animation: jl-metric-swap 160ms var(--jl-ease-out);
+}
+
+@keyframes jl-metric-swap {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .jl-giant-metric strong {
@@ -11044,6 +11061,152 @@ textarea:focus-visible,
   gap: 8px;
 }
 
+.jl-slide-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.jl-slide-stage--next {
+  animation: jl-slide-in-next 180ms var(--jl-ease-out);
+}
+
+.jl-slide-stage--prev {
+  animation: jl-slide-in-prev 180ms var(--jl-ease-out);
+}
+
+@keyframes jl-slide-in-next {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes jl-slide-in-prev {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.jl-msg-slide {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.jl-msg-slide-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.jl-tag-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 253, 248, 0.2);
+  color: var(--jl-dash-ochre-soft);
+  font-size: 0.7rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.jl-msg-open-link {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--jl-dash-forest);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.jl-msg-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.jl-msg-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 15px;
+  background: #f5f3ec;
+  border: 1px solid rgba(23, 60, 43, 0.07);
+  text-decoration: none;
+  color: inherit;
+  transition: background-color 150ms ease, transform 140ms var(--jl-ease-out);
+}
+
+.jl-msg-row:active {
+  transform: scale(0.98);
+}
+
+.jl-msg-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.jl-msg-row-top strong {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--jl-dash-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jl-msg-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--jl-dash-terracotta);
+  flex: none;
+}
+
+.jl-msg-meta {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--jl-dash-muted);
+}
+
+.jl-msg-preview {
+  font-size: 0.78rem;
+  color: var(--jl-dash-ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jl-msg-empty {
+  display: grid;
+  gap: 8px;
+}
+
+.jl-msg-empty p {
+  margin: 0;
+  font-size: 0.82rem;
+  color: #8f2222;
+}
+
 .jl-dash-pager-btn {
   display: grid;
   place-items: center;
@@ -11053,12 +11216,11 @@ textarea:focus-visible,
   border: 1px solid var(--jl-dash-hair);
   background: var(--jl-dash-surface);
   color: var(--jl-dash-ink);
-  transition: background-color 150ms ease, transform 150ms ease;
+  transition: background-color 150ms ease, transform 140ms var(--jl-ease-out);
 }
 
-.jl-dash-pager-btn:hover {
-  background: var(--jl-dash-chip);
-  transform: translateY(-1px);
+.jl-dash-pager-btn:active {
+  transform: scale(0.94);
 }
 
 /* Row B2 — Tier Progress & Segmented Capacity Card */
@@ -11171,10 +11333,18 @@ textarea:focus-visible,
 
 .jl-b2-macros {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
   padding-top: 10px;
   border-top: 1px solid var(--jl-dash-hair);
+}
+
+.jl-b2-macros--single {
+  grid-template-columns: 1fr;
+}
+
+.jl-b2-macros--two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .jl-b2-macros div {
@@ -11244,12 +11414,11 @@ textarea:focus-visible,
   color: var(--jl-dash-forest);
   font-size: 0.84rem;
   font-weight: 700;
-  transition: background-color 150ms ease, transform 150ms ease;
+  transition: background-color 150ms ease, transform 140ms var(--jl-ease-out);
 }
 
-.jl-b3-orders-btn:hover {
-  background: #dce5d4;
-  transform: translateY(-1px);
+.jl-b3-orders-btn:active {
+  transform: scale(0.97);
 }
 
 .jl-verify-strip {
@@ -11305,11 +11474,102 @@ textarea:focus-visible,
   color: #fffdf8;
   font-size: 0.78rem;
   font-weight: 600;
-  transition: background-color 150ms ease;
+  transition: background-color 150ms ease, transform 140ms var(--jl-ease-out);
 }
 
-.jl-verify-strip-btn:hover {
-  background: var(--jl-dash-forest-mid);
+.jl-verify-strip-btn:active {
+  transform: scale(0.97);
+}
+
+/* Modal & mobile drawer smooth entry via @starting-style (no scale(0)) */
+.jl-dash-shell .dialog-backdrop {
+  opacity: 1;
+  transition: opacity 180ms ease;
+}
+
+@starting-style {
+  .jl-dash-shell .dialog-backdrop {
+    opacity: 0;
+  }
+}
+
+.jl-dash-shell .registration-panel {
+  transform-origin: center;
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity 220ms var(--jl-ease-out),
+    transform 220ms var(--jl-ease-out);
+}
+
+@starting-style {
+  .jl-dash-shell .registration-panel {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+/* Hover feedback gated to fine-pointer devices only */
+@media (hover: hover) and (pointer: fine) {
+  .jl-dash-logo-btn:hover {
+    transform: translateY(-1px);
+    background: var(--jl-dash-forest-mid);
+  }
+
+  .jl-rail-btn:hover:not(.is-active) {
+    background: var(--jl-dash-chip);
+    color: var(--jl-dash-forest);
+  }
+
+  .jl-dash-avatar-btn:hover {
+    transform: scale(1.04);
+  }
+
+  .jl-dash-admin-pill:hover {
+    transform: translateY(-1px);
+    background: var(--jl-dash-chip);
+  }
+
+  .jl-dash-action-pill:hover {
+    transform: translateY(-1px);
+    background: #1d2b24;
+  }
+
+  .jl-hero-primary-cta:hover {
+    transform: translateY(-1px);
+    background: #1b2621;
+  }
+
+  .jl-hero-primary-cta:hover .jl-hero-cta-arrow {
+    transform: translateX(3px);
+  }
+
+  .jl-hero-secondary-cta:hover {
+    transform: translateY(-1px);
+    background: rgba(255, 253, 248, 0.25);
+  }
+
+  .jl-dash-mode-toggle:hover:not([aria-pressed="true"]) {
+    background: rgba(255, 253, 248, 0.28);
+  }
+
+  .jl-dash-pager-btn:hover {
+    background: var(--jl-dash-chip);
+    transform: translateY(-1px);
+  }
+
+  .jl-msg-row:hover {
+    background: #eceae0;
+  }
+
+  .jl-b3-orders-btn:hover {
+    background: #dce5d4;
+    transform: translateY(-1px);
+  }
+
+  .jl-verify-strip-btn:hover {
+    background: var(--jl-dash-forest-mid);
+  }
 }
 
 /* Tablet breakpoint (621px – 1180px): 2-column Vitalis reflow */
@@ -11458,6 +11718,18 @@ textarea:focus-visible,
     box-shadow: 0 20px 50px rgba(16, 36, 27, 0.24);
     display: grid;
     gap: 8px;
+    opacity: 1;
+    transform: translateY(0);
+    transition:
+      transform 280ms var(--jl-ease-drawer),
+      opacity 220ms var(--jl-ease-out);
+  }
+
+  @starting-style {
+    .jl-dash-mobile-drawer {
+      opacity: 0;
+      transform: translateY(100%);
+    }
   }
 
   .jl-dash-mobile-drawer-item {
@@ -11474,6 +11746,11 @@ textarea:focus-visible,
     font-weight: 600;
     text-decoration: none;
     text-align: left;
+    transition: background-color 140ms ease, transform 140ms var(--jl-ease-out);
+  }
+
+  .jl-dash-mobile-drawer-item:active {
+    transform: scale(0.98);
   }
 
   .jl-dash-main {
@@ -11531,7 +11808,15 @@ textarea:focus-visible,
   .jl-dash-shell *,
   .jl-dash-shell *::before,
   .jl-dash-shell *::after {
-    transition: none !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-property: opacity, background-color, color, border-color !important;
+    transition-duration: 140ms !important;
+  }
+
+  .jl-dash-shell .jl-slide-stage--next,
+  .jl-dash-shell .jl-slide-stage--prev,
+  .jl-dash-shell .jl-giant-metric {
     animation: none !important;
   }
 }

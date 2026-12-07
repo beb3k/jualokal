@@ -121,7 +121,12 @@ async function messageSummary(subject: Subject, uid: string) {
     timestamp = latest?.get("created_at")?.toMillis() ?? timestamp;
   }
   const unread = unreadFlag(subject, uid) ?? Boolean(sender && sender !== uid);
-  return { preview: preview ?? null, timestamp, unread };
+  const lastMessageDirection: "incoming" | "outgoing" | null = sender
+    ? sender === uid
+      ? "outgoing"
+      : "incoming"
+    : null;
+  return { preview: preview ?? null, timestamp, unread, lastMessageDirection };
 }
 
 export async function countUnreadConversations() {
@@ -146,7 +151,7 @@ export async function loadInbox(): Promise<InboxThread[]> {
     subjects.map(async (subject) => {
       const { thread, target } = subject;
       const profile = members.get(otherId(subject));
-      const { preview, timestamp, unread } = await messageSummary(subject, uid);
+      const { preview, timestamp, unread, lastMessageDirection } = await messageSummary(subject, uid);
       const showBuyerTier = viewerVerified && subject.sellerId === uid &&
         profile?.get("identity_verification_status") === "simulated_verified" && !profile.get("is_restricted");
       return {
@@ -162,6 +167,7 @@ export async function loadInbox(): Promise<InboxThread[]> {
         preview,
         timestamp,
         unread,
+        lastMessageDirection,
       };
     }),
   );

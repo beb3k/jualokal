@@ -169,7 +169,7 @@ test("Basic Member submits verification, receives private rejection reason, resu
   await expect(trustSummary).toContainText("Verified Member");
   const tierProgress = page.getByRole("region", { name: "Tier Progress" });
   await expect(tierProgress).toContainText("3 active Purchase Commitments");
-  await expect(tierProgress).toContainText("5 active listings");
+  await expect(tierProgress).not.toContainText("active listings");
 });
 
 test("Basic Member with 5 clean partners upgrades straight to Trusted Member upon Admin approval", async ({
@@ -233,7 +233,7 @@ test("Basic Member with 5 clean partners upgrades straight to Trusted Member upo
   await expect(page.getByRole("heading", { name: "Trusted Member" })).toBeVisible();
   const tierProgress = page.getByRole("region", { name: "Tier Progress" });
   await expect(tierProgress).toContainText("5 active Purchase Commitments");
-  await expect(tierProgress).toContainText("10 active listings");
+  await expect(tierProgress).not.toContainText("active listings");
 });
 
 test("non-admins are denied access to Admin review route and direct verification_requests access", async ({

@@ -203,8 +203,10 @@ test("email sign-up completes Public Identity setup, discards full last name, an
 
   const tierProgress = main.getByRole("region", { name: "Tier Progress" });
   await expect(tierProgress).toContainText("1 active Purchase Commitment");
-  await expect(tierProgress).toContainText("2 active listings");
+  await expect(tierProgress).not.toContainText("active listings");
+  await expect(tierProgress).not.toContainText("Checkout Hold");
   await expect(tierProgress).toContainText("0 of 5 different partners");
+  await expect(main).not.toContainText("Home Anchor private");
   await expect(main).not.toContainText(/simulated/i);
 
   // Persists across reload without re-prompting for Public Identity.

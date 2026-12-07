@@ -147,8 +147,8 @@ test("all four seeded starter accounts sign in via /login into their exact tier,
   await expect(page.getByRole("region", { name: "Tier Progress" })).toContainText(
     "1 active Purchase Commitment",
   );
-  await expect(page.getByRole("region", { name: "Tier Progress" })).toContainText(
-    "2 active listings",
+  await expect(page.getByRole("region", { name: "Tier Progress" })).not.toContainText(
+    "active listings",
   );
   await expect(page.getByRole("button", { name: "Activate selling" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Admin Console" })).toHaveCount(0);
@@ -161,8 +161,8 @@ test("all four seeded starter accounts sign in via /login into their exact tier,
   await expect(page.getByRole("region", { name: "Tier Progress" })).toContainText(
     "3 active Purchase Commitments",
   );
-  await expect(page.getByRole("region", { name: "Tier Progress" })).toContainText(
-    "5 active listings",
+  await expect(page.getByRole("region", { name: "Tier Progress" })).not.toContainText(
+    "active listings",
   );
   await expect(page.getByRole("region", { name: "Trust Summary" })).toContainText("Verified");
   await expect(page.getByRole("button", { name: "Activate selling" })).toBeVisible();
