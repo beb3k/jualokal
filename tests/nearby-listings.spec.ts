@@ -111,7 +111,16 @@ test("Basic Members discover listings by private anchor with one location reques
         ),
       }),
     );
-    await page.goto("/dashboard");
+    await page.route("https://server.arcgisonline.com/**", (route) =>
+      route.fulfill({
+        contentType: "image/png",
+        body: Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+          "base64",
+        ),
+      }),
+    );
+    await page.goto("/dashboard", { waitUntil: "networkidle" });
     await page.getByRole("button", { name: "Browse nearby listings (10 km)" }).click();
     await expect(
       page.getByRole("alert").filter({ hasText: "Location permission was denied" }),
@@ -171,18 +180,9 @@ test("Basic Members discover listings by private anchor with one location reques
       expect(payload).not.toContain(String(value));
     const map = page.getByRole("region", { name: "Nearby sellers map" });
     const pin = map.getByRole("button", { name: "Seller Nearby S, 2 active listings, Under 1 km" });
-    const supportsMap = await page.evaluate(
-      () => !!document.createElement("canvas").getContext("webgl2"),
-    );
-    if (supportsMap) {
-      await expect(pin).toBeVisible();
-      await map.locator("canvas").click({ position: { x: 15, y: 15 } });
-      await pin.click();
-    } else {
-      await expect(map.getByRole("button", { name: "Retry map" })).toBeVisible();
-      await cards.first().click();
-      await page.getByRole("button", { name: "Nearby S", exact: true }).click();
-    }
+    await expect(pin).toBeVisible();
+    await map.locator("canvas").click({ position: { x: 15, y: 15 } });
+    await pin.click();
     await expect(page.getByRole("region", { name: "Seller listings" }).locator("h3")).toHaveText(
       titles.slice(0, 2),
     );

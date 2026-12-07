@@ -369,13 +369,15 @@ export function BuyerWorkspace({
       </header>
 
       <main aria-label="Buyer Discovery Workspace" className="seller-workspace-main">
-        {searchCenter && <BuyerDiscoveryMap
+        <BuyerDiscoveryMap
+          locating={browsingLocation.locating}
+          onRequestLocation={browsingLocation.refresh}
           onSelectSeller={handleSelectSeller}
           searchCenter={searchCenter}
           selectedSellerId={selectedSellerId}
           sellerGroups={sellerGroups}
           totalListingsCount={listings.length}
-        />}
+        />
 
         <div className="seller-workspace-panel">
           {panelView === "browse" ? (

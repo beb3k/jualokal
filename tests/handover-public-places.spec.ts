@@ -40,6 +40,9 @@ async function stubMapTilesAndGeocoder(page: Page) {
   await page.route("https://tile.openstreetmap.org/**", (route) =>
     route.fulfill({ contentType: "image/png", body: ONE_PIXEL_PNG }),
   );
+  await page.route("https://server.arcgisonline.com/**", (route) =>
+    route.fulfill({ contentType: "image/png", body: ONE_PIXEL_PNG }),
+  );
   await page.route("https://nominatim.openstreetmap.org/reverse**", (route) =>
     route.fulfill({
       contentType: "application/json",

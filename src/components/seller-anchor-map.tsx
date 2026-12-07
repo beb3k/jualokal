@@ -1,72 +1,11 @@
-import { useEffect, useRef, useState } from "react";
 import { LocateFixed, MapPin, Search } from "lucide-react";
-import "maplibre-gl/dist/maplibre-gl.css";
-import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
-import type {
-  GeoJSONSource,
-  Map as MapLibreMap,
-  Marker as MapLibreMarker,
-  StyleSpecification,
-} from "maplibre-gl";
-import type { FeatureCollection } from "geojson";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import { circleRing, type MapPoint } from "@/map-points";
+import { JualokalMap, type JualokalMapMarker } from "@/components/jualokal-map";
+import { JAKARTA_CENTER } from "@/lib/map-engine";
+import type { MapPoint } from "@/map-points";
 
-const DEFAULT_CENTER: MapPoint = { lat: -6.9175, lng: 107.6191 };
 const PRIVACY_ZONE_RADIUS_KM = 1;
-const PRIVACY_ZONE_SOURCE_ID = "seller-privacy-zone-1km";
-const PRIVACY_ZONE_FILL_ID = "seller-privacy-zone-1km-fill";
-const PRIVACY_ZONE_LINE_ID = "seller-privacy-zone-1km-line";
-
-const OSM_RASTER_STYLE: StyleSpecification = {
-  version: 8,
-  sources: {
-    osm: {
-      type: "raster",
-      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
-      tileSize: 256,
-      attribution: "© OpenStreetMap contributors",
-      maxzoom: 19,
-    },
-  },
-  layers: [
-    {
-      id: "osm-tiles",
-      type: "raster",
-      source: "osm",
-    },
-  ],
-};
-
-function createPrivacyZoneGeoJson(center: MapPoint | null): FeatureCollection {
-  if (!center) {
-    return { type: "FeatureCollection", features: [] };
-  }
-  const ring = circleRing(center, PRIVACY_ZONE_RADIUS_KM, 96).map(
-    (point) => [point.lng, point.lat] as [number, number],
-  );
-  return {
-    type: "FeatureCollection",
-    features: [
-      {
-        type: "Feature",
-        properties: {},
-        geometry: {
-          type: "Polygon",
-          coordinates: [ring],
-        },
-      },
-    ],
-  };
-}
-
-function createHomeAnchorPinElement() {
-  const el = document.createElement("div");
-  el.className = "seller-anchor-pin seller-anchor-pin-home";
-  el.setAttribute("aria-label", "Private Home Anchor pin");
-  el.innerHTML = `<span class="seller-anchor-pin-dot"></span><span class="seller-anchor-pin-label">Home Anchor</span>`;
-  return el;
-}
 
 type SellerAnchorMapProps = {
   homeAnchor: MapPoint | null;
@@ -123,8 +62,18 @@ export function SellerAnchorMap({
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [resultsOpen, setResultsOpen] = useState(false);
+  const [geoError, setGeoError] = useState<string | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [flyToTarget, setFlyToTarget] = useState<{
+    point: MapPoint;
+    zoom?: number;
+    seq: number;
+  } | null>(null);
+
   const searchAbortRef = useRef<AbortController | null>(null);
   const skipNextSearchRef = useRef(false);
+  const onPickRef = useRef(onPickLocation);
+  onPickRef.current = onPickLocation;
 
   useEffect(() => {
     if (skipNextSearchRef.current) {
@@ -175,251 +124,142 @@ export function SellerAnchorMap({
     setSearchResults([]);
     setResultsOpen(false);
     setSearchError(null);
-    mapRef.current?.flyTo({ center: [result.point.lng, result.point.lat], zoom: 16 });
+    setFlyToTarget((prev) => ({ point: result.point, zoom: 16, seq: (prev?.seq ?? 0) + 1 }));
     onSearchSelect(result.point, result.label);
   }
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<MapLibreMap | null>(null);
-  const maplibreRef = useRef<typeof import("maplibre-gl") | null>(null);
-  const homeMarkerRef = useRef<MapLibreMarker | null>(null);
-  const onPickRef = useRef(onPickLocation);
-  onPickRef.current = onPickLocation;
-
-  const [mapReady, setMapReady] = useState(false);
-  const [mapError, setMapError] = useState<string | null>(null);
-  const [locating, setLocating] = useState(false);
-
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
-    let cancelled = false;
-    let map: MapLibreMap | null = null;
-    let resizeObserver: ResizeObserver | null = null;
-
-    async function initMap() {
-      try {
-        const maplibre = await import("maplibre-gl");
-        if (cancelled || !container) return;
-        maplibreRef.current = maplibre;
-        maplibre.setWorkerUrl(maplibreWorkerUrl);
-
-        const initial = homeAnchor ?? DEFAULT_CENTER;
-        map = new maplibre.Map({
-          container,
-          style: OSM_RASTER_STYLE,
-          center: [initial.lng, initial.lat],
-          zoom: homeAnchor ? 14 : 13,
-          minZoom: 5,
-          maxZoom: 18,
-          dragRotate: false,
-          pitchWithRotate: false,
-          touchPitch: false,
-        });
-        mapRef.current = map;
-
-        map.addControl(
-          new maplibre.NavigationControl({ showCompass: false }),
-          "top-right",
-        );
-
-        map.on("load", () => {
-          if (cancelled || !map) return;
-          if (!map.getSource(PRIVACY_ZONE_SOURCE_ID)) {
-            map.addSource(PRIVACY_ZONE_SOURCE_ID, {
-              type: "geojson",
-              data: createPrivacyZoneGeoJson(homeAnchor),
-            });
-            map.addLayer({
-              id: PRIVACY_ZONE_FILL_ID,
-              type: "fill",
-              source: PRIVACY_ZONE_SOURCE_ID,
-              paint: {
-                "fill-color": "#173c2b",
-                "fill-opacity": 0.1,
-              },
-            });
-            map.addLayer({
-              id: PRIVACY_ZONE_LINE_ID,
-              type: "line",
-              source: PRIVACY_ZONE_SOURCE_ID,
-              paint: {
-                "line-color": "#173c2b",
-                "line-width": 2,
-                "line-dasharray": [4, 3],
-              },
-            });
-          }
-          setMapReady(true);
-        });
-
-        map.on("click", (event) => {
-          setResultsOpen(false);
-          onPickRef.current({
-            lat: Number(event.lngLat.lat.toFixed(6)),
-            lng: Number(event.lngLat.lng.toFixed(6)),
-          });
-        });
-
-        resizeObserver = new ResizeObserver(() => {
-          map?.resize();
-        });
-        resizeObserver.observe(container);
-      } catch {
-        if (!cancelled) {
-          setMapError(
-            "Interactive map could not load in this browser. You can still place a pin or enter your location label below.",
-          );
-        }
-      }
-    }
-
-    void initMap();
-
-    return () => {
-      cancelled = true;
-      resizeObserver?.disconnect();
-      homeMarkerRef.current?.remove();
-      homeMarkerRef.current = null;
-      map?.remove();
-      mapRef.current = null;
-      maplibreRef.current = null;
-    };
-    // Initialize map once on mount; pin updates sync in separate effect below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    const maplibre = maplibreRef.current;
-    if (!map || !maplibre || !mapReady) return;
-
-    if (homeAnchor) {
-      if (!homeMarkerRef.current) {
-        const marker = new maplibre.Marker({
-          element: createHomeAnchorPinElement(),
-          anchor: "bottom",
-          draggable: true,
-        })
-          .setLngLat([homeAnchor.lng, homeAnchor.lat])
-          .addTo(map);
-        marker.on("dragend", () => {
-          const pos = marker.getLngLat();
-          onPickRef.current({
-            lat: Number(pos.lat.toFixed(6)),
-            lng: Number(pos.lng.toFixed(6)),
-          });
-        });
-        homeMarkerRef.current = marker;
-      } else {
-        homeMarkerRef.current.setLngLat([homeAnchor.lng, homeAnchor.lat]);
-      }
-    } else if (homeMarkerRef.current) {
-      homeMarkerRef.current.remove();
-      homeMarkerRef.current = null;
-    }
-
-    const privacyZoneSource = map.getSource(PRIVACY_ZONE_SOURCE_ID) as
-      | GeoJSONSource
-      | undefined;
-    privacyZoneSource?.setData(createPrivacyZoneGeoJson(homeAnchor));
-  }, [homeAnchor, mapReady]);
 
   function useCurrentDeviceLocation() {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
-      setMapError("This browser does not support device geolocation. Click directly on the map.");
+      setGeoError("This browser does not support device geolocation. Click directly on the map.");
       return;
     }
     setLocating(true);
-    setMapError(null);
+    setGeoError(null);
     navigator.geolocation.getCurrentPosition(
       (position) => {
         const point: MapPoint = {
           lat: Number(position.coords.latitude.toFixed(6)),
           lng: Number(position.coords.longitude.toFixed(6)),
         };
-        mapRef.current?.flyTo({ center: [point.lng, point.lat], zoom: 16 });
+        setFlyToTarget((prev) => ({ point, zoom: 16, seq: (prev?.seq ?? 0) + 1 }));
         onPickRef.current(point);
         setLocating(false);
       },
       () => {
-        setMapError("Device location permission is unavailable. Click directly on the map.");
+        setGeoError("Device location permission is unavailable. Click directly on the map.");
         setLocating(false);
       },
       { enableHighAccuracy: false, timeout: 8000 },
     );
   }
 
+  const markers = useMemo<JualokalMapMarker[]>(() => {
+    if (!homeAnchor) return [];
+    return [
+      {
+        id: "seller-home-anchor",
+        point: homeAnchor,
+        kind: "home-anchor",
+        label: "Home Anchor",
+        ariaLabel: "Private Home Anchor pin",
+        draggable: true,
+        onDragEnd: (point) => onPickRef.current(point),
+      },
+    ];
+  }, [homeAnchor]);
+
+  const mapCenter = homeAnchor ?? JAKARTA_CENTER;
+  const mapZoom = homeAnchor ? 14 : 12.5;
+
   return (
     <section aria-label="Seller Home Anchor Map" className="seller-map-section">
       <div className="seller-map-stage">
-        <div className="seller-map-canvas" ref={containerRef} />
-        <div className="seller-map-overlay-top">
-          <div className="seller-map-search" role="search">
-            <Search aria-hidden="true" className="seller-map-search-icon" />
-            <input
-              aria-autocomplete="list"
-              aria-controls="seller-map-search-results"
-              aria-expanded={resultsOpen && (searchResults.length > 0 || searchError !== null)}
-              aria-label="Search street, area, or landmark"
-              autoComplete="off"
-              className="seller-map-search-input"
-              onChange={(event) => setSearchQuery(event.target.value)}
-              onFocus={() => setResultsOpen(true)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") setResultsOpen(false);
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  if (searchResults[0]) {
-                    selectSearchResult(searchResults[0]);
-                  }
+        <JualokalMap
+          center={mapCenter}
+          flyToTarget={flyToTarget}
+          markers={markers}
+          onMapClick={(point) => {
+            setResultsOpen(false);
+            onPickRef.current(point);
+          }}
+          radiusCircle={
+            homeAnchor
+              ? {
+                  center: homeAnchor,
+                  radiusKm: PRIVACY_ZONE_RADIUS_KM,
+                  fillColor: "#173c2b",
+                  lineColor: "#173c2b",
                 }
-              }}
-              placeholder="Search street, place, or neighborhood…"
-              role="combobox"
-              type="search"
-              value={searchQuery}
-            />
-            {searching ? <span className="seller-map-search-status">Searching…</span> : null}
-            {resultsOpen && (searchResults.length > 0 || searchError) ? (
-              <ul className="seller-map-search-results" id="seller-map-search-results" role="listbox">
-                {searchResults.map((result) => (
-                  <li aria-selected="false" key={result.id} role="option">
-                    <button onClick={() => selectSearchResult(result)} type="button">
-                      <MapPin aria-hidden="true" className="seller-map-search-result-icon" />
-                      <span>{result.label}</span>
-                    </button>
-                  </li>
-                ))}
-                {searchError ? <li className="seller-map-search-empty">{searchError}</li> : null}
-              </ul>
-            ) : null}
+              : null
+          }
+          recenterPoint={mapCenter}
+          recenterZoom={mapZoom}
+          zoom={mapZoom}
+        >
+          <div className="seller-map-overlay-top">
+            <div className="seller-map-search" role="search">
+              <Search aria-hidden="true" className="seller-map-search-icon" />
+              <input
+                aria-autocomplete="list"
+                aria-controls="seller-map-search-results"
+                aria-expanded={resultsOpen && (searchResults.length > 0 || searchError !== null)}
+                aria-label="Search street, area, or landmark"
+                autoComplete="off"
+                className="seller-map-search-input"
+                onChange={(event) => setSearchQuery(event.target.value)}
+                onFocus={() => setResultsOpen(true)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") setResultsOpen(false);
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    if (searchResults[0]) {
+                      selectSearchResult(searchResults[0]);
+                    }
+                  }
+                }}
+                placeholder="Search street, place, or neighborhood…"
+                role="combobox"
+                type="search"
+                value={searchQuery}
+              />
+              {searching ? <span className="seller-map-search-status">Searching…</span> : null}
+              {resultsOpen && (searchResults.length > 0 || searchError) ? (
+                <ul className="seller-map-search-results" id="seller-map-search-results" role="listbox">
+                  {searchResults.map((result) => (
+                    <li aria-selected="false" key={result.id} role="option">
+                      <button onClick={() => selectSearchResult(result)} type="button">
+                        <MapPin aria-hidden="true" className="seller-map-search-result-icon" />
+                        <span>{result.label}</span>
+                      </button>
+                    </li>
+                  ))}
+                  {searchError ? <li className="seller-map-search-empty">{searchError}</li> : null}
+                </ul>
+              ) : null}
+            </div>
+            <button
+              className="seller-map-locate-btn"
+              disabled={locating}
+              onClick={useCurrentDeviceLocation}
+              type="button"
+            >
+              <LocateFixed aria-hidden="true" className="seller-map-search-icon" />
+              {locating ? "Locating…" : "My location"}
+            </button>
           </div>
-          <button
-            className="seller-map-locate-btn"
-            disabled={locating}
-            onClick={useCurrentDeviceLocation}
-            type="button"
-          >
-            <LocateFixed aria-hidden="true" className="seller-map-search-icon" />
-            {locating ? "Locating…" : "My location"}
-          </button>
-        </div>
-        <span className="seller-map-hint">
-          {homeAnchor
-            ? "Click the map or drag the pin to move your private Home Anchor"
-            : "Search a place or click the map to drop your private Home Anchor pin"}
-        </span>
-        {!mapReady && !mapError ? (
-          <div className="seller-map-loading" role="status">
-            Loading OpenStreetMap…
-          </div>
-        ) : null}
-        {mapError ? (
-          <div className="seller-map-error" role="alert">
-            {mapError}
-          </div>
-        ) : null}
+
+          <span className="jl-map-hint-top">
+            {homeAnchor
+              ? "Click the map or drag the pin to move your private Home Anchor"
+              : "Search a place or click the map to drop your private Home Anchor pin"}
+          </span>
+
+          {geoError ? (
+            <div className="seller-map-error" role="alert">
+              {geoError}
+            </div>
+          ) : null}
+        </JualokalMap>
       </div>
     </section>
   );

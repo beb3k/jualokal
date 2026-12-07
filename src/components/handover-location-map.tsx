@@ -1,42 +1,10 @@
-import { useEffect, useRef, useState } from "react";
 import { MapPin, Search } from "lucide-react";
-import "maplibre-gl/dist/maplibre-gl.css";
-import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
-import type {
-  GeoJSONSource,
-  Map as MapLibreMap,
-  Marker as MapLibreMarker,
-  StyleSpecification,
-} from "maplibre-gl";
-import type { FeatureCollection } from "geojson";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { COD_HANDOVER_MAX_RADIUS_KM, formatDistanceKm } from "@/buyer-domain";
+import { JualokalMap, type JualokalMapMarker } from "@/components/jualokal-map";
 import type { PublicHandoverPlace } from "@/handover-places";
-import { circleRing, type MapPoint } from "@/map-points";
-
-const COD_RADIUS_SOURCE_ID = "seller-cod-radius-2km";
-const COD_RADIUS_FILL_ID = "seller-cod-radius-2km-fill";
-const COD_RADIUS_LINE_ID = "seller-cod-radius-2km-line";
-
-const OSM_RASTER_STYLE: StyleSpecification = {
-  version: 8,
-  sources: {
-    osm: {
-      type: "raster",
-      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
-      tileSize: 256,
-      attribution: "© OpenStreetMap contributors",
-      maxzoom: 19,
-    },
-  },
-  layers: [
-    {
-      id: "osm-tiles",
-      type: "raster",
-      source: "osm",
-    },
-  ],
-};
+import type { MapPoint } from "@/map-points";
 
 type SearchResult = { id: string; label: string; point: MapPoint };
 
@@ -77,80 +45,6 @@ async function searchNominatim(query: string, signal: AbortSignal): Promise<Sear
   return results;
 }
 
-function createCodRadiusGeoJson(center: MapPoint | null): FeatureCollection {
-  if (!center) return { type: "FeatureCollection", features: [] };
-  const ring = circleRing(center, COD_HANDOVER_MAX_RADIUS_KM, 96).map(
-    (point) => [point.lng, point.lat] as [number, number],
-  );
-  return {
-    type: "FeatureCollection",
-    features: [
-      {
-        type: "Feature",
-        properties: {},
-        geometry: {
-          type: "Polygon",
-          coordinates: [ring],
-        },
-      },
-    ],
-  };
-}
-
-function createPinElement(kind: "home" | "cod-valid" | "cod-invalid" | "cod-readonly") {
-  const el = document.createElement("div");
-  const dot = document.createElement("span");
-  dot.className = "seller-anchor-pin-dot";
-  const label = document.createElement("span");
-
-  if (kind === "home") {
-    el.className = "seller-anchor-pin seller-anchor-pin-public";
-    label.textContent = "Home Anchor (private)";
-  } else if (kind === "cod-invalid") {
-    el.className = "seller-anchor-pin handover-pin-invalid";
-    label.textContent = `Outside ${COD_HANDOVER_MAX_RADIUS_KM} km limit`;
-  } else if (kind === "cod-valid") {
-    el.className = "seller-anchor-pin seller-anchor-pin-home";
-    label.textContent = "Custom Handover Point";
-  } else {
-    el.className = "seller-anchor-pin seller-anchor-pin-home";
-    label.textContent = "Handover Point";
-  }
-
-  el.append(dot, label);
-  return el;
-}
-
-function createPublicPlaceMarkerElement(
-  place: PublicHandoverPlace,
-  isSelected: boolean,
-  onSelect: () => void,
-) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = isSelected ? "handover-place-pin is-selected" : "handover-place-pin";
-  button.dataset.placeId = place.id;
-  button.setAttribute("aria-pressed", String(isSelected));
-  button.setAttribute(
-    "aria-label",
-    `Map place: ${place.name} (${place.categoryLabel}, ${formatDistanceKm(place.distanceKm)})`,
-  );
-
-  const dot = document.createElement("span");
-  dot.className = "handover-place-pin-dot";
-
-  const label = document.createElement("span");
-  label.className = "handover-place-pin-label";
-  label.textContent = isSelected ? `Selected: ${place.name}` : place.name;
-
-  button.append(dot, label);
-  button.addEventListener("click", (event) => {
-    event.stopPropagation();
-    onSelect();
-  });
-  return button;
-}
-
 type HandoverLocationMapProps =
   | {
       mode: "seller-picker";
@@ -177,27 +71,23 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
   const publicPlaces = isPicker ? (props.publicPlaces ?? []) : [];
   const selectedPlaceId = isPicker ? (props.selectedPlaceId ?? null) : null;
 
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<MapLibreMap | null>(null);
-  const maplibreRef = useRef<typeof import("maplibre-gl") | null>(null);
-  const homeMarkerRef = useRef<MapLibreMarker | null>(null);
-  const codMarkerRef = useRef<MapLibreMarker | null>(null);
-  const placeMarkersRef = useRef<MapLibreMarker[]>([]);
-
   const onPickRef = useRef(isPicker ? props.onPickPoint : undefined);
   onPickRef.current = isPicker ? props.onPickPoint : undefined;
 
   const onSelectPublicPlaceRef = useRef(isPicker ? props.onSelectPublicPlace : undefined);
   onSelectPublicPlaceRef.current = isPicker ? props.onSelectPublicPlace : undefined;
 
-  const [mapReady, setMapReady] = useState(false);
-  const [mapError, setMapError] = useState<string | null>(null);
-
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [resultsOpen, setResultsOpen] = useState(false);
+  const [flyToTarget, setFlyToTarget] = useState<{
+    point: MapPoint;
+    zoom?: number;
+    seq: number;
+  } | null>(null);
+
   const searchAbortRef = useRef<AbortController | null>(null);
   const skipNextSearchRef = useRef(false);
 
@@ -248,188 +138,68 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
   useEffect(() => () => searchAbortRef.current?.abort(), []);
 
   useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
+    if (!isPicker || !selectedPlaceId) return;
+    const selected = publicPlaces.find((place) => place.id === selectedPlaceId);
+    if (!selected) return;
+    setFlyToTarget((prev) => ({ point: selected.point, seq: (prev?.seq ?? 0) + 1 }));
+  }, [isPicker, publicPlaces, selectedPlaceId]);
 
-    let cancelled = false;
-    let map: MapLibreMap | null = null;
-    let resizeObserver: ResizeObserver | null = null;
-
-    async function initMap() {
-      try {
-        const maplibre = await import("maplibre-gl");
-        if (cancelled || !container) return;
-        maplibreRef.current = maplibre;
-        maplibre.setWorkerUrl(maplibreWorkerUrl);
-
-        map = new maplibre.Map({
-          container,
-          style: OSM_RASTER_STYLE,
-          center: [initialCenter.lng, initialCenter.lat],
-          zoom: isPicker ? 12.8 : 15,
-          minZoom: 5,
-          maxZoom: 18,
-          dragRotate: false,
-          pitchWithRotate: false,
-          touchPitch: false,
-        });
-        mapRef.current = map;
-
-        map.addControl(
-          new maplibre.NavigationControl({ showCompass: false }),
-          "top-right",
-        );
-
-        map.on("load", () => {
-          if (cancelled || !map) return;
-          if (isPicker && homeAnchor && !map.getSource(COD_RADIUS_SOURCE_ID)) {
-            map.addSource(COD_RADIUS_SOURCE_ID, {
-              type: "geojson",
-              data: createCodRadiusGeoJson(homeAnchor),
-            });
-            map.addLayer({
-              id: COD_RADIUS_FILL_ID,
-              type: "fill",
-              source: COD_RADIUS_SOURCE_ID,
-              paint: {
-                "fill-color": "#173c2b",
-                "fill-opacity": 0.1,
-              },
-            });
-            map.addLayer({
-              id: COD_RADIUS_LINE_ID,
-              type: "line",
-              source: COD_RADIUS_SOURCE_ID,
-              paint: {
-                "line-color": "#173c2b",
-                "line-width": 2,
-                "line-dasharray": [4, 2],
-              },
-            });
-          }
-          setMapReady(true);
-        });
-
-        if (isPicker) {
-          map.on("click", (event) => {
-            setResultsOpen(false);
-            onPickRef.current?.({
-              lat: Number(event.lngLat.lat.toFixed(6)),
-              lng: Number(event.lngLat.lng.toFixed(6)),
-            });
-          });
-        }
-
-        resizeObserver = new ResizeObserver(() => {
-          map?.resize();
-        });
-        resizeObserver.observe(container);
-      } catch {
-        if (!cancelled) {
-          setMapError(
-            "Interactive map could not load in this browser. You can still select a nearby public place or drop a custom pin in the panel.",
-          );
-        }
-      }
-    }
-
-    void initMap();
-
-    return () => {
-      cancelled = true;
-      resizeObserver?.disconnect();
-      homeMarkerRef.current?.remove();
-      homeMarkerRef.current = null;
-      codMarkerRef.current?.remove();
-      codMarkerRef.current = null;
-      for (const marker of placeMarkersRef.current) marker.remove();
-      placeMarkersRef.current = [];
-      map?.remove();
-      mapRef.current = null;
-      maplibreRef.current = null;
-    };
-    // Initialize map once per mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    const maplibre = maplibreRef.current;
-    if (!map || !maplibre || !mapReady) return;
+  const markers = useMemo<JualokalMapMarker[]>(() => {
+    const list: JualokalMapMarker[] = [];
 
     if (isPicker && homeAnchor) {
-      const source = map.getSource(COD_RADIUS_SOURCE_ID) as GeoJSONSource | undefined;
-      source?.setData(createCodRadiusGeoJson(homeAnchor));
-      if (!homeMarkerRef.current) {
-        homeMarkerRef.current = new maplibre.Marker({
-          element: createPinElement("home"),
-          anchor: "bottom",
-        })
-          .setLngLat([homeAnchor.lng, homeAnchor.lat])
-          .addTo(map);
-      } else {
-        homeMarkerRef.current.setLngLat([homeAnchor.lng, homeAnchor.lat]);
-      }
+      list.push({
+        id: "handover-home-anchor",
+        point: homeAnchor,
+        kind: "home-anchor",
+        label: "Home Anchor (private)",
+        ariaLabel: "Home Anchor (private)",
+      });
     }
-
-    for (const marker of placeMarkersRef.current) marker.remove();
-    placeMarkersRef.current = [];
 
     let selectedPlaceOnMap: PublicHandoverPlace | null = null;
     if (isPicker && publicPlaces.length > 0) {
       for (const place of publicPlaces) {
         const isSelected = place.id === selectedPlaceId;
         if (isSelected) selectedPlaceOnMap = place;
-        const element = createPublicPlaceMarkerElement(place, isSelected, () => {
-          setResultsOpen(false);
-          onSelectPublicPlaceRef.current?.(place);
+        list.push({
+          id: `place-${place.id}`,
+          point: place.point,
+          kind: "public-place",
+          label: isSelected ? `Selected: ${place.name}` : place.name,
+          selected: isSelected,
+          dataPlaceId: place.id,
+          ariaLabel: `Map place: ${place.name} (${place.categoryLabel}, ${formatDistanceKm(place.distanceKm)})`,
+          onClick: () => {
+            setResultsOpen(false);
+            onSelectPublicPlaceRef.current?.(place);
+          },
         });
-        const marker = new maplibre.Marker({
-          element,
-          anchor: "bottom",
-        })
-          .setLngLat([place.point.lng, place.point.lat])
-          .addTo(map);
-        placeMarkersRef.current.push(marker);
       }
     }
-
-    codMarkerRef.current?.remove();
-    codMarkerRef.current = null;
 
     if (handoverPoint && !selectedPlaceOnMap) {
-      const pinKind = isPicker
-        ? outOfBounds
-          ? "cod-invalid"
-          : "cod-valid"
-        : "cod-readonly";
-      const marker = new maplibre.Marker({
-        element: createPinElement(pinKind),
-        anchor: "bottom",
+      list.push({
+        id: "handover-point-pin",
+        point: handoverPoint,
+        kind: isPicker && outOfBounds ? "handover-invalid" : "handover",
+        label: isPicker
+          ? outOfBounds
+            ? `Outside ${COD_HANDOVER_MAX_RADIUS_KM} km limit`
+            : "Custom Handover Point"
+          : "Handover Point",
+        ariaLabel: isPicker
+          ? outOfBounds
+            ? `Outside ${COD_HANDOVER_MAX_RADIUS_KM} km limit`
+            : "Custom Handover Point"
+          : "Handover Point",
         draggable: isPicker,
-      })
-        .setLngLat([handoverPoint.lng, handoverPoint.lat])
-        .addTo(map);
-
-      if (isPicker) {
-        marker.on("dragend", () => {
-          const pos = marker.getLngLat();
-          onPickRef.current?.({
-            lat: Number(pos.lat.toFixed(6)),
-            lng: Number(pos.lng.toFixed(6)),
-          });
-        });
-      }
-      codMarkerRef.current = marker;
+        onDragEnd: isPicker ? (point) => onPickRef.current?.(point) : undefined,
+      });
     }
 
-    if (isPicker && selectedPlaceOnMap) {
-      const target: [number, number] = [selectedPlaceOnMap.point.lng, selectedPlaceOnMap.point.lat];
-      if (!map.getBounds().contains(target)) {
-        map.easeTo({ center: target, duration: 0 });
-      }
-    }
-  }, [isPicker, homeAnchor, handoverPoint, outOfBounds, publicPlaces, selectedPlaceId, mapReady]);
+    return list;
+  }, [handoverPoint, homeAnchor, isPicker, outOfBounds, publicPlaces, selectedPlaceId]);
 
   function selectSearchResult(result: SearchResult) {
     if (!isPicker) return;
@@ -438,7 +208,7 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
     setSearchResults([]);
     setResultsOpen(false);
     setSearchError(null);
-    mapRef.current?.flyTo({ center: [result.point.lng, result.point.lat], zoom: 15 });
+    setFlyToTarget((prev) => ({ point: result.point, zoom: 15, seq: (prev?.seq ?? 0) + 1 }));
     props.onSearchSelect(result.point, result.label);
   }
 
@@ -448,37 +218,62 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
         isPicker ? "handover-map-stage handover-map-picker" : "handover-map-stage handover-map-viewer"
       }
     >
-      <div className="seller-map-canvas" ref={containerRef} />
-
-      {isPicker ? (
-        <>
+      <JualokalMap
+        center={initialCenter}
+        flyToTarget={flyToTarget}
+        markers={markers}
+        onMapClick={
+          isPicker
+            ? (point) => {
+                setResultsOpen(false);
+                onPickRef.current?.(point);
+              }
+            : undefined
+        }
+        radiusCircle={
+          isPicker && homeAnchor
+            ? {
+                center: homeAnchor,
+                radiusKm: COD_HANDOVER_MAX_RADIUS_KM,
+                fillColor: "#173c2b",
+                lineColor: "#173c2b",
+              }
+            : null
+        }
+        recenterPoint={handoverPoint ?? initialCenter}
+        recenterZoom={isPicker ? 13.2 : 15}
+        zoom={isPicker ? 13 : 15}
+      >
+        {isPicker ? (
           <div className="seller-map-overlay-top">
             <div className="seller-map-search" role="search">
               <Search aria-hidden="true" className="seller-map-search-icon" />
               <input
                 aria-autocomplete="list"
-                aria-controls="cod-map-search-results"
+                aria-controls="handover-map-search-results"
                 aria-expanded={resultsOpen && (searchResults.length > 0 || searchError !== null)}
-                aria-label="Search public Handover Point"
+                aria-label="Search nearby handover spot"
                 autoComplete="off"
                 className="seller-map-search-input"
                 onChange={(event) => setSearchQuery(event.target.value)}
                 onFocus={() => setResultsOpen(true)}
                 onKeyDown={(event) => {
                   if (event.key === "Escape") setResultsOpen(false);
-                  if (event.key === "Enter" && searchResults[0]) {
+                  if (event.key === "Enter") {
                     event.preventDefault();
-                    selectSearchResult(searchResults[0]);
+                    if (searchResults[0]) {
+                      selectSearchResult(searchResults[0]);
+                    }
                   }
                 }}
-                placeholder="Search cafe, park, convenience store, or landmark…"
+                placeholder="Search cafe, park, minimarket, or street…"
                 role="combobox"
                 type="search"
                 value={searchQuery}
               />
               {searching ? <span className="seller-map-search-status">Searching…</span> : null}
               {resultsOpen && (searchResults.length > 0 || searchError) ? (
-                <ul className="seller-map-search-results" id="cod-map-search-results" role="listbox">
+                <ul className="seller-map-search-results" id="handover-map-search-results" role="listbox">
                   {searchResults.map((result) => (
                     <li aria-selected="false" key={result.id} role="option">
                       <button onClick={() => selectSearchResult(result)} type="button">
@@ -492,26 +287,14 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
               ) : null}
             </div>
           </div>
+        ) : null}
 
-          <span className="seller-map-hint">
-            {COD_HANDOVER_MAX_RADIUS_KM} km Seller Convenience Zone · Select a public place or click
-            the map for a custom pin
+        {isPicker ? (
+          <span className="jl-map-hint-top">
+            Click a nearby place pin or drop a custom pin within {COD_HANDOVER_MAX_RADIUS_KM} km
           </span>
-        </>
-      ) : (
-        <span className="seller-map-hint">Scheduled Handover Point</span>
-      )}
-
-      {!mapReady && !mapError ? (
-        <div className="seller-map-loading" role="status">
-          Loading OpenStreetMap…
-        </div>
-      ) : null}
-      {mapError ? (
-        <div className="seller-map-error" role="alert">
-          {mapError}
-        </div>
-      ) : null}
+        ) : null}
+      </JualokalMap>
     </div>
   );
 }
