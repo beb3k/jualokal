@@ -7,9 +7,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { formatRupiah } from "@/format";
 import { formatMemberTierLabel } from "@/trust";
 import { getCurrentMember } from "@/utils/auth";
+import { formatWibDateTime } from "@/handover-schedule";
 import {
   adminResolveDispute,
   listAdminDisputes,
+  listOpenAdminDisputeCases,
   type AdminDisputeItem,
 } from "@/utils/orders";
 import {
@@ -29,19 +31,19 @@ export const Route = createFileRoute("/admin")({
     const member = await getCurrentMember();
     if (member === null) throw redirect({ to: "/login" });
     if (member.restricted || !member.isAdmin) throw redirect({ to: "/dashboard" });
-    const [pendingResult, disputesResult, safetyResult] = await Promise.all([
+    const [pendingResult, disputesResult, safetyResult, casesResult] = await Promise.all([
       listPendingVerificationRequests(),
       listAdminDisputes(),
       listAdminSafetyReports(),
+      listOpenAdminDisputeCases(),
     ]);
     return {
       member,
       initialRequests: pendingResult.ok ? pendingResult.requests : [],
+      initialCases: casesResult.ok ? casesResult.cases : [],
       initialDisputes: disputesResult.ok ? disputesResult.disputes : [],
       initialSafetyReports: safetyResult.ok ? safetyResult.reports : [],
-      initialError: pendingResult.ok
-        ? null
-        : pendingResult.message,
+      initialError: [pendingResult, disputesResult, safetyResult, casesResult].find(result => !result.ok)?.message ?? null,
     };
   },
   component: AdminPage,
@@ -52,10 +54,12 @@ function AdminPage() {
     member,
     initialRequests,
     initialDisputes,
+    initialCases,
     initialSafetyReports,
     initialError,
   } = Route.useRouteContext();
   const [requests, setRequests] = useState<AdminPendingVerificationItem[]>(initialRequests);
+  const [disputeCases, setDisputeCases] = useState(initialCases);
   const [disputes, setDisputes] = useState<AdminDisputeItem[]>(initialDisputes);
   const [safetyReports, setSafetyReports] = useState<AdminSafetyReportItem[]>(initialSafetyReports);
   const [rejectionReasons, setRejectionReasons] = useState<Record<string, string>>({});
@@ -81,10 +85,11 @@ function AdminPage() {
     setRefreshing(true);
     setNotice(null);
     try {
-      const [verifyRes, disputeRes, safetyRes] = await Promise.all([
+      const [verifyRes, disputeRes, safetyRes, casesResult] = await Promise.all([
         listPendingVerificationRequests(),
         listAdminDisputes(),
         listAdminSafetyReports(),
+        listOpenAdminDisputeCases(),
       ]);
       if (!verifyRes.ok) {
         setNotice({ kind: "error", text: verifyRes.message });
@@ -92,6 +97,7 @@ function AdminPage() {
       }
       setRequests(verifyRes.requests);
       if (disputeRes.ok) setDisputes(disputeRes.disputes);
+      if (casesResult.ok) setDisputeCases(casesResult.cases);
       if (safetyRes.ok) setSafetyReports(safetyRes.reports);
     } catch {
       setNotice({ kind: "error", text: "Could not refresh the review queue." });
@@ -398,7 +404,7 @@ function AdminPage() {
               Dispute Mediation Queue ({disputes.length})
             </CardTitle>
             <CardDescription>
-              Review Material Mismatch claims and evidence photos, then refund the Buyer or
+              Review contested claims, incomplete handovers, and evidence, then refund the Buyer or
               release Escrow to the Seller with a recorded reason.
             </CardDescription>
           </CardHeader>
@@ -410,6 +416,7 @@ function AdminPage() {
                 </p>
               ) : (
                 disputes.map((item) => {
+                  const handoverCase = disputeCases.find(entry => entry.orderId === item.orderId);
                   const isBusy = busyOrderId === item.orderId;
                   const reasonValue = disputeReasons[item.orderId] ?? "";
                   return (
@@ -442,9 +449,19 @@ function AdminPage() {
                         <div>
                           <dt className="inline font-medium">Reason: </dt>
                           <dd className="inline text-muted-foreground">
-                            {item.disputeReason ?? "Material mismatch"}
+                            {handoverCase ? "Incomplete handover" : item.disputeReason ?? "Material mismatch"}
                           </dd>
                         </div>
+                        {handoverCase ? (
+                          <div>
+                            <dt className="inline font-medium">Handover case: </dt>
+                            <dd className="inline text-muted-foreground">
+                              {handoverCase.orderId} · Meeting #{handoverCase.meetingNumber} · Opened by {handoverCase.openedByRole} at {formatWibDateTime(handoverCase.openedAtMs)}
+                              {" · "}{handoverCase.evidenceCount} preserved declarations
+                              {handoverCase.note ? " · " + handoverCase.note : ""}
+                            </dd>
+                          </div>
+                        ) : null}
                         {item.disputeNote ? (
                           <div>
                             <dt className="inline font-medium">Buyer note: </dt>

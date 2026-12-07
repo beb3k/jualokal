@@ -641,7 +641,7 @@ test("G3-5 & G3-6: immediate-danger Safety Report holds Escrow & blocks contact,
     // 1. Buyer files immediate-danger Safety Report from Orders UI.
     await buyerPage.goto("/dashboard", { waitUntil: "networkidle" });
     await buyerPage.getByRole("button", { name: /^Orders/ }).click();
-    await expect(buyerPage.getByRole("main", { name: "Daftar Orders" })).toBeVisible({
+    await expect(buyerPage.getByRole("main", { name: "Orders", exact: true })).toBeVisible({
       timeout: 10_000,
     });
     await expect(buyerPage.getByText(title)).toBeVisible();
@@ -651,11 +651,15 @@ test("G3-5 & G3-6: immediate-danger Safety Report holds Escrow & blocks contact,
     await buyerPage.getByLabel("Label Bukti (opsional)").fill("Catatan saksi pribadi");
     await buyerPage.getByRole("button", { name: "Kirim Safety Report" }).click();
 
-    await expect(buyerPage.getByRole("alert")).toContainText("Safety Hold Aktif");
+    await expect(buyerPage.getByText("Safety Hold Active · Completion Clock Paused")).toBeVisible();
 
     // Verify Safety Hold on order & Escrow held, and handover confirmation is blocked.
     const heldOrder = await orderRef.get();
     expect(heldOrder.get("safety_hold")).toBe(true);
+    expect(heldOrder.get("safety_hold_active")).toBe(true);
+    expect(heldOrder.get("completion_pause_intervals")).toContainEqual(
+      expect.objectContaining({ kind: "safety_hold", ended_at_ms: null }),
+    );
     expect(heldOrder.get("escrow_status")).toBe("held");
     const reportId = heldOrder.get("safety_report_id") as string;
     expect(reportId).toBeTruthy();
@@ -699,8 +703,13 @@ test("G3-5 & G3-6: immediate-danger Safety Report holds Escrow & blocks contact,
     });
 
     // Held order is refunded and seller account is restricted.
-    expect((await orderRef.get()).get("escrow_status")).toBe("refunded");
-    expect((await orderRef.get()).get("status")).toBe("refunded");
+    const settledOrder = await orderRef.get();
+    expect(settledOrder.get("escrow_status")).toBe("refunded");
+    expect(settledOrder.get("status")).toBe("refunded");
+    expect(settledOrder.get("safety_hold_active")).toBe(false);
+    expect(settledOrder.get("completion_pause_intervals")).toContainEqual(
+      expect.objectContaining({ kind: "safety_hold", ended_at_ms: expect.any(Number) }),
+    );
 
     // 3. Restricted seller opens /dashboard: sees redacted finding (NOT reporter secret text) and submits Safety Appeal.
     await page.goto("/dashboard");

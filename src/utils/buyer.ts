@@ -1,5 +1,7 @@
-import { wibDate } from "@/chat";
 import { blockedMemberIds, contactBlockRef } from "./contact-block.server";
+import { evaluateOrderExpiry } from "@/handover-lifecycle";
+import { mapOrderDocumentToItem } from "./order-mapper.server";
+import { buildLifecycleSnapshot, expireOrderById } from "./order-lifecycle.server";
 import { CHECKOUT_HOLD_MS } from "@/checkout";
 import { createServerFn } from "@tanstack/react-start";
 import { deleteCookie, getCookie } from "@tanstack/react-start/server";
@@ -27,17 +29,15 @@ import {
   isActiveOrderStatus,
   isValidPaymentMethod,
   normalizeOrderStatus,
-  type EscrowStatus,
   type MarketplaceOrderItem,
   type NearbyListingItem,
   type PaymentMethod,
 } from "@/buyer-domain";
+import { getOrderHandoverDeadlines } from "@/handover-schedule";
 import { DISCOVERY_CATEGORIES, type DiscoveryCategory } from "@/discovery";
 import type { MapPoint } from "@/map-points";
-import { isPhotoId, photoUrl } from "@/photo-domain";
 import {
   listingPhotos,
-  isValidListingPhotoDataUrl,
   isValidMapPoint,
   type SellerListingCategory,
   type SellerListingCondition,
@@ -466,6 +466,7 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
             updated_at: FieldValue.serverTimestamp(),
           });
 
+          const deadlines = getOrderHandoverDeadlines(nowMs);
           const item: MarketplaceOrderItem = {
             id: orderRef.id,
             listingId: listingRef.id,
@@ -499,9 +500,24 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
             safetyHold: false,
             safetyReportId: null,
             handoverPoint: null,
+            handoverPointKind: null,
+            handoverPointPublicWellLit: false,
+            frontGateOptIn: false,
             handoverAddress: null,
             handoverLandmark: null,
+            handoverDate: null,
             handoverTime: null,
+            handoverEndTime: null,
+            handoverStartMs: null,
+            handoverEndMs: null,
+            scheduleProposal: null,
+            pendingAdjustment: null,
+            agreedSchedule: null,
+            rescheduleRequest: null,
+            legacySellerEnteredSchedule: false,
+            proposalDeadlineMs: deadlines.proposalDeadlineMs,
+            agreementDeadlineMs: deadlines.agreementDeadlineMs,
+            completionDeadlineMs: deadlines.completionDeadlineMs,
             acceptedAtMs: null,
             completedAtMs: null,
             buyerSatisfied: false,
@@ -579,85 +595,26 @@ export const getMyOrders = createServerFn({ method: "GET" }).handler(
 
     if (rawEntries.length === 0) return [];
 
-    const profiles = await fetchProfilesByIds(rawEntries.map((entry) => entry.counterpartyId));
-    const orders: MarketplaceOrderItem[] = rawEntries.map(({ id, role, raw, counterpartyId }) => {
-      const disputePhotoIds = Array.isArray(raw.dispute_photo_ids)
-        ? raw.dispute_photo_ids.filter((photoId): photoId is string => isPhotoId(photoId))
-        : [];
-      const rawUrls = Array.isArray(raw.dispute_photo_urls)
-        ? raw.dispute_photo_urls.filter(
-            (url): url is string =>
-              typeof url === "string" &&
-              (url.startsWith("/api/photos?id=") || isValidListingPhotoDataUrl(url)),
-          )
-        : [];
-      const fallbackLegacy = isValidListingPhotoDataUrl(raw.dispute_photo_url)
-        ? [raw.dispute_photo_url]
-        : [];
-      const disputePhotoUrls = Array.from(
-        new Set([...disputePhotoIds.map(photoUrl), ...rawUrls, ...fallbackLegacy]),
-      ).slice(0, 5);
+    const nowMs = Date.now();
+    for (const entry of rawEntries) {
+      if (
+        evaluateOrderExpiry(buildLifecycleSnapshot(entry.raw, nowMs), nowMs) !==
+        null
+      ) {
+        const result = await expireOrderById(entry.id, nowMs);
+        if (result.settled) {
+          const refreshed = await ordersCol.doc(entry.id).get();
+          if (refreshed.exists) {
+            entry.raw = refreshed.data() as MarketplaceOrderDocument;
+          }
+        }
+      }
+    }
 
-      return {
-        id,
-        listingId: raw.listing_id,
-        buyerId: raw.buyer_id,
-        sellerId: raw.seller_id,
-        role,
-        counterpartyName: formatPublicIdentity(profiles.get(counterpartyId)),
-        listingSnapshot: {
-          title: raw.listing_snapshot.title,
-          photoDataUrl: listingPhotos(raw.listing_snapshot)[0] ?? null,
-          priceIdr: raw.listing_snapshot.price_idr,
-          category: raw.listing_snapshot.category,
-          condition: raw.listing_snapshot.condition,
-        },
-        paymentMethod: isValidPaymentMethod(raw.payment_method) ? raw.payment_method : "qris",
-        paymentId: typeof raw.payment_id === "string" ? raw.payment_id : null,
-        midtransOrderId:
-          typeof raw.midtrans_order_id === "string" ? raw.midtrans_order_id : null,
-        paymentVerifiedAtMs: raw.payment_verified_at?.toMillis?.() ?? null,
-        settlementHistory: Array.isArray(raw.settlement_history)
-          ? raw.settlement_history
-          : [],
-        escrowStatus: (raw.escrow_status ?? "held") as EscrowStatus,
-        status: normalizeOrderStatus(raw.status),
-        safetyHold: Boolean(raw.safety_hold),
-        safetyReportId:
-          typeof raw.safety_report_id === "string" ? raw.safety_report_id : null,
-        handoverPoint: isValidMapPoint(raw.handover_point) ? raw.handover_point : null,
-        handoverAddress:
-          typeof raw.handover_address === "string" ? raw.handover_address : null,
-        handoverLandmark:
-          typeof raw.handover_landmark === "string" ? raw.handover_landmark : null,
-        handoverDate: raw.handover_start_ms ? wibDate(raw.handover_start_ms) : null,
-        handoverTime: typeof raw.handover_time === "string" ? raw.handover_time : null,
-        acceptedAtMs: raw.accepted_at?.toMillis?.() ?? null,
-        completedAtMs: raw.completed_at?.toMillis?.() ?? null,
-        buyerSatisfied: Boolean(raw.buyer_satisfied),
-        cancelledByBuyerBlock: raw.cancellation_reason === "buyer_contact_block",
-        ...(role === "buyer" && raw.strike_expires_ms
-          ? { strikeExpiresMs: raw.strike_expires_ms }
-          : {}),
-        disputeReason: typeof raw.dispute_reason === "string" ? raw.dispute_reason : null,
-        disputeNote: typeof raw.dispute_note === "string" ? raw.dispute_note : null,
-        disputePhotoUrl: disputePhotoUrls[0] ?? null,
-        disputePhotoUrls,
-        disputePhotoIds,
-        disputeResolutionDecision:
-          raw.dispute_resolution_decision === "refund_buyer" ||
-          raw.dispute_resolution_decision === "release_seller"
-            ? raw.dispute_resolution_decision
-            : null,
-        disputeResolutionReason:
-          typeof raw.dispute_resolution_reason === "string"
-            ? raw.dispute_resolution_reason
-            : null,
-        disputedAtMs: raw.disputed_at?.toMillis?.() ?? null,
-        resolvedAtMs: raw.resolved_at?.toMillis?.() ?? null,
-        createdAtMs: raw.created_at?.toMillis?.() ?? Date.now(),
-      };
-    });
+    const profiles = await fetchProfilesByIds(rawEntries.map((entry) => entry.counterpartyId));
+    const orders: MarketplaceOrderItem[] = rawEntries.map(({ id, role, raw, counterpartyId }) =>
+      mapOrderDocumentToItem(id, raw, role, profiles.get(counterpartyId)),
+    );
 
     orders.sort((a, b) => b.createdAtMs - a.createdAtMs);
     return orders;

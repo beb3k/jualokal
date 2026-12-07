@@ -1,4 +1,22 @@
 import type { DiscoveryCategory } from "./discovery";
+import {
+  HANDOVER_DAY_END_MINUTE,
+  HANDOVER_DAY_START_MINUTE,
+  HANDOVER_WINDOW_DURATION_MINUTES,
+  HANDOVER_WINDOW_START_SLOTS,
+  parseClockMinutes,
+  type HandoverAdjustmentRequest,
+  type HandoverAgreedSchedule,
+  type HandoverPointKind,
+  type HandoverRescheduleRequest,
+  type HandoverScheduleProposal,
+} from "./handover-schedule";
+import type { OrderParty, OrderTerminationReason } from "./handover-lifecycle";
+import type { HandoverPresenceRecord } from "./handover-presence";
+import type {
+  HandoverConfirmationEvidenceItem,
+  HandoverRepeatProposal,
+} from "./handover-resolution";
 import type { MapPoint } from "./map-points";
 import type { SettlementHistoryEntry } from "./payment-domain";
 import type {
@@ -39,29 +57,7 @@ export function compareNearbyListings(a: NearbyListOrder, b: NearbyListOrder) {
 
 export const COD_HANDOVER_MAX_RADIUS_KM = 2;
 
-export const HANDOVER_TIME_SLOTS = [
-  "08:00",
-  "08:30",
-  "09:00",
-  "09:30",
-  "10:00",
-  "10:30",
-  "11:00",
-  "11:30",
-  "12:00",
-  "12:30",
-  "13:00",
-  "13:30",
-  "14:00",
-  "14:30",
-  "15:00",
-  "15:30",
-  "16:00",
-  "16:30",
-  "17:00",
-  "17:30",
-  "18:00",
-] as const;
+export const HANDOVER_TIME_SLOTS = HANDOVER_WINDOW_START_SLOTS;
 
 export const DISPUTE_REASONS = [
   "Barang tidak sesuai",
@@ -111,6 +107,7 @@ export const PAYMENT_METHODS = [
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number]["id"];
 export type OrderStatus =
   | "awaiting_seller"
+  | "schedule_proposed"
   | "handover_scheduled"
   | "completed"
   | "disputed"
@@ -165,6 +162,7 @@ export type MarketplaceOrderItem = {
   sellerId: string;
   role: "buyer" | "seller";
   counterpartyName: string;
+  buyerMemberTier?: MemberTier;
   listingSnapshot: MarketplaceOrderSnapshot;
   paymentMethod: PaymentMethod;
   paymentId?: string | null;
@@ -176,15 +174,48 @@ export type MarketplaceOrderItem = {
   safetyHold?: boolean;
   safetyReportId?: string | null;
   handoverPoint: MapPoint | null;
+  handoverPointKind?: HandoverPointKind | null;
+  handoverPointPublicWellLit?: boolean;
+  frontGateOptIn?: boolean;
   handoverAddress: string | null;
   handoverLandmark: string | null;
   handoverTime: string | null;
+  handoverEndTime?: string | null;
   handoverDate?: string | null;
+  handoverStartMs?: number | null;
+  handoverEndMs?: number | null;
+  scheduleProposal?: HandoverScheduleProposal | null;
+  pendingAdjustment?: HandoverAdjustmentRequest | null;
+  agreedSchedule?: HandoverAgreedSchedule | null;
+  rescheduleRequest?: HandoverRescheduleRequest | null;
+  legacySellerEnteredSchedule?: boolean;
+  proposalDeadlineMs: number;
+  agreementDeadlineMs: number;
+  completionDeadlineMs: number;
+  effectiveCompletionDeadlineMs?: number;
+  completionClockPaused?: boolean;
+  pausedDurationMs?: number;
+  safetyHoldActive?: boolean;
   acceptedAtMs: number | null;
   completedAtMs: number | null;
   buyerSatisfied: boolean;
+  buyerPresence?: HandoverPresenceRecord | null;
+  sellerPresence?: HandoverPresenceRecord | null;
+  buyerHandoverConfirmedAtMs?: number | null;
+  sellerHandoverConfirmedAtMs?: number | null;
+  meetingNumber?: number;
+  meetingClosedAtMs?: number | null;
+  confirmationEvidence?: HandoverConfirmationEvidenceItem[];
+  repeatProposal?: HandoverRepeatProposal | null;
+  disputeCaseType?: "incomplete_handover" | null;
+  disputeOpenedBy?: OrderParty | null;
+  presenceDemoHelperEnabled?: boolean;
   cancelledByBuyerBlock?: boolean;
+  cancellationReason?: OrderTerminationReason | null;
+  cancelledBy?: OrderParty | "system" | null;
+  relistOutcome?: "active" | "paused" | null;
   strikeExpiresMs?: number;
+  strikeReason?: string | null;
   disputeReason: string | null;
   disputeNote: string | null;
   disputePhotoUrl: string | null;
@@ -213,8 +244,8 @@ export function haversineDistanceKm(a: MapPoint, b: MapPoint): number {
 }
 
 export function formatDistanceKm(distanceKm: number): string {
-  if (distanceKm < 0.1) return "< 0,1 km";
-  return `${distanceKm.toFixed(1).replace(".", ",")} km`;
+  if (distanceKm < 0.1) return "< 0.1 km";
+  return `${distanceKm.toFixed(1)} km`;
 }
 
 export function groupListingsBySeller(listings: NearbyListingItem[]): SellerMapGroup[] {
@@ -240,14 +271,12 @@ export function groupListingsBySeller(listings: NearbyListingItem[]): SellerMapG
 }
 
 export function isValidHandoverTimeWib(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  const trimmed = value.trim();
-  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(trimmed);
-  if (!match) return false;
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  const totalMinutes = hours * 60 + minutes;
-  return totalMinutes >= 8 * 60 && totalMinutes <= 18 * 60;
+  const startMinutes = parseClockMinutes(value);
+  if (startMinutes === null) return false;
+  return (
+    startMinutes >= HANDOVER_DAY_START_MINUTE &&
+    startMinutes + HANDOVER_WINDOW_DURATION_MINUTES <= HANDOVER_DAY_END_MINUTE
+  );
 }
 
 export function isValidDisputeReason(value: unknown): value is MaterialMismatchReasonLabel {
@@ -265,6 +294,7 @@ export function isExcludedMismatchReason(value: unknown): boolean {
 }
 
 export function normalizeOrderStatus(value: unknown): OrderStatus {
+  if (value === "schedule_proposed") return "schedule_proposed";
   if (value === "handover_scheduled" || value === "scheduled") return "handover_scheduled";
   if (value === "completed") return "completed";
   if (value === "disputed") return "disputed";
@@ -285,24 +315,52 @@ export function formatPaymentMethodLabel(method: PaymentMethod): string {
 }
 
 export function formatOrderStatusLabel(status: OrderStatus): string {
-  if (status === "awaiting_seller") return "Menunggu Seller";
-  if (status === "handover_scheduled") return "Titik COD Dijadwalkan";
-  if (status === "completed") return "Selesai";
-  if (status === "disputed") return "Komplain Diajukan";
-  if (status === "refunded") return "Refund Selesai";
-  if (status === "under_review") return "Menunggu Mediasi Admin";
-  return "Dibatalkan";
+  if (status === "awaiting_seller") return "Awaiting Seller";
+  if (status === "schedule_proposed") return "Schedule Proposed";
+  if (status === "handover_scheduled") return "Handover Scheduled";
+  if (status === "completed") return "Completed";
+  if (status === "disputed") return "Dispute Opened";
+  if (status === "refunded") return "Refunded";
+  if (status === "under_review") return "Under Admin Review";
+  return "Cancelled";
 }
 
 export function formatEscrowStatusLabel(status: EscrowStatus): string {
-  if (status === "held") return "Escrow Ditahan Aman";
-  if (status === "released") return "Dana Dicairkan ke Seller";
-  return "Dana Dikembalikan ke Buyer";
+  if (status === "held") return "Simulated Escrow Held";
+  if (status === "released") return "Simulated Escrow Released";
+  return "Simulated Escrow Refunded";
+}
+
+export function formatCancellationReasonLabel(
+  reason: OrderTerminationReason | null | undefined,
+): string {
+  if (reason === "buyer_cancellation") return "Cancelled by Buyer";
+  if (reason === "seller_cancellation") return "Cancelled by Seller";
+  if (reason === "scheduling_expiry_proposal") {
+    return "Scheduling Expiry (4-hour proposal deadline missed)";
+  }
+  if (reason === "scheduling_expiry_agreement") {
+    return "Scheduling Expiry (24-hour mutual agreement deadline missed)";
+  }
+  if (reason === "scheduling_expiry_completion") {
+    return "Scheduling Expiry (7-day handover completion deadline missed)";
+  }
+  if (reason === "buyer_contact_block") {
+    return "Cancelled after buyer contact block";
+  }
+  if (reason === "buyer_no_show") {
+    return "Buyer No-Show (15-minute grace period passed)";
+  }
+  if (reason === "seller_no_show") {
+    return "Seller No-Show (15-minute grace period passed)";
+  }
+  return "Order cancelled";
 }
 
 export function isActiveOrderStatus(status: OrderStatus): boolean {
   return (
     status === "awaiting_seller" ||
+    status === "schedule_proposed" ||
     status === "handover_scheduled" ||
     status === "disputed" ||
     status === "under_review"

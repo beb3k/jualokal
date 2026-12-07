@@ -61,8 +61,8 @@ function createRadiusGeoJson(center: MapPoint): FeatureCollection {
 function createCenterPinElement() {
   const el = document.createElement("div");
   el.className = "buyer-center-pin";
-  el.setAttribute("aria-label", "Browsing location");
-  el.innerHTML = `<span class="buyer-center-pin-dot"></span>`;
+  el.setAttribute("aria-label", "Browsing location (Me)");
+  el.innerHTML = `<span class="buyer-center-pin-dot"></span><span class="buyer-center-pin-label">Me</span>`;
   return el;
 }
 
@@ -198,7 +198,7 @@ export function BuyerDiscoveryMap({
     if (!centerMarkerRef.current) {
       centerMarkerRef.current = new maplibre.Marker({
         element: createCenterPinElement(),
-        anchor: "center",
+        anchor: "bottom",
       })
         .setLngLat([searchCenter.lng, searchCenter.lat])
         .addTo(map);

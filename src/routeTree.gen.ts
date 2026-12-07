@@ -14,6 +14,7 @@ import { Route as AdminRouteImport } from './routes/admin'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as RegisterRouteImport } from './routes/register'
+import { Route as ApiOrdersExpiryRouteImport } from './routes/api/orders-expiry'
 import { Route as ApiPhotosRouteImport } from './routes/api/photos'
 
 const IndexRoute = IndexRouteImport.update({
@@ -41,6 +42,11 @@ const RegisterRoute = RegisterRouteImport.update({
   path: '/register',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiOrdersExpiryRoute = ApiOrdersExpiryRouteImport.update({
+  id: '/api/orders-expiry',
+  path: '/api/orders-expiry',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPhotosRoute = ApiPhotosRouteImport.update({
   id: '/api/photos',
   path: '/api/photos',
@@ -53,6 +59,7 @@ export interface FileRoutesByFullPath {
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
+  '/api/orders-expiry': typeof ApiOrdersExpiryRoute
   '/api/photos': typeof ApiPhotosRoute
 }
 export interface FileRoutesByTo {
@@ -61,6 +68,7 @@ export interface FileRoutesByTo {
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
+  '/api/orders-expiry': typeof ApiOrdersExpiryRoute
   '/api/photos': typeof ApiPhotosRoute
 }
 export interface FileRoutesById {
@@ -70,14 +78,28 @@ export interface FileRoutesById {
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
+  '/api/orders-expiry': typeof ApiOrdersExpiryRoute
   '/api/photos': typeof ApiPhotosRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    '/' | '/admin' | '/dashboard' | '/login' | '/register' | '/api/photos'
+    | '/'
+    | '/admin'
+    | '/dashboard'
+    | '/login'
+    | '/register'
+    | '/api/orders-expiry'
+    | '/api/photos'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/admin' | '/dashboard' | '/login' | '/register' | '/api/photos'
+  to:
+    | '/'
+    | '/admin'
+    | '/dashboard'
+    | '/login'
+    | '/register'
+    | '/api/orders-expiry'
+    | '/api/photos'
   id:
     | '__root__'
     | '/'
@@ -85,6 +107,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/login'
     | '/register'
+    | '/api/orders-expiry'
     | '/api/photos'
   fileRoutesById: FileRoutesById
 }
@@ -94,6 +117,7 @@ export interface RootRouteChildren {
   DashboardRoute: typeof DashboardRoute
   LoginRoute: typeof LoginRoute
   RegisterRoute: typeof RegisterRoute
+  ApiOrdersExpiryRoute: typeof ApiOrdersExpiryRoute
   ApiPhotosRoute: typeof ApiPhotosRoute
 }
 
@@ -134,6 +158,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RegisterRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/orders-expiry': {
+      id: '/api/orders-expiry'
+      path: '/api/orders-expiry'
+      fullPath: '/api/orders-expiry'
+      preLoaderRoute: typeof ApiOrdersExpiryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/photos': {
       id: '/api/photos'
       path: '/api/photos'
@@ -150,6 +181,7 @@ const rootRouteChildren: RootRouteChildren = {
   DashboardRoute: DashboardRoute,
   LoginRoute: LoginRoute,
   RegisterRoute: RegisterRoute,
+  ApiOrdersExpiryRoute: ApiOrdersExpiryRoute,
   ApiPhotosRoute: ApiPhotosRoute,
 }
 export const routeTree = rootRouteImport

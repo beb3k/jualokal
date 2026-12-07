@@ -11,6 +11,7 @@ import {
   type SafetyCategory,
 } from "@/safety";
 import { deriveMemberTier } from "@/trust";
+import { appendOpenPauseInterval, closeOpenPauseIntervals } from "./order-lifecycle.server";
 import { contactBlockRef } from "./contact-block.server";
 import {
   getAdminFirestore,
@@ -412,6 +413,9 @@ export const fileSafetyReport = createServerFn({ method: "POST" })
                 });
                 tx.update(marketplaceOrdersCollection().doc(entry.id), {
                   safety_hold: true,
+                  safety_hold_active: true,
+                  safety_hold_previous_status: entry.raw.safety_hold_previous_status ?? status,
+                  completion_pause_intervals: appendOpenPauseInterval(entry.raw.completion_pause_intervals, "safety_hold", nowMs),
                   safety_report_id: reportId,
                   escrow_status: "held",
                   status: nextStatus,
@@ -775,6 +779,9 @@ export const adminReviewSafetyReport = createServerFn({ method: "POST" })
                   status: "refunded",
                   escrow_status: "refunded",
                   safety_hold: false,
+                  safety_hold_active: false,
+                  safety_hold_previous_status: FieldValue.delete(),
+                  completion_pause_intervals: closeOpenPauseIntervals(order.completion_pause_intervals, nowMs, "safety_hold"),
                   settlement_history: appendSettlementEntry(order.settlement_history, entry),
                   resolved_at: stamp,
                   updated_at: stamp,
@@ -801,11 +808,14 @@ export const adminReviewSafetyReport = createServerFn({ method: "POST" })
             heldOrdersSnap.docs.forEach((orderDoc) => {
               const order = orderDoc.data() as Partial<MarketplaceOrderDocument>;
               if (order.safety_hold && order.escrow_status === "held") {
-                const resumedStatus = order.handover_point
+                const resumedStatus = order.safety_hold_previous_status ?? (order.handover_point
                   ? "handover_scheduled"
-                  : "awaiting_seller";
+                  : "awaiting_seller");
                 tx.update(orderDoc.ref, {
                   safety_hold: false,
+                  safety_hold_active: false,
+                  safety_hold_previous_status: FieldValue.delete(),
+                  completion_pause_intervals: closeOpenPauseIntervals(order.completion_pause_intervals, nowMs, "safety_hold"),
                   status: resumedStatus,
                   settlement_history: appendSettlementEntry(order.settlement_history, {
                     status: "escrow_held",

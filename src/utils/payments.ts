@@ -41,6 +41,7 @@ import {
   type SellerListingDocument,
 } from "./firebase.server";
 import { getSessionUser } from "./session.server";
+import { mapOrderDocumentToItem } from "./order-mapper.server";
 
 type CreateSnapSessionInput = {
   listingId: string;
@@ -58,13 +59,6 @@ type VerifySnapPaymentInput = {
   simulatedOutcome: "settlement" | "expire" | "deny" | "cancel";
   simulatedTiming: "on_time" | "late";
 };
-
-function formatPublicIdentity(profile: MemberProfile | undefined): string {
-  if (!profile || !profile.public_first_name) return "Member";
-  return [profile.public_first_name, profile.public_last_initial]
-    .filter((part): part is string => typeof part === "string" && part.length > 0)
-    .join(" ");
-}
 
 function parsePaymentIdInput(input: unknown): { paymentId: string } {
   if (typeof input !== "object" || input === null) {
@@ -453,10 +447,11 @@ export const verifySnapPayment = createServerFn({ method: "POST" })
                   ok: true as const,
                   status: "paid" as const,
                   session: toSnapSessionView(raw),
-                  order: mapCreatedOrder(
+                  order: mapOrderDocumentToItem(
                     existingOrderSnap.id,
                     existingOrder,
-                    formatPublicIdentity(sellerSnap.data() as MemberProfile | undefined),
+                    "buyer",
+                    sellerSnap.data() as MemberProfile | undefined,
                   ),
                 };
               }
@@ -729,7 +724,7 @@ export const verifySnapPayment = createServerFn({ method: "POST" })
             dispute_resolved_by: null,
             disputed_at: null,
             resolved_at: null,
-            created_at: Timestamp.fromMillis(nowMs),
+            created_at: Timestamp.fromMillis(effectiveVerifiedAtMs),
             updated_at: Timestamp.fromMillis(nowMs),
           };
           tx.create(orderRef, orderPayload);
@@ -754,7 +749,7 @@ export const verifySnapPayment = createServerFn({ method: "POST" })
               verified_at_ms: effectiveVerifiedAtMs,
               settlement_history: nextHistory,
             }),
-            order: mapCreatedOrder(orderRef.id, orderPayload, formatPublicIdentity(seller)),
+            order: mapOrderDocumentToItem(orderRef.id, orderPayload, "buyer", seller),
           };
         });
 
@@ -770,54 +765,6 @@ export const verifySnapPayment = createServerFn({ method: "POST" })
       }
     },
   );
-
-function mapCreatedOrder(
-  orderId: string,
-  order: MarketplaceOrderDocument,
-  counterpartyName: string,
-): MarketplaceOrderItem {
-  return {
-    id: orderId,
-    listingId: order.listing_id,
-    buyerId: order.buyer_id,
-    sellerId: order.seller_id,
-    role: "buyer",
-    counterpartyName,
-    listingSnapshot: {
-      title: order.listing_snapshot.title,
-      photoDataUrl: listingPhotos(order.listing_snapshot)[0] ?? null,
-      priceIdr: order.listing_snapshot.price_idr,
-      category: order.listing_snapshot.category,
-      condition: order.listing_snapshot.condition,
-    },
-    paymentMethod: order.payment_method,
-    paymentId: order.payment_id ?? null,
-    midtransOrderId: order.midtrans_order_id ?? null,
-    paymentVerifiedAtMs: order.payment_verified_at?.toMillis?.() ?? null,
-    settlementHistory: order.settlement_history ?? [],
-    escrowStatus: order.escrow_status,
-    status: order.status,
-    safetyHold: Boolean(order.safety_hold),
-    safetyReportId: order.safety_report_id ?? null,
-    handoverPoint: null,
-    handoverAddress: null,
-    handoverLandmark: null,
-    handoverTime: null,
-    acceptedAtMs: null,
-    completedAtMs: null,
-    buyerSatisfied: false,
-    disputeReason: null,
-    disputeNote: null,
-    disputePhotoUrl: null,
-    disputePhotoUrls: [],
-    disputePhotoIds: [],
-    disputeResolutionDecision: null,
-    disputeResolutionReason: null,
-    disputedAtMs: null,
-    resolvedAtMs: null,
-    createdAtMs: order.created_at?.toMillis?.() ?? Date.now(),
-  };
-}
 
 export const getMyPaymentSessions = createServerFn({ method: "GET" }).handler(
   async (): Promise<SnapPaymentSessionView[]> => {

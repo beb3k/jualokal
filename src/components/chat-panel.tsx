@@ -1,7 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronDown, MessageCircle, SendHorizontal } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ADJUSTMENT_CUTOFF_MS, chatPrompts, REPLY_LIMIT, type ChatTarget, type ChatView } from "@/chat";
 import { cancelBlockedOrder, blockChatContact, getChat, getListingQuestions, sendChat } from "@/utils/chat";
 import { Button } from "./ui/button";
+
+function formatChatTimestamp(sentAt: number): string {
+  const date = new Date(sentAt);
+  const now = new Date();
+  const time = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const isSameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (isSameDay) return time;
+  const day = date.toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
+  return `${day}, ${time}`;
+}
 
 export function ChatPanel({ target, label, onBlocked }: { target: ChatTarget; label: string; onBlocked?: () => void }) {
   const [open, setOpen] = useState(false);
@@ -13,7 +27,14 @@ export function ChatPanel({ target, label, onBlocked }: { target: ChatTarget; la
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        {label}
+        <span className="order-chat-toggle-label">
+          <MessageCircle aria-hidden="true" className="size-4" />
+          <span>{label}</span>
+        </span>
+        <ChevronDown
+          aria-hidden="true"
+          className={"order-chat-toggle-chevron size-4" + (open ? " is-open" : "")}
+        />
       </button>
       {open && <Conversation key={JSON.stringify(target)} target={target} onBlocked={onBlocked} />}
     </div>
@@ -32,6 +53,8 @@ export function Conversation({ target, onBlocked }: { target: ChatTarget; onBloc
   const [description, setDescription] = useState("");
   const [now, setNow] = useState(Date.now);
   const request = useRef(0);
+  const logRef = useRef<HTMLDivElement | null>(null);
+  const replyInputId = useId();
   const { kind, id, buyerId } = target;
   const refresh = useCallback(async () => {
     const current = ++request.current;
@@ -63,6 +86,12 @@ export function Conversation({ target, onBlocked }: { target: ChatTarget; onBloc
   useEffect(() => {
     if (chat?.contactBlocked) onBlocked?.();
   }, [chat?.contactBlocked, onBlocked]);
+
+  useEffect(() => {
+    const el = logRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [chat?.messages.length]);
 
   const cutoff = chat?.handoverAt == null ? null : chat.handoverAt - ADJUSTMENT_CUTOFF_MS;
   useEffect(() => {
@@ -110,83 +139,141 @@ export function Conversation({ target, onBlocked }: { target: ChatTarget; onBloc
   return (
     <div className="order-chat-box">
       {error && (
-        <p role="alert" className="seller-feedback-error">
+        <p role="alert" className="order-chat-alert seller-feedback-error">
           {error}
         </p>
       )}
-      {notice && <p role="status">{notice}</p>}
-      {!chat && !error && <p role="status">Loading conversation…</p>}
+      {notice && (
+        <p role="status" className="order-chat-notice">
+          {notice}
+        </p>
+      )}
+      {!chat && !error && (
+        <div className="order-chat-messages">
+          <p role="status" className="order-chat-empty">
+            Loading conversation…
+          </p>
+        </div>
+      )}
       {chat && (
         <>
-          <div className="order-chat-messages" role="log" aria-label="Message history">
+          <div ref={logRef} className="order-chat-messages" role="log" aria-label="Message history">
             {chat.messages.length === 0 && <p className="order-chat-empty">No messages yet.</p>}
-            {chat.messages.map((message) => (
-              <div
-                key={message.id}
-                className={"order-chat-bubble " + (message.role === chat.role ? "is-mine" : "is-theirs")}
-              >
-                <div className="order-chat-bubble-meta">
-                  <strong>{message.role === chat.role ? "You" : message.senderName}</strong>
-                  <time dateTime={new Date(message.sentAt).toISOString()}>
-                    {new Date(message.sentAt).toLocaleString("en-GB")}
+            {chat.messages.map((message) => {
+              const isMine = message.role === chat.role;
+              return (
+                <div
+                  key={message.id}
+                  className={"order-chat-bubble " + (isMine ? "is-mine" : "is-theirs")}
+                >
+                  {!isMine && <strong className="order-chat-sender">{message.senderName}</strong>}
+                  <p className="order-chat-text">{message.text}</p>
+                  <time
+                    className="order-chat-time"
+                    dateTime={new Date(message.sentAt).toISOString()}
+                    title={new Date(message.sentAt).toLocaleString("en-GB")}
+                  >
+                    {formatChatTimestamp(message.sentAt)}
                   </time>
                 </div>
-                <p>{message.text}</p>
-              </div>
-            ))}
+              );
+            })}
           </div>
           {chat.readOnly ? (
-            <p className="order-chat-archive-note">This conversation is read-only.</p>
+            <div className="order-chat-composer">
+              <p className="order-chat-archive-note">This conversation is read-only.</p>
+            </div>
           ) : chat.role === "buyer" ? (
-            <div className="order-chat-predefined" role="group" aria-label="Preset messages">
-              {chatPrompts(kind, chat.handoverAt, Math.max(now, Date.now())).map((prompt) => (
-                <button
-                  type="button"
-                  className="order-chat-quick-btn"
-                  key={prompt.id}
-                  disabled={busy}
-                  onClick={() => void submit("prompt", prompt.id)}
-                >
-                  {prompt.text}
-                </button>
-              ))}
+            <div className="order-chat-composer">
+              <p className="order-chat-composer-hint">Tap a quick message to send</p>
+              <div className="order-chat-predefined" role="group" aria-label="Preset messages">
+                {chatPrompts(kind, chat.handoverAt, Math.max(now, Date.now())).map((prompt) => (
+                  <button
+                    type="button"
+                    className="order-chat-quick-btn"
+                    key={prompt.id}
+                    disabled={busy}
+                    onClick={() => void submit("prompt", prompt.id)}
+                  >
+                    {prompt.text}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : (
             <form
-              className="order-chat-form"
+              className="order-chat-composer order-chat-form"
               onSubmit={(event) => {
                 event.preventDefault();
                 void submit("reply");
               }}
             >
-              <label>
-                Seller reply
+              <div className="order-chat-input-row">
+                <label className="sr-only" htmlFor={replyInputId}>
+                  Seller reply
+                </label>
                 <textarea
-                  className="seller-textarea"
+                  id={replyInputId}
+                  className="order-chat-input"
+                  placeholder="Type a reply…"
+                  rows={1}
                   value={draft}
                   onChange={(event) => setDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault();
+                      if (!busy && draft.trim() && draftLength <= REPLY_LIMIT) {
+                        void submit("reply");
+                      }
+                    }
+                  }}
                   required
                 />
-                <small>
+                <button
+                  aria-label="Send reply"
+                  className="order-chat-send-btn"
+                  disabled={busy || !draft.trim() || draftLength > REPLY_LIMIT}
+                  title="Send reply"
+                  type="submit"
+                >
+                  <SendHorizontal aria-hidden="true" className="size-4" />
+                </button>
+              </div>
+              <div className="order-chat-input-meta">
+                {draftLength > REPLY_LIMIT ? (
+                  <span className="order-chat-limit-error" role="alert">
+                    Shorten your reply to 150 characters.
+                  </span>
+                ) : (
+                  <span className="order-chat-enter-hint">Enter to send · Shift+Enter for new line</span>
+                )}
+                <small className={draftLength > REPLY_LIMIT ? "is-over" : ""}>
                   {draftLength}/{REPLY_LIMIT} characters
                 </small>
-                {draftLength > REPLY_LIMIT && (
-                  <span role="alert">Shorten your reply to 150 characters.</span>
-                )}
-              </label>
-              <Button disabled={busy || !draft.trim() || draftLength > REPLY_LIMIT} type="submit">
-                Send reply
-              </Button>
+              </div>
             </form>
           )}
-          {chat.canCancelBlockedOrder && <Button type="button" disabled={busy} onClick={() => {
-            if (window.confirm("Cancel this buyer-blocked order, refund escrow and return the item to sale?")) void submit("recover");
-          }}>Cancel blocked order</Button>}
+          {chat.canCancelBlockedOrder && (
+            <div className="order-chat-utility-bar">
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  if (window.confirm("Cancel this buyer-blocked order, refund escrow and return the item to sale?"))
+                    void submit("recover");
+                }}
+              >
+                Cancel blocked order
+              </Button>
+            </div>
+          )}
           {chat.opened && (
-            <div className="seller-form-actions">
+            <div className="order-chat-utility-bar">
               {!chat.contactBlocked && (
                 <Button
                   type="button"
+                  size="sm"
                   variant="outline"
                   disabled={busy}
                   onClick={() => {
@@ -202,6 +289,7 @@ export function Conversation({ target, onBlocked }: { target: ChatTarget; onBloc
               )}
               <Button
                 type="button"
+                size="sm"
                 variant="outline"
                 aria-expanded={reporting}
                 onClick={() => setReporting(!reporting)}
@@ -212,7 +300,7 @@ export function Conversation({ target, onBlocked }: { target: ChatTarget; onBloc
           )}
           {reporting && (
             <form
-              className="seller-field-group"
+              className="order-chat-report-form seller-field-group"
               onSubmit={(event) => {
                 event.preventDefault();
                 void submit("report");

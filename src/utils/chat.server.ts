@@ -11,6 +11,7 @@ import {
   sellerListingsCollection,
   type MarketplaceOrderDocument,
 } from "./firebase.server";
+import { appendOpenPauseInterval } from "./order-lifecycle.server";
 import { getSessionUser } from "./session.server";
 
 const unavailable = "This conversation is unavailable.";
@@ -246,7 +247,7 @@ export async function stopContact(
         ]);
 
       let safetyHoldApplied = false;
-      if (immediateDanger) {
+      if (immediateDanger && !existingReportSnap.exists) {
         const orderDocs = orderSnap?.exists
           ? [orderSnap]
           : [...(buyerOrdersSnap?.docs ?? []), ...(sellerOrdersSnap?.docs ?? [])];
@@ -264,6 +265,9 @@ export async function stopContact(
               : [];
             tx.update(doc.ref, {
               safety_hold: true,
+              safety_hold_active: true,
+              safety_hold_previous_status: raw.safety_hold_previous_status ?? status,
+              completion_pause_intervals: appendOpenPauseInterval(raw.completion_pause_intervals, "safety_hold", nowMs),
               safety_report_id: reportId,
               escrow_status: "held",
               status: nextStatus,

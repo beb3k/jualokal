@@ -596,10 +596,28 @@ export function BuyerWorkspace({
               </div>
 
               <div className="buyer-detail-section">
-                <p className="eyebrow">Description</p>
-                <p className="buyer-detail-desc">{selectedListing.description}</p>
-                {selectedListing.disclosure && <><h2>Condition disclosure</h2><p>{selectedListing.disclosure}</p></>}
-                {selectedListing.specifications && <><h2>Measurements and specifications</h2><p>{selectedListing.specifications}</p></>}
+                <section className="buyer-detail-group">
+                  <h2 className="buyer-detail-group-title">Description</h2>
+                  <div className="buyer-detail-box">
+                    <p className="buyer-detail-desc">{selectedListing.description}</p>
+                  </div>
+                </section>
+                {selectedListing.disclosure && (
+                  <section className="buyer-detail-group">
+                    <h2 className="buyer-detail-group-title">Condition disclosure</h2>
+                    <div className="buyer-detail-box">
+                      <p className="buyer-detail-desc">{selectedListing.disclosure}</p>
+                    </div>
+                  </section>
+                )}
+                {selectedListing.specifications && (
+                  <section className="buyer-detail-group">
+                    <h2 className="buyer-detail-group-title">Measurements and specifications</h2>
+                    <div className="buyer-detail-box">
+                      <p className="buyer-detail-desc">{selectedListing.specifications}</p>
+                    </div>
+                  </section>
+                )}
               </div>
 
               <div className="seller-privacy-banner">

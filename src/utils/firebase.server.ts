@@ -10,6 +10,12 @@ import type {
   OrderStatus,
   PaymentMethod,
 } from "@/buyer-domain";
+import type {
+  CompletionPauseKind,
+  OrderParty,
+  OrderTerminationReason,
+} from "@/handover-lifecycle";
+import type { PresenceResultCode, PresenceSource } from "@/handover-presence";
 import type { MapPoint } from "@/map-points";
 import type {
   SettlementHistoryEntry,
@@ -35,6 +41,81 @@ export function isIdentityVerifiedStatus(status: unknown): boolean {
   return status === "verified" || status === "simulated_verified";
 }
 
+export type ReliabilityStrikeDocument = {
+  id: string;
+  order_id: string;
+  reason: string;
+  issued_at_ms: number;
+  expires_at_ms: number;
+  cleared_at_ms: number | null;
+};
+
+export type CompletionPauseIntervalDocument = {
+  kind: CompletionPauseKind;
+  started_at_ms: number;
+  ended_at_ms: number | null;
+};
+
+export type HandoverPresenceDocument = {
+  eligible: boolean;
+  result: PresenceResultCode;
+  timestamp_ms: number;
+  accuracy_m: number | null;
+  source: PresenceSource;
+};
+
+export type HandoverConfirmationEvidenceDocument = {
+  meeting_number: number;
+  party: OrderParty;
+  confirmed_at_ms: number;
+  buyer_presence: HandoverPresenceDocument | null;
+  seller_presence: HandoverPresenceDocument | null;
+};
+
+export type HandoverRepeatProposalDocument = {
+  windows: Array<{
+    id: string;
+    date: string;
+    start_time: string;
+    end_time: string;
+    start_ms: number;
+    end_ms: number;
+  }>;
+  proposed_at_ms: number;
+  proposed_by: string;
+  status: "pending" | "accepted" | "declined";
+  accepted_at_ms: number | null;
+  accepted_window_id: string | null;
+};
+
+export type AdminDisputeCaseDocument = {
+  case_id: string;
+  order_id: string;
+  listing_id: string;
+  listing_title: string;
+  price_idr: number;
+  buyer_id: string;
+  seller_id: string;
+  case_type: "incomplete_handover";
+  status: "open" | "resolved";
+  escrow_status: EscrowStatus;
+  opened_by_id: string;
+  opened_by_role: OrderParty;
+  note: string;
+  meeting_number: number;
+  confirmation_evidence: HandoverConfirmationEvidenceDocument[];
+  opened_at_ms: number;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+};
+
+export function isPresenceDemoHelperAllowedOnServer(): boolean {
+  return (
+    useFirebaseEmulators ||
+    process.env.JUALOKAL_ALLOW_DEMO_PRESENCE_HELPER === "true"
+  );
+}
+
 // Firestore document `member_profiles/{memberId}`.
 // Protected account fields (`member_tier`, `identity_verification_status`,
 // `is_admin`, handover counters, strikes, suspension, and restriction) are
@@ -54,6 +135,7 @@ export type MemberProfile = {
   member_tier?: MemberTier;
   is_admin?: boolean;
   active_strike_count?: number;
+  reliability_strikes?: ReliabilityStrikeDocument[];
   suspended_until_ms?: number | null;
   has_tier_blocker?: boolean;
   buyer_strike_expires_ms?: number;
@@ -83,29 +165,58 @@ export type SellerPrivateProfileDocument = {
   updated_at: Timestamp;
 };
 
+export function getActiveReliabilityStrikes(
+  profile: Partial<MemberProfile> | undefined,
+  nowMs = Date.now(),
+): ReliabilityStrikeDocument[] {
+  if (!Array.isArray(profile?.reliability_strikes)) return [];
+  return profile.reliability_strikes.filter(
+    (strike) =>
+      strike &&
+      typeof strike.id === "string" &&
+      strike.cleared_at_ms === null &&
+      typeof strike.expires_at_ms === "number" &&
+      Number.isFinite(strike.expires_at_ms) &&
+      strike.expires_at_ms > nowMs,
+  );
+}
+
 export function isMemberSuspended(
   profile: Partial<MemberProfile> | undefined,
   nowMs = Date.now(),
 ): boolean {
-  return (
+  const suspendedUntil = Math.max(
     typeof profile?.suspended_until_ms === "number" &&
-    Number.isFinite(profile.suspended_until_ms) &&
-    profile.suspended_until_ms > nowMs
+      Number.isFinite(profile.suspended_until_ms)
+      ? profile.suspended_until_ms
+      : 0,
+    typeof profile?.trade_suspended_until_ms === "number" &&
+      Number.isFinite(profile.trade_suspended_until_ms)
+      ? profile.trade_suspended_until_ms
+      : 0,
   );
+  return suspendedUntil > nowMs;
 }
 
 export function hasProfileTierBlocker(
   profile: Partial<MemberProfile> | undefined,
+  nowMs = Date.now(),
 ): boolean {
+  if (profile?.has_tier_blocker) return true;
+  if (Array.isArray(profile?.reliability_strikes)) {
+    return getActiveReliabilityStrikes(profile, nowMs).length > 0;
+  }
   return Boolean(
-    profile?.has_tier_blocker ||
-      (typeof profile?.active_strike_count === "number" &&
-        profile.active_strike_count > 0),
+    (typeof profile?.active_strike_count === "number" &&
+      profile.active_strike_count > 0) ||
+      (typeof profile?.buyer_strike_expires_ms === "number" &&
+        profile.buyer_strike_expires_ms > nowMs),
   );
 }
 
 export function resolveMemberTier(
   profile: Partial<MemberProfile> | undefined,
+  nowMs = Date.now(),
 ): MemberTier {
   if (!profile) return "basic";
   const identityVerified = isIdentityVerifiedStatus(
@@ -113,7 +224,7 @@ export function resolveMemberTier(
   );
   if (!identityVerified) return "basic";
 
-  if (hasProfileTierBlocker(profile)) return "verified";
+  if (hasProfileTierBlocker(profile, nowMs)) return "verified";
 
   if (Array.isArray(profile.qualifying_partner_ids)) {
     return deriveMemberTier({
@@ -167,16 +278,110 @@ export type MarketplaceOrderDocument = {
   status: OrderStatus;
   safety_hold?: boolean;
   safety_report_id?: string | null;
+  safety_hold_previous_status?: OrderStatus;
   handover_point: MapPoint | null;
+  handover_point_source?: "osm_directory" | "custom_pin" | "front_gate" | null;
+  handover_point_kind?: "public" | "front_gate" | null;
+  handover_point_public_well_lit?: boolean;
+  front_gate_opt_in?: boolean;
   handover_address: string | null;
   handover_landmark: string | null;
   handover_time: string | null;
   handover_start_ms?: number | null;
+  handover_end_ms?: number | null;
+  schedule_proposal?: {
+    point_kind: "public" | "front_gate";
+    public_and_well_lit: boolean;
+    front_gate_opt_in: boolean;
+    windows: Array<{
+      id: string;
+      date: string;
+      start_time: string;
+      end_time: string;
+      start_ms: number;
+      end_ms: number;
+    }>;
+    proposed_at_ms: number;
+    proposed_by: string;
+  } | null;
+  pending_adjustment?: {
+    window: {
+      id: string;
+      date: string;
+      start_time: string;
+      end_time: string;
+      start_ms: number;
+      end_ms: number;
+    };
+    requested_at_ms: number;
+    requested_by: string;
+    status: "pending" | "approved" | "declined";
+    reviewed_at_ms: number | null;
+    reviewed_by: string | null;
+  } | null;
+  agreed_schedule?: {
+    window: {
+      id: string;
+      date: string;
+      start_time: string;
+      end_time: string;
+      start_ms: number;
+      end_ms: number;
+    };
+    agreed_at_ms: number;
+    agreed_by:
+      | "buyer"
+      | "seller_approved_adjustment"
+      | "seller_approved_reschedule"
+      | "buyer_accepted_repeat";
+    buyer_agreed_at_ms: number;
+    seller_approved_at_ms: number | null;
+  } | null;
+  reschedule_request?: {
+    window: {
+      id: string;
+      date: string;
+      start_time: string;
+      end_time: string;
+      start_ms: number;
+      end_ms: number;
+    };
+    previous_window: {
+      id: string;
+      date: string;
+      start_time: string;
+      end_time: string;
+      start_ms: number;
+      end_ms: number;
+    };
+    requested_at_ms: number;
+    requested_by: string;
+    status: "pending" | "approved" | "declined";
+    reviewed_at_ms: number | null;
+    reviewed_by: string | null;
+  } | null;
   accepted_at: Timestamp | null;
   completed_at: Timestamp | null;
   buyer_satisfied: boolean;
-  cancellation_reason?: "buyer_contact_block";
+  buyer_presence?: HandoverPresenceDocument | null;
+  seller_presence?: HandoverPresenceDocument | null;
+  buyer_handover_confirmed_at_ms?: number | null;
+  seller_handover_confirmed_at_ms?: number | null;
+  handover_credited_at_ms?: number | null;
+  meeting_number?: number;
+  meeting_closed_at_ms?: number | null;
+  confirmation_evidence?: HandoverConfirmationEvidenceDocument[];
+  repeat_proposal?: HandoverRepeatProposalDocument | null;
+  dispute_case_type?: "incomplete_handover" | null;
+  dispute_opened_by?: OrderParty | null;
+  cancellation_reason?: OrderTerminationReason;
+  cancelled_by?: OrderParty | "system" | null;
+  strike_party?: OrderParty | null;
+  strike_reason?: string | null;
   strike_expires_ms?: number;
+  relist_outcome?: "active" | "paused" | null;
+  safety_hold_active?: boolean;
+  completion_pause_intervals?: CompletionPauseIntervalDocument[];
   dispute_reason?: string | null;
   dispute_note?: string | null;
   dispute_photo_url?: string | null;
@@ -287,6 +492,7 @@ export const ORDER_MESSAGES_SUBCOLLECTION = "messages";
 export const VERIFICATION_REQUESTS = "verification_requests";
 export const PAYMENT_SESSIONS = "payment_sessions";
 export const SAFETY_REPORTS = "safety_reports";
+export const DISPUTE_CASES = "dispute_cases";
 
 function getAdminApp() {
   if (useFirebaseEmulators) {
@@ -319,6 +525,10 @@ export function sellerListingsCollection() {
 
 export function marketplaceOrdersCollection() {
   return getAdminFirestore().collection(MARKETPLACE_ORDERS);
+}
+
+export function disputeCasesCollection() {
+  return getAdminFirestore().collection(DISPUTE_CASES);
 }
 
 export function orderMessagesCollection(orderId: string) {
