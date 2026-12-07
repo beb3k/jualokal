@@ -142,6 +142,15 @@ test("Basic Member completes Seller Activation with private Home Anchor and payo
     public_last_initial: { stringValue: "W" },
   });
 
+  // Deny geolocation to confirm manual pin placement still works cleanly.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.geolocation, "getCurrentPosition", {
+      value: (_success: PositionCallback, fail: PositionErrorCallback) => {
+        fail({ code: 1 } as GeolocationPositionError);
+      },
+    });
+  });
+
   await signInOnPage(page, sellerEmail);
   await expect(page.getByRole("heading", { name: "Basic Member" })).toBeVisible();
 
@@ -149,16 +158,95 @@ test("Basic Member completes Seller Activation with private Home Anchor and payo
   const dialog = page.getByRole("dialog", { name: "Seller Activation" });
   await expect(dialog).toBeVisible();
 
+  // Verify full-viewport wizard shell and large map surface.
+  const viewport = page.viewportSize()!;
+  const dialogBox = await dialog.boundingBox();
+  expect(dialogBox).not.toBeNull();
+  expect(Math.abs(dialogBox!.width - viewport.width)).toBeLessThanOrEqual(2);
+  expect(Math.abs(dialogBox!.height - viewport.height)).toBeLessThanOrEqual(2);
+
+  // Keep buyer-only membership exits without activating.
+  await dialog.getByRole("button", { name: "Keep buyer-only membership" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Activate selling" })).toBeVisible();
+
+  // Re-open wizard for full 3-step completion.
+  await page.getByRole("button", { name: "Activate selling" }).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("Step 1 of 3").first()).toBeVisible();
+  await expect(dialog.getByLabel("Bank or e-wallet")).toHaveCount(0);
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+
+  const mapStageBox = await dialog.locator(".seller-map-stage").boundingBox();
+  expect(mapStageBox).not.toBeNull();
+  if (testInfo.project.name === "desktop") {
+    expect(mapStageBox!.width).toBeGreaterThanOrEqual(viewport.width * 0.6);
+  } else {
+    expect(mapStageBox!.height).toBeGreaterThanOrEqual(320);
+  }
+
+  const continueBtn = dialog.getByRole("button", { name: "Continue" });
+  await expect(continueBtn).toBeDisabled();
+
+  // Denied My location still allows manual pin placement.
+  await dialog.getByRole("button", { name: "My location" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Device location permission is unavailable");
+
   await dialog.getByRole("button", { name: "Place pin at map center" }).click();
   await dialog
     .getByLabel("Location label / address")
     .fill("Jl. Dipatiukur No. 12, Coblong, Bandung");
   await dialog.getByLabel("Landmark note (optional)").fill("Near corner coffee shop");
+  await expect(continueBtn).toBeEnabled();
+  await continueBtn.click();
+
+  // Step 2: Private payout destination on its own screen.
+  await expect(dialog.getByText("Step 2 of 3").first()).toBeVisible();
+  await expect(dialog.getByLabel("Location label / address")).toHaveCount(0);
+  await expect(continueBtn).toBeDisabled();
+
   await dialog.getByLabel("Bank or e-wallet").fill("BCA");
   await dialog.getByLabel("Account or e-wallet number").fill("1234567890");
   await dialog.getByLabel("Account holder name").fill("Rani Wijaya");
+  await expect(continueBtn).toBeEnabled();
+
+  // Moving Back and Continue preserves entered values and pin.
+  await dialog.getByRole("button", { name: "Back" }).click();
+  await expect(dialog.getByText("Step 1 of 3").first()).toBeVisible();
+  await expect(dialog.getByLabel("Location label / address")).toHaveValue(
+    "Jl. Dipatiukur No. 12, Coblong, Bandung",
+  );
+  await expect(dialog.getByLabel("Landmark note (optional)")).toHaveValue(
+    "Near corner coffee shop",
+  );
+  await expect(dialog.getByText("Private pin placed")).toBeVisible();
+  await continueBtn.click();
+  await expect(dialog.getByLabel("Bank or e-wallet")).toHaveValue("BCA");
+  await expect(dialog.getByLabel("Account or e-wallet number")).toHaveValue("1234567890");
+  await expect(dialog.getByLabel("Account holder name")).toHaveValue("Rani Wijaya");
+  await continueBtn.click();
+
+  // Step 3: Selling and handover rules on its own screen with masked summary and no browser persistence.
+  await expect(dialog.getByText("Step 3 of 3").first()).toBeVisible();
+  await expect(dialog).toContainText("2 km Seller Convenience Zone");
+  await expect(dialog).toContainText("BCA · •••• 7890 · Rani Wijaya");
+  await expect(dialog).not.toContainText("1234567890");
+
+  const storedSecrets = await page.evaluate(() => {
+    const all = [
+      ...Object.values(window.localStorage),
+      ...Object.values(window.sessionStorage),
+    ].join(" ");
+    return all;
+  });
+  expect(storedSecrets).not.toContain("1234567890");
+  expect(storedSecrets).not.toContain("Dipatiukur");
+
+  const completeBtn = dialog.getByRole("button", { name: "Complete Seller Activation" });
+  await expect(completeBtn).toBeDisabled();
   await dialog.getByRole("checkbox").check();
-  await dialog.getByRole("button", { name: "Complete Seller Activation" }).click();
+  await expect(completeBtn).toBeEnabled();
+  await completeBtn.click();
 
   // Basic Member enters Seller Workspace immediately without manual approval or verification.
   await expect(page.getByRole("heading", { name: "Set your Home Anchor" })).toBeVisible({
@@ -179,7 +267,10 @@ test("Basic Member completes Seller Activation with private Home Anchor and payo
 
   // Persists across full page reload.
   await page.reload();
-  await page.getByRole("button", { name: "Open Seller workspace" }).click();
+  const openSellerBtn = page.getByRole("button", { name: "Open Seller workspace" });
+  if (await openSellerBtn.isVisible({ timeout: 2_000 }).catch(() => false)) {
+    await openSellerBtn.click();
+  }
   await expect(page.getByRole("heading", { name: "Set your Home Anchor" })).toBeVisible({
     timeout: 15_000,
   });

@@ -58,6 +58,7 @@ export type JualokalMapProps = {
   radiusCircle?: JualokalRadiusCircle | null;
   markers: JualokalMapMarker[];
   onMapClick?: (point: MapPoint) => void;
+  onCenterChange?: (point: MapPoint) => void;
   showGranularityControl?: boolean;
   className?: string;
   children?: ReactNode;
@@ -370,6 +371,7 @@ function SlippyFallbackMap({
   radiusCircle,
   markers,
   onMapClick,
+  onCenterChange,
   granularity,
   onGranularityChange,
   showGranularityControl,
@@ -384,6 +386,7 @@ function SlippyFallbackMap({
   radiusCircle?: JualokalRadiusCircle | null;
   markers: JualokalMapMarker[];
   onMapClick?: (point: MapPoint) => void;
+  onCenterChange?: (point: MapPoint) => void;
   granularity: MapGranularity;
   onGranularityChange: (next: MapGranularity) => void;
   showGranularityControl: boolean;
@@ -398,6 +401,15 @@ function SlippyFallbackMap({
   });
   const cameraRef = useRef(camera);
   cameraRef.current = camera;
+  const onCenterChangeRef = useRef(onCenterChange);
+  onCenterChangeRef.current = onCenterChange;
+
+  useEffect(() => {
+    onCenterChangeRef.current?.({
+      lat: Number(camera.center.lat.toFixed(6)),
+      lng: Number(camera.center.lng.toFixed(6)),
+    });
+  }, [camera.center.lat, camera.center.lng]);
 
   // Target camera tracks the destination of any in-flight animation so rapid
   // +/- clicks or scroll ticks compound smoothly without jumping.
@@ -903,6 +915,7 @@ export function JualokalMap({
   radiusCircle = null,
   markers,
   onMapClick,
+  onCenterChange,
   showGranularityControl = true,
   className = "",
   children,
@@ -920,6 +933,8 @@ export function JualokalMap({
   const markersRef = useRef<MapLibreMarker[]>([]);
   const onMapClickRef = useRef(onMapClick);
   onMapClickRef.current = onMapClick;
+  const onCenterChangeRef = useRef(onCenterChange);
+  onCenterChangeRef.current = onCenterChange;
   const radiusCircleRef = useRef(radiusCircle);
   radiusCircleRef.current = radiusCircle;
 
@@ -1037,6 +1052,15 @@ export function JualokalMap({
           onMapClickRef.current?.({
             lat: Number(event.lngLat.lat.toFixed(6)),
             lng: Number(event.lngLat.lng.toFixed(6)),
+          });
+        });
+
+        map.on("moveend", () => {
+          if (!map) return;
+          const c = map.getCenter();
+          onCenterChangeRef.current?.({
+            lat: Number(c.lat.toFixed(6)),
+            lng: Number(c.lng.toFixed(6)),
           });
         });
 
@@ -1163,6 +1187,7 @@ export function JualokalMap({
           maxZoom={maxZoom}
           minZoom={minZoom}
           onGranularityChange={handleGranularityChange}
+          onCenterChange={onCenterChange}
           onMapClick={onMapClick}
           radiusCircle={radiusCircle}
           recenterPoint={effectiveRecenterPoint}

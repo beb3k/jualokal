@@ -9,6 +9,8 @@ const PRIVACY_ZONE_RADIUS_KM = 1;
 
 type SellerAnchorMapProps = {
   homeAnchor: MapPoint | null;
+  initialCenter?: MapPoint;
+  onCenterChange?: (point: MapPoint) => void;
   onPickLocation: (point: MapPoint) => void;
   onSearchSelect: (point: MapPoint, address: string) => void;
 };
@@ -54,6 +56,8 @@ async function searchNominatim(query: string, signal: AbortSignal): Promise<Sear
 
 export function SellerAnchorMap({
   homeAnchor,
+  initialCenter,
+  onCenterChange,
   onPickLocation,
   onSearchSelect,
 }: SellerAnchorMapProps) {
@@ -168,7 +172,7 @@ export function SellerAnchorMap({
     ];
   }, [homeAnchor]);
 
-  const mapCenter = homeAnchor ?? JAKARTA_CENTER;
+  const mapCenter = homeAnchor ?? initialCenter ?? JAKARTA_CENTER;
   const mapZoom = homeAnchor ? 14 : 12.5;
 
   return (
@@ -178,6 +182,7 @@ export function SellerAnchorMap({
           center={mapCenter}
           flyToTarget={flyToTarget}
           markers={markers}
+          onCenterChange={onCenterChange}
           onMapClick={(point) => {
             setResultsOpen(false);
             onPickRef.current(point);
