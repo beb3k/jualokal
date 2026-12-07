@@ -5,7 +5,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   Calendar,
-  Camera,
   Check,
   CheckCircle2,
   Clock,
@@ -17,6 +16,7 @@ import {
   RefreshCw,
   RotateCcw,
   Scale,
+  ShieldAlert,
   ShieldCheck,
   ShoppingBag,
   Store,
@@ -25,15 +25,16 @@ import {
 
 import {
   COD_HANDOVER_MAX_RADIUS_KM,
-  DISPUTE_REASONS,
   formatCancellationReasonLabel,
   formatDistanceKm,
   formatEscrowStatusLabel,
   formatOrderStatusLabel,
   formatPaymentMethodLabel,
   haversineDistanceKm,
-  type DisputeReason,
+  isActiveOrderStatus,
+  MATERIAL_MISMATCH_REASONS,
   type MarketplaceOrderItem,
+  type MaterialMismatchReasonLabel,
   type OrderStatus,
 } from "@/buyer-domain";
 import {
@@ -60,6 +61,7 @@ import {
 } from "@/handover-resolution";
 import { HandoverLocationMap } from "@/components/handover-location-map";
 import { ChatPanel } from "@/components/chat-panel";
+import { PhotoUploader } from "@/components/photo-uploader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -87,9 +89,11 @@ import {
 } from "@/handover-schedule";
 import { offsetPoint, type MapPoint } from "@/map-points";
 import {
-  isValidListingPhotoDataUrl,
-  type SellerProfileState,
-} from "@/seller-domain";
+  formatSnapPaymentStatusLabel,
+  type SnapPaymentSessionView,
+} from "@/payment-domain";
+import type { SafetyCategory } from "@/safety";
+import type { SellerProfileState } from "@/seller-domain";
 import { formatMemberTierLabel } from "@/trust";
 import { getMyOrders } from "@/utils/buyer";
 import {
@@ -109,12 +113,12 @@ import {
   requestHandoverScheduleAdjustment,
   reviewHandoverReschedule,
   reviewHandoverScheduleAdjustment,
-  submitOrderComplaint,
+  submitMaterialMismatch,
 } from "@/utils/orders";
+import { getMyPaymentSessions } from "@/utils/payments";
+import { fileSafetyReport } from "@/utils/safety";
 
 const NOMINATIM_TIMEOUT_MS = 6_000;
-const PHOTO_MAX_WIDTH = 800;
-const PHOTO_QUALITY = 0.75;
 
 const ORDER_STEPS = [
   { step: 1, label: "Proposal" },
@@ -140,53 +144,6 @@ function formatSlotRangeLabel(startTime: string): string {
 
 function formatCoordsFallback(point: MapPoint) {
   return `Coordinates ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`;
-}
-
-function loadImage(file: File): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const image = new Image();
-    image.onload = () => {
-      URL.revokeObjectURL(url);
-      resolve(image);
-    };
-    image.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error("Could not read the evidence image."));
-    };
-    image.src = url;
-  });
-}
-
-async function compressDisputePhoto(file: File): Promise<string> {
-  if (!file.type.startsWith("image/")) {
-    throw new Error("Choose an image file (JPG, PNG, or WebP).");
-  }
-  const image = await loadImage(file);
-  const scale = Math.min(1, PHOTO_MAX_WIDTH / image.naturalWidth);
-  const width = Math.max(1, Math.round(image.naturalWidth * scale));
-  const height = Math.max(1, Math.round(image.naturalHeight * scale));
-
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("Browser could not process the image.");
-  context.fillStyle = "#ffffff";
-  context.fillRect(0, 0, width, height);
-  context.drawImage(image, 0, 0, width, height);
-
-  let dataUrl = canvas.toDataURL("image/webp", PHOTO_QUALITY);
-  if (!dataUrl.startsWith("data:image/webp")) {
-    dataUrl = canvas.toDataURL("image/jpeg", PHOTO_QUALITY);
-  }
-  if (!isValidListingPhotoDataUrl(dataUrl)) {
-    dataUrl = canvas.toDataURL("image/jpeg", 0.55);
-  }
-  if (!isValidListingPhotoDataUrl(dataUrl)) {
-    throw new Error("Photo is still too large after compression. Choose another image.");
-  }
-  return dataUrl;
 }
 
 async function reverseGeocodeNominatim(
@@ -320,16 +277,30 @@ export function OrdersWorkspace({
   const [reviewingRescheduleKey, setReviewingRescheduleKey] = useState<string | null>(null);
   const [clockNowMs, setClockNowMs] = useState(() => Date.now());
 
-  // Buyer completion & complaint state
+  // Buyer completion & Material Mismatch (0-5 photos) state
   const [confirmingOrderId, setConfirmingOrderId] = useState<string | null>(null);
   const [complainingOrderId, setComplainingOrderId] = useState<string | null>(null);
-  const [disputeReason, setDisputeReason] = useState<DisputeReason>(DISPUTE_REASONS[0]);
+  const [disputeReason, setDisputeReason] = useState<MaterialMismatchReasonLabel>(
+    MATERIAL_MISMATCH_REASONS[0],
+  );
   const [disputeNote, setDisputeNote] = useState("");
-  const [disputePhotoUrl, setDisputePhotoUrl] = useState<string | null>(null);
-  const [disputePhotoProcessing, setDisputePhotoProcessing] = useState(false);
-  const [disputePhotoError, setDisputePhotoError] = useState<string | null>(null);
+  const [disputePhotoIds, setDisputePhotoIds] = useState<string[]>([]);
+  const [disputePhotoBusy, setDisputePhotoBusy] = useState(false);
   const [submittingComplaint, setSubmittingComplaint] = useState(false);
-  const disputePhotoInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Safety report state
+  const [safetyOrderId, setSafetyOrderId] = useState<string | null>(null);
+  const [safetyCategory, setSafetyCategory] = useState<SafetyCategory>(
+    "immediate-physical-danger",
+  );
+  const [safetyDescription, setSafetyDescription] = useState("");
+  const [safetyEvidence, setSafetyEvidence] = useState("");
+  const [submittingSafety, setSubmittingSafety] = useState(false);
+
+  // Midtrans Snap Sandbox payment history state
+  const [showSnapHistory, setShowSnapHistory] = useState(false);
+  const [snapSessions, setSnapSessions] = useState<SnapPaymentSessionView[] | null>(null);
+  const [loadingSnapHistory, setLoadingSnapHistory] = useState(false);
 
   // Handover presence verification state
   const [checkingPresenceOrderId, setCheckingPresenceOrderId] = useState<string | null>(null);
@@ -1418,26 +1389,10 @@ export function OrdersWorkspace({
 
   function openComplaintForm(orderId: string) {
     setComplainingOrderId(orderId);
-    setDisputeReason(DISPUTE_REASONS[0]);
+    setDisputeReason(MATERIAL_MISMATCH_REASONS[0]);
     setDisputeNote("");
-    setDisputePhotoUrl(null);
-    setDisputePhotoError(null);
+    setDisputePhotoIds([]);
     setOrderNotice(null);
-  }
-
-  async function handleDisputePhotoChange(file: File | undefined) {
-    setDisputePhotoError(null);
-    if (!file) return;
-    setDisputePhotoProcessing(true);
-    try {
-      setDisputePhotoUrl(await compressDisputePhoto(file));
-    } catch (error) {
-      setDisputePhotoUrl(null);
-      setDisputePhotoError(error instanceof Error ? error.message : "Could not process photo.");
-    } finally {
-      setDisputePhotoProcessing(false);
-      if (disputePhotoInputRef.current) disputePhotoInputRef.current.value = "";
-    }
   }
 
   async function handleSubmitComplaint(event: FormEvent<HTMLFormElement>, orderId: string) {
@@ -1445,12 +1400,12 @@ export function OrdersWorkspace({
     setOrderNotice(null);
     setSubmittingComplaint(true);
     try {
-      const result = await submitOrderComplaint({
+      const result = await submitMaterialMismatch({
         data: {
           orderId,
           reason: disputeReason,
           note: disputeNote,
-          photoDataUrl: disputePhotoUrl,
+          photoIds: disputePhotoIds,
         },
       });
       if (!result.ok) {
@@ -1462,7 +1417,7 @@ export function OrdersWorkspace({
       );
       setComplainingOrderId(null);
       setDisputeNote("");
-      setDisputePhotoUrl(null);
+      setDisputePhotoIds([]);
       setOrderNotice({
         kind: "success",
         text: "Dispute submitted. Simulated Escrow remains held while the Seller responds.",
@@ -1471,6 +1426,67 @@ export function OrdersWorkspace({
       setOrderNotice({ kind: "error", text: "Could not submit dispute. Please try again." });
     } finally {
       setSubmittingComplaint(false);
+    }
+  }
+
+  function openSafetyForm(orderId: string) {
+    setSafetyOrderId(orderId);
+    setSafetyCategory("immediate-physical-danger");
+    setSafetyDescription("");
+    setSafetyEvidence("");
+    setOrderNotice(null);
+  }
+
+  async function handleSubmitSafetyReport(
+    event: FormEvent<HTMLFormElement>,
+    order: MarketplaceOrderItem,
+  ) {
+    event.preventDefault();
+    setOrderNotice(null);
+    setSubmittingSafety(true);
+    try {
+      const result = await fileSafetyReport({
+        data: {
+          orderId: order.id,
+          category: safetyCategory,
+          description: safetyDescription,
+          evidenceLabel: safetyEvidence.trim() || null,
+          credibleImmediateDanger: safetyCategory === "immediate-physical-danger",
+        },
+      });
+      if (!result.ok) {
+        setOrderNotice({ kind: "error", text: result.message });
+        return;
+      }
+      const fresh = await getMyOrders();
+      onOrdersChange(fresh);
+      setSafetyOrderId(null);
+      setSafetyDescription("");
+      setSafetyEvidence("");
+      setOrderNotice({
+        kind: "success",
+        text: result.safetyHoldApplied
+          ? "Laporan keamanan diterima. Kontak diblokir dan Escrow langsung ditempatkan pada Safety Hold."
+          : "Laporan keamanan diterima dan kontak diblokir.",
+      });
+    } catch {
+      setOrderNotice({ kind: "error", text: "Gagal mengirim laporan keamanan. Coba lagi." });
+    } finally {
+      setSubmittingSafety(false);
+    }
+  }
+
+  async function handleToggleSnapHistory() {
+    const next = !showSnapHistory;
+    setShowSnapHistory(next);
+    if (next) {
+      setLoadingSnapHistory(true);
+      try {
+        const list = await getMyPaymentSessions();
+        setSnapSessions(list);
+      } finally {
+        setLoadingSnapHistory(false);
+      }
     }
   }
 
@@ -2131,6 +2147,13 @@ export function OrdersWorkspace({
               </div>
               <button
                 className="seller-copy-btn"
+                onClick={() => void handleToggleSnapHistory()}
+                type="button"
+              >
+                {showSnapHistory ? "Tutup Riwayat Snap" : "Riwayat Snap"}
+              </button>
+              <button
+                className="seller-copy-btn"
                 disabled={refreshing}
                 onClick={() => void handleRefreshOrders()}
                 type="button"
@@ -2140,6 +2163,53 @@ export function OrdersWorkspace({
               </button>
             </div>
           </div>
+
+          {showSnapHistory ? (
+            <section aria-label="Midtrans Snap Settlement History" className="seller-panel-card">
+              <div className="seller-field-header">
+                <div>
+                  <p className="eyebrow">Midtrans Snap Sandbox</p>
+                  <h2>Riwayat Pembayaran & Settlement</h2>
+                </div>
+              </div>
+              {loadingSnapHistory ? (
+                <p className="seller-helper-text">Memuat riwayat pembayaran Snap…</p>
+              ) : !snapSessions || snapSessions.length === 0 ? (
+                <p className="seller-helper-text">Belum ada sesi pembayaran Midtrans Snap Sandbox.</p>
+              ) : (
+                <ul className="orders-cards-list">
+                  {snapSessions.map((session) => (
+                    <li className="order-handover-details" key={session.paymentId}>
+                      <div className="seller-field-header">
+                        <strong>{session.listingTitle}</strong>
+                        <Badge>{formatSnapPaymentStatusLabel(session.status)}</Badge>
+                      </div>
+                      <p className="seller-helper-text">
+                        Order ID: <code>{session.midtransOrderId}</code> ·{" "}
+                        {formatPaymentMethodLabel(session.paymentMethod)} ·{" "}
+                        <strong>{formatRupiah(session.amountIdr)}</strong>
+                      </p>
+                      <p className="seller-helper-text">
+                        Paid terverifikasi server:{" "}
+                        <strong>{session.paidVerifiedServerSide ? "Ya" : "Tidak"}</strong> ·
+                        Browser return tercatat:{" "}
+                        <strong>{session.browserReturnObserved ? "Ya" : "Tidak"}</strong>
+                      </p>
+                      {session.settlementHistory.length > 0 ? (
+                        <ul className="seller-helper-text" style={{ paddingLeft: 18 }}>
+                          {session.settlementHistory.map((evt) => (
+                            <li key={evt.eventId}>
+                              <strong>[{evt.status}]</strong> ({evt.source}) — {evt.note}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          ) : null}
 
           {orderNotice ? (
             <p
@@ -2203,6 +2273,12 @@ export function OrdersWorkspace({
                           {order.role === "seller" ? "Buyer" : "Seller"}:{" "}
                           <strong>{order.counterpartyName}</strong> ·{" "}
                           {formatPaymentMethodLabel(order.paymentMethod)}
+                          {order.midtransOrderId ? (
+                            <>
+                              {" "}
+                              · <code>{order.midtransOrderId}</code>
+                            </>
+                          ) : null}
                         </p>
                         <p className="buyer-escrow-pill">
                           <ShieldCheck aria-hidden="true" className="seller-inline-icon" />{" "}
@@ -2211,6 +2287,21 @@ export function OrdersWorkspace({
                       </div>
                     </div>
                   </div>
+
+                  {order.settlementHistory && order.settlementHistory.length > 0 ? (
+                    <details>
+                      <summary className="seller-helper-text">
+                        Settlement History ({order.settlementHistory.length})
+                      </summary>
+                      <ul className="seller-helper-text" style={{ marginTop: 6, paddingLeft: 18 }}>
+                        {order.settlementHistory.map((evt) => (
+                          <li key={evt.eventId}>
+                            <strong>[{evt.status}]</strong> ({evt.source}) — {evt.note}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  ) : null}
 
                   {order.status === "cancelled" ? (
                     <div className="seller-privacy-banner" role="status">
@@ -2249,7 +2340,7 @@ export function OrdersWorkspace({
                         <div>
                           <strong>Safety Hold Active · Completion Clock Paused</strong>
                           <p>
-                            A safety report placed this order under a Safety Hold. The 7-day
+                            Contact is blocked and simulated Escrow is held. The 7-day
                             handover completion clock is paused while review is active, and
                             cancellation or completion actions are locked to prevent conflicting
                             settlement.
@@ -2260,7 +2351,7 @@ export function OrdersWorkspace({
                   ) : null}
 
                   {/* Seller POV: Propose Handover Point & Schedule */}
-                  {order.role === "seller" && order.status === "awaiting_seller" ? (
+                  {!order.safetyHoldActive && order.role === "seller" && order.status === "awaiting_seller" ? (
                     <div className="order-action-box">
                       <p className="seller-helper-text">
                         Buyer funds are held in simulated Escrow. Choose a nearby Handover Point
@@ -2275,7 +2366,7 @@ export function OrdersWorkspace({
                   ) : null}
 
                   {/* Buyer POV waiting for Seller */}
-                  {order.role === "buyer" && order.status === "awaiting_seller" ? (
+                  {!order.safetyHoldActive && order.role === "buyer" && order.status === "awaiting_seller" ? (
                     <div className="order-info-box">
                       <p className="seller-helper-text">
                         Waiting for Seller <strong>{order.counterpartyName}</strong> to propose a
@@ -2287,7 +2378,7 @@ export function OrdersWorkspace({
                   ) : null}
 
                   {/* Proposed Schedule view (Proposal recorded separately from agreement) */}
-                  {order.status === "schedule_proposed" &&
+                  {!order.safetyHoldActive && order.status === "schedule_proposed" &&
                   order.handoverPoint &&
                   order.scheduleProposal ? (
                     <div className="order-handover-section">
@@ -2503,7 +2594,7 @@ export function OrdersWorkspace({
                   ) : null}
 
                   {/* Scheduled Handover view */}
-                  {order.status === "handover_scheduled" && order.handoverPoint ? (
+                  {!order.safetyHoldActive && order.status === "handover_scheduled" && order.handoverPoint ? (
                     <div className="order-handover-section">
                       {order.role === "buyer" ? (
                         <HandoverLocationMap
@@ -3112,7 +3203,7 @@ export function OrdersWorkspace({
                                             : "Confirm Item Transfer"}
                                     </Button>
 
-                                    {order.role === "buyer" ? (
+                                    {order.role === "buyer" && !myConfirmed ? (
                                       <Button
                                         className="order-complain-trigger-btn"
                                         disabled={
@@ -3516,7 +3607,7 @@ export function OrdersWorkspace({
                                     </div>
                                   ) : null}
 
-                                  {order.role === "buyer" && complainingOrderId === order.id ? (
+                                  {order.role === "buyer" && !myConfirmed && complainingOrderId === order.id ? (
                                     <form
                                       className="order-complaint-form"
                                       onSubmit={(event) =>
@@ -3533,11 +3624,11 @@ export function OrdersWorkspace({
                                           className="seller-select"
                                           id={`dispute-reason-${order.id}`}
                                           onChange={(event) =>
-                                            setDisputeReason(event.target.value as DisputeReason)
+                                            setDisputeReason(event.target.value as MaterialMismatchReasonLabel)
                                           }
                                           value={disputeReason}
                                         >
-                                          {DISPUTE_REASONS.map((reasonOption) => (
+                                          {MATERIAL_MISMATCH_REASONS.map((reasonOption) => (
                                             <option key={reasonOption} value={reasonOption}>
                                               {reasonOption}
                                             </option>
@@ -3560,75 +3651,17 @@ export function OrdersWorkspace({
                                         />
                                       </div>
 
-                                      <div className="seller-field-group">
-                                        <Label htmlFor={`dispute-photo-${order.id}`}>
-                                          Evidence photo (optional)
-                                        </Label>
-                                        <div className="seller-photo-field">
-                                          <div className="seller-photo-preview">
-                                            {disputePhotoUrl ? (
-                                              <img
-                                                alt="Evidence photo preview"
-                                                src={disputePhotoUrl}
-                                              />
-                                            ) : (
-                                              <span>
-                                                <ImageIcon
-                                                  aria-hidden="true"
-                                                  className="seller-inline-icon"
-                                                />
-                                                {disputePhotoProcessing
-                                                  ? "Processing…"
-                                                  : "Optional"}
-                                              </span>
-                                            )}
-                                          </div>
-                                          <div className="seller-photo-actions">
-                                            <input
-                                              accept="image/*"
-                                              capture="environment"
-                                              className="visually-hidden"
-                                              id={`dispute-photo-${order.id}`}
-                                              onChange={(event) =>
-                                                void handleDisputePhotoChange(
-                                                  event.target.files?.[0],
-                                                )
-                                              }
-                                              ref={disputePhotoInputRef}
-                                              type="file"
-                                            />
-                                            <Button
-                                              disabled={disputePhotoProcessing}
-                                              onClick={() => disputePhotoInputRef.current?.click()}
-                                              type="button"
-                                              variant="outline"
-                                            >
-                                              <Camera aria-hidden="true" className="size-4" />
-                                              {disputePhotoUrl
-                                                ? "Replace Evidence Photo"
-                                                : "Upload Evidence Photo"}
-                                            </Button>
-                                            {disputePhotoUrl ? (
-                                              <button
-                                                className="seller-photo-remove"
-                                                onClick={() => setDisputePhotoUrl(null)}
-                                                type="button"
-                                              >
-                                                Remove photo
-                                              </button>
-                                            ) : null}
-                                          </div>
-                                        </div>
-                                        {disputePhotoError ? (
-                                          <p className="seller-feedback-error" role="alert">
-                                            {disputePhotoError}
-                                          </p>
-                                        ) : null}
-                                      </div>
+                                      <PhotoUploader
+                                        disabled={submittingComplaint}
+                                        ids={disputePhotoIds}
+                                        onBusy={setDisputePhotoBusy}
+                                        onChange={setDisputePhotoIds}
+                                        purpose="complaint"
+                                      />
 
                                       <div className="seller-form-actions">
                                         <Button
-                                          disabled={submittingComplaint || disputePhotoProcessing}
+                                          disabled={submittingComplaint || disputePhotoBusy}
                                           type="submit"
                                         >
                                           {submittingComplaint
@@ -3765,13 +3798,24 @@ export function OrdersWorkspace({
                         </p>
                       ) : null}
 
-                      {order.disputePhotoUrl ? (
+                      {(order.disputePhotoUrls?.length ?? 0) > 0 ? (
+                        <div className="order-buyer-actions-row">
+                          {order.disputePhotoUrls!.map((photoSrc, index) => (
+                            <div className="order-dispute-photo" key={photoSrc}>
+                              <img
+                                alt={`Foto bukti komplain Buyer ${index + 1}`}
+                                src={photoSrc}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      ) : order.disputePhotoUrl ? (
                         <div className="order-dispute-photo">
                           <img alt="Buyer dispute evidence photo" src={order.disputePhotoUrl} />
                         </div>
                       ) : null}
 
-                      {order.role === "seller" ? (
+                      {!order.safetyHoldActive && order.role === "seller" ? (
                         <div className="order-dispute-actions">
                           <Button
                             disabled={resolvingDisputeOrderId === order.id}
@@ -3819,7 +3863,15 @@ export function OrdersWorkspace({
                           <strong>Dispute details:</strong> {order.disputeNote}
                         </p>
                       ) : null}
-                      {order.disputePhotoUrl ? (
+                      {(order.disputePhotoUrls?.length ?? 0) > 0 ? (
+                        <div className="order-buyer-actions-row">
+                          {order.disputePhotoUrls!.map((photoSrc, index) => (
+                            <div className="order-dispute-photo" key={photoSrc}>
+                              <img alt={`Foto bukti komplain ${index + 1}`} src={photoSrc} />
+                            </div>
+                          ))}
+                        </div>
+                      ) : order.disputePhotoUrl ? (
                         <div className="order-dispute-photo">
                           <img alt="Dispute evidence photo" src={order.disputePhotoUrl} />
                         </div>
@@ -3834,9 +3886,13 @@ export function OrdersWorkspace({
                       <div>
                         <strong>Refund Completed · Simulated Escrow Returned to Buyer</strong>
                         <p>
-                          Simulated Escrow was refunded to the Buyer and the listing returned to
-                          sale.
+                          Simulated Escrow was refunded to the Buyer.
                         </p>
+                        {order.disputeResolutionReason ? (
+                          <p>
+                            <strong>Alasan Admin:</strong> {order.disputeResolutionReason}
+                          </p>
+                        ) : null}
                       </div>
                     </div>
                   ) : null}
@@ -3846,12 +3902,112 @@ export function OrdersWorkspace({
                     <div className="order-completed-banner">
                       <CheckCircle2 aria-hidden="true" className="size-5" />
                       <div>
-                        <strong>Transaction Completed</strong>
+                        <strong>
+                          {order.disputeResolutionDecision === "release_seller"
+                            ? "Transaction Completed · Admin Release to Seller"
+                            : "Transaction Completed"}
+                        </strong>
                         <p>
-                          Simulated Escrow was released to the Seller and Member Tier progress was
-                          updated.
+                          {order.disputeResolutionDecision === "release_seller"
+                            ? "Simulated Escrow was released to the Seller by Admin decision."
+                            : "Simulated Escrow was released to the Seller and Member Tier progress was updated."}
                         </p>
+                        {order.disputeResolutionReason ? (
+                          <p>
+                            <strong>Alasan Admin:</strong> {order.disputeResolutionReason}
+                          </p>
+                        ) : null}
                       </div>
+                    </div>
+                  ) : null}
+
+                  {!order.safetyHoldActive && isActiveOrderStatus(order.status) ? (
+                    <div className="seller-field-group">
+                      <div>
+                        <Button
+                          onClick={() =>
+                            safetyOrderId === order.id
+                              ? setSafetyOrderId(null)
+                              : openSafetyForm(order.id)
+                          }
+                          size="sm"
+                          type="button"
+                          variant="outline"
+                        >
+                          <ShieldAlert aria-hidden="true" className="size-4" />
+                          {safetyOrderId === order.id ? "Tutup Laporan Keamanan" : "Laporkan Bahaya / Safety Report"}
+                        </Button>
+                      </div>
+
+                      {safetyOrderId === order.id ? (
+                        <form
+                          className="order-complaint-form"
+                          onSubmit={(event) => void handleSubmitSafetyReport(event, order)}
+                        >
+                          <p className="eyebrow">Safety Report Privat</p>
+                          <div className="seller-field-group">
+                            <Label htmlFor={`safety-category-${order.id}`}>Kategori Keamanan</Label>
+                            <select
+                              className="seller-select"
+                              id={`safety-category-${order.id}`}
+                              onChange={(event) =>
+                                setSafetyCategory(event.target.value as SafetyCategory)
+                              }
+                              value={safetyCategory}
+                            >
+                              <option value="immediate-physical-danger">
+                                Bahaya fisik mendesak (immediate-physical-danger)
+                              </option>
+                              <option value="threat-or-harassment">
+                                Ancaman atau pelecehan (threat-or-harassment)
+                              </option>
+                            </select>
+                          </div>
+                          <div className="seller-field-group">
+                            <Label htmlFor={`safety-desc-${order.id}`}>Deskripsi Kejadian</Label>
+                            <textarea
+                              className="seller-textarea"
+                              id={`safety-desc-${order.id}`}
+                              maxLength={1000}
+                              minLength={5}
+                              onChange={(event) => setSafetyDescription(event.target.value)}
+                              placeholder="Jelaskan kondisi tidak aman. Identitas pelapor dan isi laporan tetap privat."
+                              required
+                              rows={3}
+                              value={safetyDescription}
+                            />
+                          </div>
+                          <div className="seller-field-group">
+                            <Label htmlFor={`safety-evidence-${order.id}`}>
+                              Label Bukti (opsional)
+                            </Label>
+                            <Input
+                              id={`safety-evidence-${order.id}`}
+                              maxLength={200}
+                              onChange={(event) => setSafetyEvidence(event.target.value)}
+                              placeholder="Misal: Screenshot ancaman di lokasi COD"
+                              value={safetyEvidence}
+                            />
+                          </div>
+                          <p className="seller-helper-text">
+                            Melaporkan langsung memblokir kontak kedua akun. Untuk bahaya fisik
+                            mendesak, dana Escrow otomatis ditempatkan ke Safety Hold.
+                          </p>
+                          <div className="seller-form-actions">
+                            <Button disabled={submittingSafety} type="submit">
+                              {submittingSafety ? "Mengirim laporan…" : "Kirim Safety Report"}
+                            </Button>
+                            <Button
+                              disabled={submittingSafety}
+                              onClick={() => setSafetyOrderId(null)}
+                              type="button"
+                              variant="outline"
+                            >
+                              Batal
+                            </Button>
+                          </div>
+                        </form>
+                      ) : null}
                     </div>
                   ) : null}
 

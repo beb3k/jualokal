@@ -112,7 +112,11 @@ export function PhotoUploader({ purpose, listing, ids, onChange, onBusy, disable
             void changePhotos(() => add(files));
           }}
         />
-        <p className="seller-helper-text">Choose 1–5 JPEG, PNG, or WebP photos, up to 5 MB each.</p>
+        <p className="seller-helper-text">
+          {purpose === "complaint"
+            ? "Choose 0–5 JPEG, PNG, or WebP evidence photos, up to 5 MB each (optional)."
+            : "Choose 1–5 JPEG, PNG, or WebP photos, up to 5 MB each."}
+        </p>
         {purpose === "listing" && (
           <p className="seller-helper-text">
             We recommend at least 3 photos, including one of the whole item.
@@ -137,21 +141,25 @@ export function PhotoUploader({ purpose, listing, ids, onChange, onBusy, disable
             <img src={id === "legacy" ? listing?.legacyPhoto ?? undefined : photoUrl(id)} alt={`Photo ${i + 1}`} />
           </div>
           <div className="seller-photo-actions">
-            {i === 0 ? (
-              <span>Cover photo</span>
+            {purpose === "listing" ? (
+              i === 0 ? (
+                <span>Cover photo</span>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() =>
+                    void changePhotos(async () => {
+                      if (!listing) await photoRequest(photoUrl(id), { method: "PATCH" });
+                      onChange([id, ...ids.filter((other) => other !== id)]);
+                    })
+                  }
+                >
+                  Make photo {i + 1} the cover
+                </Button>
+              )
             ) : (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() =>
-                  void changePhotos(async () => {
-                    if (!listing) await photoRequest(photoUrl(id), { method: "PATCH" });
-                    onChange([id, ...ids.filter((other) => other !== id)]);
-                  })
-                }
-              >
-                Make photo {i + 1} the cover
-              </Button>
+              <span>Evidence photo {i + 1}</span>
             )}
             <Button
               type="button"

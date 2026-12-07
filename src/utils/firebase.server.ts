@@ -4,7 +4,12 @@ import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import type { Timestamp, Transaction } from "firebase-admin/firestore";
 
 import { firebaseEmulatorHosts, getFirebaseProjectId, useFirebaseEmulators } from "./firebase-config";
-import type { EscrowStatus, OrderStatus, PaymentMethod } from "@/buyer-domain";
+import type {
+  DisputeResolutionDecision,
+  EscrowStatus,
+  OrderStatus,
+  PaymentMethod,
+} from "@/buyer-domain";
 import type {
   CompletionPauseKind,
   OrderParty,
@@ -12,6 +17,12 @@ import type {
 } from "@/handover-lifecycle";
 import type { PresenceResultCode, PresenceSource } from "@/handover-presence";
 import type { MapPoint } from "@/map-points";
+import type {
+  SettlementHistoryEntry,
+  SnapMethodInstruction,
+  SnapPaymentStatus,
+} from "@/payment-domain";
+import type { SafetyCategory } from "@/safety";
 import type {
   SellerListingCategory,
   SellerListingCondition,
@@ -86,7 +97,7 @@ export type AdminDisputeCaseDocument = {
   buyer_id: string;
   seller_id: string;
   case_type: "incomplete_handover";
-  status: "open";
+  status: "open" | "resolved";
   escrow_status: EscrowStatus;
   opened_by_id: string;
   opened_by_role: OrderParty;
@@ -259,8 +270,15 @@ export type MarketplaceOrderDocument = {
     condition: SellerListingCondition;
   };
   payment_method: PaymentMethod;
+  payment_id?: string | null;
+  midtrans_order_id?: string | null;
+  payment_verified_at?: Timestamp | null;
+  settlement_history?: SettlementHistoryEntry[];
   escrow_status: EscrowStatus;
   status: OrderStatus;
+  safety_hold?: boolean;
+  safety_report_id?: string | null;
+  safety_hold_previous_status?: OrderStatus;
   handover_point: MapPoint | null;
   handover_point_source?: "osm_directory" | "custom_pin" | "front_gate" | null;
   handover_point_kind?: "public" | "front_gate" | null;
@@ -367,10 +385,76 @@ export type MarketplaceOrderDocument = {
   dispute_reason?: string | null;
   dispute_note?: string | null;
   dispute_photo_url?: string | null;
+  dispute_photo_urls?: string[];
+  dispute_photo_ids?: string[];
+  dispute_resolution_decision?: DisputeResolutionDecision | null;
+  dispute_resolution_reason?: string | null;
+  dispute_resolved_by?: string | null;
   disputed_at?: Timestamp | null;
   resolved_at?: Timestamp | null;
   created_at: Timestamp;
   updated_at: Timestamp;
+};
+
+export type PaymentSessionDocument = {
+  payment_id: string;
+  midtrans_order_id: string;
+  snap_token: string;
+  snap_redirect_url: string;
+  buyer_id: string;
+  seller_id: string;
+  listing_id: string;
+  listing_title: string;
+  amount_idr: number;
+  payment_method: PaymentMethod;
+  method_instruction: SnapMethodInstruction;
+  status: SnapPaymentStatus;
+  browser_return_observed: boolean;
+  paid_verified_server_side: boolean;
+  order_id: string | null;
+  hold_until_ms: number;
+  expires_at_ms: number;
+  verified_at_ms: number | null;
+  settlement_history: SettlementHistoryEntry[];
+  created_at_ms: number;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+};
+
+export type SafetyReportAppealDocument = {
+  response: string;
+  submitted_at_ms: number;
+  status: "pending" | "upheld" | "overturned";
+  reviewer_id: string | null;
+  written_outcome: string | null;
+  resolved_at_ms: number | null;
+};
+
+export type SafetyReportReviewDocument = {
+  reviewer_id: string;
+  outcome: "confirmed" | "dismissed";
+  redacted_outcome: string;
+  reviewed_at_ms: number;
+};
+
+export type SafetyReportDocument = {
+  reporter_id: string;
+  reported_member_id: string;
+  order_id?: string | null;
+  subject_id: string;
+  kind: "order" | "listing";
+  pair_id: string;
+  category: SafetyCategory;
+  description: string;
+  evidence_label?: string | null;
+  credible_immediate_danger?: boolean;
+  safety_hold_applied?: boolean;
+  status: "pending" | "confirmed" | "dismissed" | "overturned";
+  review?: SafetyReportReviewDocument | null;
+  appeal?: SafetyReportAppealDocument | null;
+  created_at_ms?: number;
+  created_at: Timestamp;
+  updated_at?: Timestamp;
 };
 
 export type OrderMessageDocument = {
@@ -406,6 +490,8 @@ export const SELLER_LISTINGS = "listings";
 export const MARKETPLACE_ORDERS = "orders";
 export const ORDER_MESSAGES_SUBCOLLECTION = "messages";
 export const VERIFICATION_REQUESTS = "verification_requests";
+export const PAYMENT_SESSIONS = "payment_sessions";
+export const SAFETY_REPORTS = "safety_reports";
 export const DISPUTE_CASES = "dispute_cases";
 
 function getAdminApp() {
@@ -455,6 +541,30 @@ export function verificationRequestsCollection() {
 
 export function verificationRequestRef(memberId: string) {
   return verificationRequestsCollection().doc(memberId);
+}
+
+export function paymentSessionsCollection() {
+  return getAdminFirestore().collection(PAYMENT_SESSIONS);
+}
+
+export function pendingPaymentsForHold(listingId: string, buyerId: string, holdUntil: number) {
+  return paymentSessionsCollection()
+    .where("listing_id", "==", listingId)
+    .where("buyer_id", "==", buyerId)
+    .where("hold_until_ms", "==", holdUntil)
+    .where("status", "==", "pending");
+}
+
+export function paymentSessionRef(paymentId: string) {
+  return paymentSessionsCollection().doc(paymentId);
+}
+
+export function safetyReportsCollection() {
+  return getAdminFirestore().collection(SAFETY_REPORTS);
+}
+
+export function safetyReportRef(reportId: string) {
+  return safetyReportsCollection().doc(reportId);
 }
 
 // Canonical server-only verification-provider transition boundary.

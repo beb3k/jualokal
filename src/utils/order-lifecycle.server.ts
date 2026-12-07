@@ -45,7 +45,7 @@ export function buildLifecycleSnapshot(
   order: Partial<MarketplaceOrderDocument>,
   nowMs: number,
 ): LifecycleOrderSnapshot {
-  const createdAtMs = order.created_at?.toMillis?.() ?? nowMs;
+  const checkoutMs = order.payment_verified_at?.toMillis?.() ?? order.created_at?.toMillis?.() ?? nowMs;
   const scheduleProposal = parseStoredScheduleProposal(order.schedule_proposal);
   const pendingAdjustment = parseStoredPendingAdjustment(order.pending_adjustment);
   const agreedSchedule = parseStoredAgreedSchedule(order.agreed_schedule);
@@ -64,14 +64,14 @@ export function buildLifecycleSnapshot(
   return {
     status: normalizeOrderStatus(order.status),
     escrowStatus: typeof order.escrow_status === "string" ? order.escrow_status : "held",
-    checkoutMs: createdAtMs,
+    checkoutMs,
     hasProposal: scheduleProposal !== null,
     pendingAdjustmentStatus,
     agreedStartMs:
       agreedSchedule?.window.startMs ??
       (typeof order.handover_start_ms === "number" ? order.handover_start_ms : null),
     rescheduleStatus,
-    safetyHoldActive: Boolean(order.safety_hold_active),
+    safetyHoldActive: Boolean(order.safety_hold_active || order.safety_hold),
     pauseIntervals,
   };
 }

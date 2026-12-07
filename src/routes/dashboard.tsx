@@ -8,6 +8,11 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getCurrentMember, savePublicIdentity, signOut } from "@/utils/auth";
 import { getMyOrders } from "@/utils/buyer";
+import {
+  appealSafetyFinding,
+  getMySafetyFindings,
+  type RedactedSafetyFindingView,
+} from "@/utils/safety";
 import { getSellerListings } from "@/utils/seller";
 import { getMyVerificationRequest } from "@/utils/verification";
 
@@ -28,15 +33,31 @@ export const Route = createFileRoute("/dashboard")({
   beforeLoad: async () => {
     const member = await getCurrentMember();
     if (member === null) throw redirect({ to: "/login" });
+    if (member.restricted) {
+      const initialSafetyFindings = await getMySafetyFindings();
+      return {
+        member,
+        initialListings: [],
+        initialOrders: [],
+        initialVerificationRequest: null,
+        initialSafetyFindings,
+      };
+    }
     const [initialListings, initialOrders, initialVerificationRequest] =
-      member.publicIdentityComplete && !member.restricted
+      member.publicIdentityComplete
         ? await Promise.all([
             member.seller.sellerActivated ? getSellerListings() : Promise.resolve([]),
             getMyOrders(),
             getMyVerificationRequest(),
           ])
         : [[], [], null];
-    return { member, initialListings, initialOrders, initialVerificationRequest };
+    return {
+      member,
+      initialListings,
+      initialOrders,
+      initialVerificationRequest,
+      initialSafetyFindings: [] as RedactedSafetyFindingView[],
+    };
   },
   component: DashboardPage,
 });
@@ -53,8 +74,13 @@ async function endAuthenticatedSession() {
 }
 
 function DashboardPage() {
-  const { member, initialListings, initialOrders, initialVerificationRequest } =
-    Route.useRouteContext();
+  const {
+    member,
+    initialListings,
+    initialOrders,
+    initialVerificationRequest,
+    initialSafetyFindings,
+  } = Route.useRouteContext();
   const { mode } = Route.useSearch();
 
   const normalizedMode =
@@ -66,7 +92,9 @@ function DashboardPage() {
           ? "orders"
           : undefined;
 
-  if (member.restricted) return <RestrictedMemberStage />;
+  if (member.restricted) {
+    return <RestrictedMemberStage initialSafetyFindings={initialSafetyFindings} />;
+  }
   if (!member.publicIdentityComplete) {
     return (
       <PublicIdentitySetupStage
@@ -104,7 +132,18 @@ function DashboardPage() {
   );
 }
 
-function RestrictedMemberStage() {
+function RestrictedMemberStage({
+  initialSafetyFindings,
+}: {
+  initialSafetyFindings: RedactedSafetyFindingView[];
+}) {
+  const [findings, setFindings] = useState<RedactedSafetyFindingView[]>(initialSafetyFindings);
+  const [appealDrafts, setAppealDrafts] = useState<Record<string, string>>({});
+  const [submittingAppealId, setSubmittingAppealId] = useState<string | null>(null);
+  const [appealNotice, setAppealNotice] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
 
@@ -118,6 +157,40 @@ function RestrictedMemberStage() {
     }
   }
 
+  async function handleSubmitAppeal(reportId: string) {
+    const response = (appealDrafts[reportId] ?? "").trim();
+    if (response.length < 5) {
+      setAppealNotice({
+        kind: "error",
+        text: "Tulis alasan banding minimal 5 karakter.",
+      });
+      return;
+    }
+    setAppealNotice(null);
+    setSubmittingAppealId(reportId);
+    try {
+      const result = await appealSafetyFinding({ data: { reportId, response } });
+      if (!result.ok) {
+        setAppealNotice({ kind: "error", text: result.message });
+        return;
+      }
+      setFindings((current) =>
+        current.map((item) => (item.reportId === reportId ? result.finding : item)),
+      );
+      setAppealNotice({
+        kind: "success",
+        text: "Banding keamanan berhasil dikirim dan menunggu peninjauan Admin lain.",
+      });
+    } catch {
+      setAppealNotice({
+        kind: "error",
+        text: "Gagal mengirim banding keamanan. Coba lagi.",
+      });
+    } finally {
+      setSubmittingAppealId(null);
+    }
+  }
+
   return (
     <main aria-label="Marketplace unavailable" className="grid min-h-svh place-items-center bg-muted/40 p-4 sm:p-6">
       <Card className="w-full max-w-xl border-primary/10 shadow-xl shadow-primary/5">
@@ -128,10 +201,88 @@ function RestrictedMemberStage() {
           </CardTitle>
           <CardDescription className="text-sm leading-6">
             Marketplace listings, member activity, and transaction controls remain hidden while
-            this account is restricted. No private enforcement details are shown here.
+            this account is restricted. Reporter identities and private report details remain
+            hidden.
           </CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-3">
+        <CardContent className="grid gap-4">
+          {appealNotice ? (
+            <p
+              className={
+                appealNotice.kind === "error"
+                  ? "text-sm text-destructive"
+                  : "text-sm text-primary"
+              }
+              role={appealNotice.kind === "error" ? "alert" : "status"}
+            >
+              {appealNotice.text}
+            </p>
+          ) : null}
+
+          {findings.map((finding) => (
+            <section
+              aria-label="Safety finding and appeal"
+              className="grid gap-3 rounded-lg border bg-background p-4 text-sm"
+              key={finding.reportId}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <strong>Confirmed Safety Finding ({finding.category})</strong>
+                <Badge>{finding.status}</Badge>
+              </div>
+              <p className="text-muted-foreground">
+                Redacted explanation: {finding.redactedOutcome}
+              </p>
+              {finding.appeal ? (
+                <div className="grid gap-1 rounded-md bg-muted/40 p-3">
+                  <p>
+                    <strong>Appeal status:</strong> {finding.appeal.status}
+                  </p>
+                  <p className="text-muted-foreground">Your response: {finding.appeal.response}</p>
+                  {finding.appeal.writtenOutcome ? (
+                    <p>
+                      <strong>Written outcome:</strong> {finding.appeal.writtenOutcome}
+                    </p>
+                  ) : null}
+                </div>
+              ) : finding.canAppeal ? (
+                <div className="grid gap-2">
+                  <label className="text-xs font-medium" htmlFor={`appeal-${finding.reportId}`}>
+                    Submit one Safety Appeal (within 7 days)
+                  </label>
+                  <textarea
+                    className="rounded-md border bg-background p-2 text-sm"
+                    disabled={submittingAppealId === finding.reportId}
+                    id={`appeal-${finding.reportId}`}
+                    maxLength={1000}
+                    onChange={(event) =>
+                      setAppealDrafts((current) => ({
+                        ...current,
+                        [finding.reportId]: event.target.value,
+                      }))
+                    }
+                    placeholder="Explain why this safety finding should be reconsidered"
+                    rows={3}
+                    value={appealDrafts[finding.reportId] ?? ""}
+                  />
+                  <Button
+                    disabled={submittingAppealId === finding.reportId}
+                    onClick={() => void handleSubmitAppeal(finding.reportId)}
+                    size="sm"
+                    type="button"
+                  >
+                    {submittingAppealId === finding.reportId
+                      ? "Submitting appeal…"
+                      : "Submit Safety Appeal"}
+                  </Button>
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  The 7-day appeal window has closed.
+                </p>
+              )}
+            </section>
+          ))}
+
           {signOutError ? <p role="alert">{signOutError}</p> : null}
           <Button disabled={signingOut} onClick={handleSignOut}>
             {signingOut ? "Signing out…" : "Sign out"}

@@ -13,6 +13,7 @@ import {
   isMemberSuspended,
   marketplaceOrdersCollection,
   memberProfileRef,
+  pendingPaymentsForHold,
   resolveMemberTier,
   sellerListingsCollection,
   sellerPrivateProfileRef,
@@ -37,7 +38,6 @@ import { DISCOVERY_CATEGORIES, type DiscoveryCategory } from "@/discovery";
 import type { MapPoint } from "@/map-points";
 import {
   listingPhotos,
-  isValidListingPhotoDataUrl,
   isValidMapPoint,
   type SellerListingCategory,
   type SellerListingCondition,
@@ -300,6 +300,9 @@ export const cancelListingHold = createServerFn({ method: "POST" })
     const buyerRef = memberProfileRef(user.id);
     await getAdminFirestore().runTransaction(async tx => {
       const [listing, buyer] = await tx.getAll(ref, buyerRef);
+      const pendingPayment = await tx.get(pendingPaymentsForHold(ref.id, user.id, data.until).limit(1));
+      if (!pendingPayment.empty) return;
+
       if (listing.get("hold_buyer_id") === user.id && listing.get("hold_until_ms") === data.until) {
         tx.update(ref, { hold_buyer_id: FieldValue.delete(), hold_until_ms: FieldValue.delete() });
       }
@@ -426,8 +429,22 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
               condition: listing.condition as SellerListingCondition,
             },
             payment_method: data.paymentMethod,
+            payment_id: null,
+            midtrans_order_id: `JLK-DIRECT-${nowMs}`,
+            settlement_history: [
+              {
+                eventId: `evt_direct_${nowMs}`,
+                status: "escrow_held",
+                midtransTransactionStatus: "settlement",
+                source: "server_webhook_sandbox",
+                note: "Pembayaran tercatat server-side; Escrow ditahan aman.",
+                atMs: nowMs,
+              },
+            ],
             escrow_status: "held",
             status: "awaiting_seller",
+            safety_hold: false,
+            safety_report_id: null,
             handover_point: null,
             handover_address: null,
             handover_landmark: null,
@@ -438,6 +455,11 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
             dispute_reason: null,
             dispute_note: null,
             dispute_photo_url: null,
+            dispute_photo_urls: [],
+            dispute_photo_ids: [],
+            dispute_resolution_decision: null,
+            dispute_resolution_reason: null,
+            dispute_resolved_by: null,
             disputed_at: null,
             resolved_at: null,
             created_at: FieldValue.serverTimestamp(),
@@ -460,8 +482,23 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
               condition: listing.condition as SellerListingCondition,
             },
             paymentMethod: data.paymentMethod,
+            paymentId: null,
+            midtransOrderId: `JLK-DIRECT-${nowMs}`,
+            paymentVerifiedAtMs: nowMs,
+            settlementHistory: [
+              {
+                eventId: `evt_direct_${nowMs}`,
+                status: "escrow_held",
+                midtransTransactionStatus: "settlement",
+                source: "server_webhook_sandbox",
+                note: "Pembayaran tercatat server-side; Escrow ditahan aman.",
+                atMs: nowMs,
+              },
+            ],
             escrowStatus: "held",
             status: "awaiting_seller",
+            safetyHold: false,
+            safetyReportId: null,
             handoverPoint: null,
             handoverPointKind: null,
             handoverPointPublicWellLit: false,
@@ -487,6 +524,10 @@ export const createBuyerOrder = createServerFn({ method: "POST" })
             disputeReason: null,
             disputeNote: null,
             disputePhotoUrl: null,
+            disputePhotoUrls: [],
+            disputePhotoIds: [],
+            disputeResolutionDecision: null,
+            disputeResolutionReason: null,
             disputedAtMs: null,
             resolvedAtMs: null,
             createdAtMs: nowMs,

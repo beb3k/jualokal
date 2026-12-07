@@ -1,4 +1,5 @@
 import { wibDate } from "@/chat";
+import { isPhotoId, MAX_PHOTOS, photoUrl } from "@/photo-domain";
 import {
   isValidPaymentMethod,
   normalizeOrderStatus,
@@ -332,6 +333,29 @@ export function parseStoredPauseIntervals(raw: unknown): CompletionPauseInterval
   return parsed;
 }
 
+export function collectOrderDisputePhotos(order: Partial<MarketplaceOrderDocument>): {
+  disputePhotoIds: string[];
+  disputePhotoUrls: string[];
+} {
+  const disputePhotoIds = Array.isArray(order.dispute_photo_ids)
+    ? order.dispute_photo_ids.filter((id): id is string => isPhotoId(id))
+    : [];
+  const rawUrls = Array.isArray(order.dispute_photo_urls)
+    ? order.dispute_photo_urls.filter(
+        (url): url is string =>
+          typeof url === "string" &&
+          (url.startsWith("/api/photos?id=") || isValidListingPhotoDataUrl(url)),
+      )
+    : [];
+  const legacyUrl = isValidListingPhotoDataUrl(order.dispute_photo_url)
+    ? [order.dispute_photo_url]
+    : [];
+  const disputePhotoUrls = Array.from(
+    new Set([...disputePhotoIds.map(photoUrl), ...rawUrls, ...legacyUrl]),
+  ).slice(0, MAX_PHOTOS);
+  return { disputePhotoIds, disputePhotoUrls };
+}
+
 export function mapOrderDocumentToItem(
   orderId: string,
   order: Partial<MarketplaceOrderDocument>,
@@ -342,7 +366,10 @@ export function mapOrderDocumentToItem(
   const snapshot = order.listing_snapshot!;
   const nowMs = Date.now();
   const createdAtMs = order.created_at?.toMillis?.() ?? nowMs;
-  const deadlines = getOrderHandoverDeadlines(createdAtMs);
+  const paymentVerifiedAtMs = order.payment_verified_at?.toMillis?.() ?? null;
+  const checkoutMs = paymentVerifiedAtMs ?? createdAtMs;
+  const deadlines = getOrderHandoverDeadlines(checkoutMs);
+  const { disputePhotoIds, disputePhotoUrls } = collectOrderDisputePhotos(order);
   const status: OrderStatus = overrides.status ?? normalizeOrderStatus(order.status);
 
   const scheduleProposal =
@@ -413,11 +440,11 @@ export function mapOrderDocumentToItem(
   const safetyHoldActive =
     overrides.safetyHoldActive !== undefined
       ? overrides.safetyHoldActive
-      : Boolean(order.safety_hold_active);
+      : Boolean(order.safety_hold_active || order.safety_hold);
   const pauseIntervals = parseStoredPauseIntervals(order.completion_pause_intervals);
   const completionClock = computeCompletionClock(
     {
-      checkoutMs: createdAtMs,
+      checkoutMs,
       status,
       safetyHoldActive,
       pauseIntervals,
@@ -454,6 +481,12 @@ export function mapOrderDocumentToItem(
       condition: snapshot.condition,
     },
     paymentMethod: isValidPaymentMethod(order.payment_method) ? order.payment_method : "qris",
+    paymentId: typeof order.payment_id === "string" ? order.payment_id : null,
+    midtransOrderId: typeof order.midtrans_order_id === "string" ? order.midtrans_order_id : null,
+    paymentVerifiedAtMs,
+    settlementHistory: Array.isArray(order.settlement_history) ? order.settlement_history : [],
+    safetyHold: safetyHoldActive,
+    safetyReportId: typeof order.safety_report_id === "string" ? order.safety_report_id : null,
     escrowStatus: (order.escrow_status ?? "held") as EscrowStatus,
     status,
     handoverPoint: hidePointBeforeProposal ? null : rawPoint,
@@ -562,9 +595,11 @@ export function mapOrderDocumentToItem(
       : {}),
     disputeReason: typeof order.dispute_reason === "string" ? order.dispute_reason : null,
     disputeNote: typeof order.dispute_note === "string" ? order.dispute_note : null,
-    disputePhotoUrl: isValidListingPhotoDataUrl(order.dispute_photo_url)
-      ? order.dispute_photo_url
-      : null,
+    disputePhotoUrl: disputePhotoUrls[0] ?? null,
+    disputePhotoIds,
+    disputePhotoUrls,
+    disputeResolutionDecision: order.dispute_resolution_decision ?? null,
+    disputeResolutionReason: order.dispute_resolution_reason ?? null,
     disputedAtMs: order.disputed_at?.toMillis?.() ?? null,
     resolvedAtMs: order.resolved_at?.toMillis?.() ?? null,
     createdAtMs,
