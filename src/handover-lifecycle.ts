@@ -22,7 +22,9 @@ export type OrderTerminationReason =
   | "scheduling_expiry_proposal"
   | "scheduling_expiry_agreement"
   | "scheduling_expiry_completion"
-  | "buyer_contact_block";
+  | "buyer_contact_block"
+  | "buyer_no_show"
+  | "seller_no_show";
 
 export type LifecycleOrderSnapshot = {
   status: string;

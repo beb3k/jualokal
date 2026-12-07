@@ -16,6 +16,10 @@ import type {
   PresenceResultCode,
   PresenceSource,
 } from "@/handover-presence";
+import type {
+  HandoverConfirmationEvidenceItem,
+  HandoverRepeatProposal,
+} from "@/handover-resolution";
 import {
   getOrderHandoverDeadlines,
   type HandoverAdjustmentRequest,
@@ -132,11 +136,13 @@ export function parseStoredAgreedSchedule(raw: unknown): HandoverAgreedSchedule 
   const window = parseStoredWindow(data.window);
   if (!window) return null;
   const agreedBy =
-    data.agreed_by === "seller_approved_reschedule"
-      ? "seller_approved_reschedule"
-      : data.agreed_by === "seller_approved_adjustment"
-        ? "seller_approved_adjustment"
-        : "buyer";
+    data.agreed_by === "buyer_accepted_repeat"
+      ? "buyer_accepted_repeat"
+      : data.agreed_by === "seller_approved_reschedule"
+        ? "seller_approved_reschedule"
+        : data.agreed_by === "seller_approved_adjustment"
+          ? "seller_approved_adjustment"
+          : "buyer";
   return {
     window,
     agreedAtMs:
@@ -222,6 +228,75 @@ export function serializePresenceForDoc(record: HandoverPresenceRecord) {
     timestamp_ms: record.timestampMs,
     accuracy_m: record.accuracyM,
     source: record.source,
+  };
+}
+
+export function parseStoredConfirmationEvidence(
+  raw: unknown,
+): HandoverConfirmationEvidenceItem[] {
+  if (!Array.isArray(raw)) return [];
+  const items: HandoverConfirmationEvidenceItem[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const data = entry as Record<string, unknown>;
+    const party =
+      data.party === "buyer" || data.party === "seller" ? data.party : null;
+    if (
+      !party ||
+      typeof data.confirmed_at_ms !== "number" ||
+      !Number.isFinite(data.confirmed_at_ms)
+    ) {
+      continue;
+    }
+    const meetingNumber =
+      typeof data.meeting_number === "number" &&
+      Number.isFinite(data.meeting_number) &&
+      data.meeting_number >= 1
+        ? Math.floor(data.meeting_number)
+        : 1;
+    items.push({
+      meetingNumber,
+      party,
+      confirmedAtMs: data.confirmed_at_ms,
+      buyerPresence: parseStoredPresence(data.buyer_presence),
+      sellerPresence: parseStoredPresence(data.seller_presence),
+    });
+  }
+  return items;
+}
+
+export function parseStoredRepeatProposal(
+  raw: unknown,
+): HandoverRepeatProposal | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const data = raw as Record<string, unknown>;
+  if (!Array.isArray(data.windows)) return null;
+  const windows = data.windows
+    .map(parseStoredWindow)
+    .filter((item): item is HandoverWindowRecord => item !== null);
+  if (windows.length === 0) return null;
+  const status =
+    data.status === "accepted" || data.status === "declined"
+      ? data.status
+      : "pending";
+  return {
+    windows,
+    proposedAtMs:
+      typeof data.proposed_at_ms === "number" &&
+      Number.isFinite(data.proposed_at_ms)
+        ? data.proposed_at_ms
+        : 0,
+    proposedBy: typeof data.proposed_by === "string" ? data.proposed_by : "",
+    status,
+    acceptedAtMs:
+      typeof data.accepted_at_ms === "number" &&
+      Number.isFinite(data.accepted_at_ms)
+        ? data.accepted_at_ms
+        : null,
+    acceptedWindowId:
+      typeof data.accepted_window_id === "string"
+        ? data.accepted_window_id
+        : null,
   };
 }
 
@@ -430,6 +505,42 @@ export function mapOrderDocumentToItem(
         : typeof order.seller_handover_confirmed_at_ms === "number" &&
             Number.isFinite(order.seller_handover_confirmed_at_ms)
           ? order.seller_handover_confirmed_at_ms
+          : null,
+    meetingNumber:
+      overrides.meetingNumber !== undefined
+        ? overrides.meetingNumber
+        : typeof order.meeting_number === "number" &&
+            Number.isFinite(order.meeting_number) &&
+            order.meeting_number >= 1
+          ? Math.floor(order.meeting_number)
+          : 1,
+    meetingClosedAtMs:
+      overrides.meetingClosedAtMs !== undefined
+        ? overrides.meetingClosedAtMs
+        : typeof order.meeting_closed_at_ms === "number" &&
+            Number.isFinite(order.meeting_closed_at_ms)
+          ? order.meeting_closed_at_ms
+          : null,
+    confirmationEvidence:
+      overrides.confirmationEvidence !== undefined
+        ? overrides.confirmationEvidence
+        : parseStoredConfirmationEvidence(order.confirmation_evidence),
+    repeatProposal:
+      overrides.repeatProposal !== undefined
+        ? overrides.repeatProposal
+        : parseStoredRepeatProposal(order.repeat_proposal),
+    disputeCaseType:
+      overrides.disputeCaseType !== undefined
+        ? overrides.disputeCaseType
+        : order.dispute_case_type === "incomplete_handover"
+          ? "incomplete_handover"
+          : null,
+    disputeOpenedBy:
+      overrides.disputeOpenedBy !== undefined
+        ? overrides.disputeOpenedBy
+        : order.dispute_opened_by === "buyer" ||
+            order.dispute_opened_by === "seller"
+          ? order.dispute_opened_by
           : null,
     presenceDemoHelperEnabled: isPresenceDemoHelperAllowedOnServer(),
     cancelledByBuyerBlock: order.cancellation_reason === "buyer_contact_block",

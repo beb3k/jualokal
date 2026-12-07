@@ -13,6 +13,10 @@ import {
 } from "./handover-schedule";
 import type { OrderParty, OrderTerminationReason } from "./handover-lifecycle";
 import type { HandoverPresenceRecord } from "./handover-presence";
+import type {
+  HandoverConfirmationEvidenceItem,
+  HandoverRepeatProposal,
+} from "./handover-resolution";
 import type { MapPoint } from "./map-points";
 import type {
   SellerListingCategory,
@@ -173,6 +177,12 @@ export type MarketplaceOrderItem = {
   sellerPresence?: HandoverPresenceRecord | null;
   buyerHandoverConfirmedAtMs?: number | null;
   sellerHandoverConfirmedAtMs?: number | null;
+  meetingNumber?: number;
+  meetingClosedAtMs?: number | null;
+  confirmationEvidence?: HandoverConfirmationEvidenceItem[];
+  repeatProposal?: HandoverRepeatProposal | null;
+  disputeCaseType?: "incomplete_handover" | null;
+  disputeOpenedBy?: OrderParty | null;
   presenceDemoHelperEnabled?: boolean;
   cancelledByBuyerBlock?: boolean;
   cancellationReason?: OrderTerminationReason | null;
@@ -300,6 +310,12 @@ export function formatCancellationReasonLabel(
   }
   if (reason === "buyer_contact_block") {
     return "Cancelled after buyer contact block";
+  }
+  if (reason === "buyer_no_show") {
+    return "Buyer No-Show (15-minute grace period passed)";
+  }
+  if (reason === "seller_no_show") {
+    return "Seller No-Show (15-minute grace period passed)";
   }
   return "Order cancelled";
 }

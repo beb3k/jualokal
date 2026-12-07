@@ -49,6 +49,15 @@ import {
   type DemoPresenceHelperPreset,
   type HandoverPresenceRecord,
 } from "@/handover-presence";
+import {
+  canOpenIncompleteMeetingDispute,
+  canProposeRepeatMeeting,
+  HANDOVER_NO_SHOW_GRACE_MS,
+  hasSingleUnmatchedDeclaration,
+  isMeetingClosedOrEnded,
+  isPastNoShowGracePeriod,
+  MAX_HANDOVER_MEETINGS,
+} from "@/handover-resolution";
 import { HandoverLocationMap } from "@/components/handover-location-map";
 import { ChatPanel } from "@/components/chat-panel";
 import { Badge } from "@/components/ui/badge";
@@ -84,13 +93,18 @@ import {
 import { formatMemberTierLabel } from "@/trust";
 import { getMyOrders } from "@/utils/buyer";
 import {
+  acceptHandoverRepeatMeeting,
   acceptProposedHandoverWindow,
   approveOrderRefund,
   cancelPaidOrder,
+  closeIncompleteHandoverOrderMeeting,
   confirmOrderHandoverDeclaration,
   escalateOrderDispute,
+  openIncompleteHandoverDispute,
+  proposeHandoverRepeatMeeting,
   proposeHandoverSchedule,
   recordOrderHandoverPresence,
+  reportOrderNoShow,
   requestHandoverReschedule,
   requestHandoverScheduleAdjustment,
   reviewHandoverReschedule,
@@ -326,6 +340,20 @@ export function OrdersWorkspace({
   // Order cancellation state
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [submittingCancelOrderId, setSubmittingCancelOrderId] = useState<string | null>(null);
+
+  // No-show, incomplete meeting, repeat, and Admin dispute state
+  const [reportingNoShowOrderId, setReportingNoShowOrderId] = useState<string | null>(null);
+  const [submittingNoShowOrderId, setSubmittingNoShowOrderId] = useState<string | null>(null);
+  const [closingMeetingOrderId, setClosingMeetingOrderId] = useState<string | null>(null);
+  const [proposingRepeatOrderId, setProposingRepeatOrderId] = useState<string | null>(null);
+  const [repeatWindows, setRepeatWindows] = useState<HandoverWindowInput[]>(() =>
+    buildDefaultProposedWindows(Date.now(), Date.now()),
+  );
+  const [submittingRepeatProposal, setSubmittingRepeatProposal] = useState(false);
+  const [acceptingRepeatWindowKey, setAcceptingRepeatWindowKey] = useState<string | null>(null);
+  const [openingDisputeOrderId, setOpeningDisputeOrderId] = useState<string | null>(null);
+  const [incompleteDisputeNote, setIncompleteDisputeNote] = useState("");
+  const [submittingIncompleteDispute, setSubmittingIncompleteDispute] = useState(false);
 
   // Seller dispute resolution state
   const [resolvingDisputeOrderId, setResolvingDisputeOrderId] = useState<string | null>(null);
@@ -1230,6 +1258,161 @@ export function OrdersWorkspace({
       });
     } finally {
       setConfirmingOrderId(null);
+    }
+  }
+
+  async function handleReportNoShow(order: MarketplaceOrderItem) {
+    setOrderNotice(null);
+    setSubmittingNoShowOrderId(order.id);
+    try {
+      const result = await reportOrderNoShow({ data: { orderId: order.id } });
+      if (!result.ok) {
+        setOrderNotice({ kind: "error", text: result.message });
+        return;
+      }
+      onOrdersChange(
+        orders.map((item) => (item.id === result.order.id ? result.order : item)),
+      );
+      setReportingNoShowOrderId(null);
+      window.dispatchEvent(new Event("jualokal-orders-changed"));
+      setOrderNotice({ kind: "success", text: result.message });
+    } catch {
+      setOrderNotice({
+        kind: "error",
+        text: "Could not report no-show. Please try again.",
+      });
+    } finally {
+      setSubmittingNoShowOrderId(null);
+    }
+  }
+
+  async function handleCloseIncompleteMeeting(order: MarketplaceOrderItem) {
+    setOrderNotice(null);
+    setClosingMeetingOrderId(order.id);
+    try {
+      const result = await closeIncompleteHandoverOrderMeeting({
+        data: { orderId: order.id },
+      });
+      if (!result.ok) {
+        setOrderNotice({ kind: "error", text: result.message });
+        return;
+      }
+      onOrdersChange(
+        orders.map((item) => (item.id === result.order.id ? result.order : item)),
+      );
+      window.dispatchEvent(new Event("jualokal-orders-changed"));
+      setOrderNotice({ kind: "success", text: result.message });
+    } catch {
+      setOrderNotice({
+        kind: "error",
+        text: "Could not close the incomplete meeting. Please try again.",
+      });
+    } finally {
+      setClosingMeetingOrderId(null);
+    }
+  }
+
+  function openRepeatProposalForm(order: MarketplaceOrderItem) {
+    setProposingRepeatOrderId(order.id);
+    setRepeatWindows(buildDefaultProposedWindows(Date.now(), order.createdAtMs));
+    setOrderNotice(null);
+  }
+
+  async function handleProposeRepeat(
+    event: FormEvent<HTMLFormElement>,
+    order: MarketplaceOrderItem,
+  ) {
+    event.preventDefault();
+    setOrderNotice(null);
+    setSubmittingRepeatProposal(true);
+    try {
+      const result = await proposeHandoverRepeatMeeting({
+        data: {
+          orderId: order.id,
+          windows: repeatWindows,
+        },
+      });
+      if (!result.ok) {
+        setOrderNotice({ kind: "error", text: result.message });
+        return;
+      }
+      onOrdersChange(
+        orders.map((item) => (item.id === result.order.id ? result.order : item)),
+      );
+      setProposingRepeatOrderId(null);
+      window.dispatchEvent(new Event("jualokal-orders-changed"));
+      setOrderNotice({ kind: "success", text: result.message });
+    } catch {
+      setOrderNotice({
+        kind: "error",
+        text: "Could not send repeat handover windows. Please try again.",
+      });
+    } finally {
+      setSubmittingRepeatProposal(false);
+    }
+  }
+
+  async function handleAcceptRepeatWindow(
+    order: MarketplaceOrderItem,
+    windowId: string,
+  ) {
+    setOrderNotice(null);
+    setAcceptingRepeatWindowKey(`${order.id}:${windowId}`);
+    try {
+      const result = await acceptHandoverRepeatMeeting({
+        data: { orderId: order.id, windowId },
+      });
+      if (!result.ok) {
+        setOrderNotice({ kind: "error", text: result.message });
+        return;
+      }
+      onOrdersChange(
+        orders.map((item) => (item.id === result.order.id ? result.order : item)),
+      );
+      window.dispatchEvent(new Event("jualokal-orders-changed"));
+      setOrderNotice({ kind: "success", text: result.message });
+    } catch {
+      setOrderNotice({
+        kind: "error",
+        text: "Could not accept the repeat handover window. Please try again.",
+      });
+    } finally {
+      setAcceptingRepeatWindowKey(null);
+    }
+  }
+
+  async function handleOpenIncompleteDispute(
+    event: FormEvent<HTMLFormElement>,
+    order: MarketplaceOrderItem,
+  ) {
+    event.preventDefault();
+    setOrderNotice(null);
+    setSubmittingIncompleteDispute(true);
+    try {
+      const result = await openIncompleteHandoverDispute({
+        data: {
+          orderId: order.id,
+          note: incompleteDisputeNote,
+        },
+      });
+      if (!result.ok) {
+        setOrderNotice({ kind: "error", text: result.message });
+        return;
+      }
+      onOrdersChange(
+        orders.map((item) => (item.id === result.order.id ? result.order : item)),
+      );
+      setOpeningDisputeOrderId(null);
+      setIncompleteDisputeNote("");
+      window.dispatchEvent(new Event("jualokal-orders-changed"));
+      setOrderNotice({ kind: "success", text: result.message });
+    } catch {
+      setOrderNotice({
+        kind: "error",
+        text: "Could not open an Active Dispute case. Please try again.",
+      });
+    } finally {
+      setSubmittingIncompleteDispute(false);
     }
   }
 
@@ -2399,9 +2582,11 @@ export function OrdersWorkspace({
                             <p className="seller-helper-text">
                               {order.agreedSchedule.agreedBy === "buyer"
                                 ? "Agreed by Buyer from the seller's proposed windows."
-                                : order.agreedSchedule.agreedBy === "seller_approved_reschedule"
-                                  ? "Updated after Seller approved the buyer's reschedule request."
-                                  : "Agreed after Seller approved the buyer's requested time adjustment."}
+                                : order.agreedSchedule.agreedBy === "buyer_accepted_repeat"
+                                  ? "Agreed by Buyer for Repeat Meeting #2 (final permitted repeat — distinct from rescheduling)."
+                                  : order.agreedSchedule.agreedBy === "seller_approved_reschedule"
+                                    ? "Updated after Seller approved the buyer's reschedule request."
+                                    : "Agreed after Seller approved the buyer's requested time adjustment."}
                               {order.handoverPointKind === "front_gate"
                                 ? " · Seller front gate (opted in for this transaction only)."
                                 : order.handoverPointPublicWellLit
@@ -2660,6 +2845,50 @@ export function OrdersWorkspace({
                                   windowEndMs,
                                 );
                               const bothPresent = buyerPresent && sellerPresent;
+                              const myPresent =
+                                order.role === "buyer" ? buyerPresent : sellerPresent;
+                              const otherPresent =
+                                order.role === "buyer" ? sellerPresent : buyerPresent;
+                              const meetingNumber = order.meetingNumber ?? 1;
+                              const meetingClosed = isMeetingClosedOrEnded(
+                                order.meetingClosedAtMs,
+                                windowEndMs,
+                                nowCheck,
+                              );
+                              const pastGrace =
+                                windowStartMs !== null &&
+                                isPastNoShowGracePeriod(windowStartMs, nowCheck);
+                              const graceEndMs =
+                                windowStartMs !== null
+                                  ? windowStartMs + HANDOVER_NO_SHOW_GRACE_MS
+                                  : null;
+                              const canReportCounterpartNoShow =
+                                pastGrace && myPresent && !otherPresent && !meetingClosed;
+                              const singleDeclaration = hasSingleUnmatchedDeclaration(
+                                order.buyerHandoverConfirmedAtMs,
+                                order.sellerHandoverConfirmedAtMs,
+                              );
+                              const evidenceCount = order.confirmationEvidence?.length ?? 0;
+                              const canSellerProposeRepeat = canProposeRepeatMeeting({
+                                status: order.status,
+                                escrowStatus: order.escrowStatus,
+                                safetyHoldActive: Boolean(order.safetyHoldActive),
+                                meetingNumber,
+                                meetingClosedAtMs: order.meetingClosedAtMs,
+                                windowEndMs,
+                                buyerConfirmedAtMs: order.buyerHandoverConfirmedAtMs,
+                                sellerConfirmedAtMs: order.sellerHandoverConfirmedAtMs,
+                                repeatProposalStatus: order.repeatProposal?.status ?? null,
+                                nowMs: nowCheck,
+                              });
+                              const canOpenCase = canOpenIncompleteMeetingDispute({
+                                status: order.status,
+                                escrowStatus: order.escrowStatus,
+                                safetyHoldActive: Boolean(order.safetyHoldActive),
+                                evidenceCount,
+                                buyerConfirmedAtMs: order.buyerHandoverConfirmedAtMs,
+                                sellerConfirmedAtMs: order.sellerHandoverConfirmedAtMs,
+                              });
                               const myConfirmed =
                                 order.role === "buyer"
                                   ? order.buyerHandoverConfirmedAtMs !== null &&
@@ -2673,7 +2902,7 @@ export function OrdersWorkspace({
                                   : order.buyerHandoverConfirmedAtMs !== null &&
                                     order.buyerHandoverConfirmedAtMs !== undefined;
                               const canConfirmNow =
-                                inWindow && bothPresent && !myConfirmed;
+                                inWindow && !meetingClosed && bothPresent && !myConfirmed;
                               const selectedPreset =
                                 demoPresencePresetByOrder[order.id] ?? "eligible_5m";
 
@@ -2682,14 +2911,20 @@ export function OrdersWorkspace({
                                   <div className="order-presence-panel">
                                     <div className="seller-field-header">
                                       <p className="eyebrow">
-                                        In-Person Presence & Mutual Handover ({HANDOVER_PRESENCE_RADIUS_METERS} m)
+                                        In-Person Presence & Mutual Handover (Meeting #{meetingNumber}
+                                        {meetingNumber >= MAX_HANDOVER_MEETINGS
+                                          ? " · Final Repeat"
+                                          : ""}{" "}
+                                        · {HANDOVER_PRESENCE_RADIUS_METERS} m)
                                       </p>
                                       <span className="schedule-point-kind-pill">
-                                        {inWindow
-                                          ? "Handover window open"
-                                          : windowUpcoming
-                                            ? "Before handover window"
-                                            : "Handover window ended"}
+                                        {meetingClosed
+                                          ? "Meeting closed / ended"
+                                          : inWindow
+                                            ? "Handover window open"
+                                            : windowUpcoming
+                                              ? "Before handover window"
+                                              : "Handover window ended"}
                                       </span>
                                     </div>
 
@@ -2736,7 +2971,9 @@ export function OrdersWorkspace({
                                     <div className="order-buyer-actions-row">
                                       <Button
                                         disabled={
-                                          checkingPresenceOrderId === order.id || !inWindow
+                                          checkingPresenceOrderId === order.id ||
+                                          !inWindow ||
+                                          meetingClosed
                                         }
                                         onClick={() => void handleDevicePresenceCheck(order)}
                                         size="sm"
@@ -2781,7 +3018,9 @@ export function OrdersWorkspace({
                                           </select>
                                           <Button
                                             disabled={
-                                              checkingPresenceOrderId === order.id || !inWindow
+                                              checkingPresenceOrderId === order.id ||
+                                              !inWindow ||
+                                              meetingClosed
                                             }
                                             onClick={() => void handleDemoPresenceHelper(order)}
                                             size="sm"
@@ -2895,6 +3134,387 @@ export function OrdersWorkspace({
                                       </Button>
                                     ) : null}
                                   </div>
+
+                                  {/* No-Show resolution (only present party after full 15-minute grace period) */}
+                                  {graceEndMs !== null ? (
+                                    <div className="order-presence-panel">
+                                      <p className="eyebrow">
+                                        No-Show Protection (15-Minute Grace Period)
+                                      </p>
+                                      {bothPresent ? (
+                                        <p className="seller-helper-text">
+                                          Both Buyer and Seller passed the 10 m presence check. A
+                                          missing handover declaration alone is insufficient for a
+                                          no-show — use the incomplete meeting options below if one
+                                          confirmation is missing.
+                                        </p>
+                                      ) : canReportCounterpartNoShow ? (
+                                        reportingNoShowOrderId === order.id ? (
+                                          <div
+                                            className="schedule-adjustment-card is-pending"
+                                            role="region"
+                                          >
+                                            <p className="schedule-adjustment-title">
+                                              {order.role === "buyer"
+                                                ? "Confirm Seller No-Show Report"
+                                                : "Confirm Buyer No-Show Report"}
+                                            </p>
+                                            <p className="seller-helper-text">
+                                              {order.role === "buyer"
+                                                ? "The full 15-minute grace period has passed and only you verified presence within 10 m. Simulated Escrow will be refunded in full, the listing will be paused, and a private Reliability Strike will be recorded on the absent Seller."
+                                                : "The full 15-minute grace period has passed and only you verified presence within 10 m. Simulated Escrow will be refunded in full to the Buyer, the listing will return to sale if quota allows, and a private Reliability Strike will be recorded on the absent Buyer."}
+                                            </p>
+                                            <div className="order-buyer-actions-row">
+                                              <Button
+                                                disabled={submittingNoShowOrderId === order.id}
+                                                onClick={() => void handleReportNoShow(order)}
+                                                size="sm"
+                                                type="button"
+                                              >
+                                                {submittingNoShowOrderId === order.id
+                                                  ? "Recording no-show…"
+                                                  : order.role === "buyer"
+                                                    ? "Confirm Seller No-Show"
+                                                    : "Confirm Buyer No-Show"}
+                                              </Button>
+                                              <Button
+                                                disabled={submittingNoShowOrderId === order.id}
+                                                onClick={() => setReportingNoShowOrderId(null)}
+                                                size="sm"
+                                                type="button"
+                                                variant="outline"
+                                              >
+                                                Cancel
+                                              </Button>
+                                            </div>
+                                          </div>
+                                        ) : (
+                                          <div className="order-buyer-actions-row">
+                                            <Button
+                                              onClick={() => setReportingNoShowOrderId(order.id)}
+                                              size="sm"
+                                              type="button"
+                                              variant="outline"
+                                            >
+                                              <AlertTriangle aria-hidden="true" className="size-3.5" />
+                                              {order.role === "buyer"
+                                                ? "Report Seller No-Show"
+                                                : "Report Buyer No-Show"}
+                                            </Button>
+                                            <span className="seller-helper-text">
+                                              15-minute grace ended at{" "}
+                                              <strong>{formatWibDateTime(graceEndMs)}</strong>. Your
+                                              presence is verified and your counterpart has not
+                                              checked in.
+                                            </span>
+                                          </div>
+                                        )
+                                      ) : (
+                                        <p className="seller-helper-text">
+                                          {!pastGrace
+                                            ? `No-show reporting unlocks only after the full 15-minute grace period (after ${formatWibDateTime(graceEndMs)}) for a party who passed the 10 m presence check.`
+                                            : "Only a party who passed the 10 m presence check during the agreed window can report an absent counterpart after the 15-minute grace period."}
+                                        </p>
+                                      )}
+                                    </div>
+                                  ) : null}
+
+                                  {/* Incomplete Meeting, One Repeat Meeting (distinct from reschedule), and Active Dispute for Admin */}
+                                  {singleDeclaration ||
+                                  evidenceCount > 0 ||
+                                  order.repeatProposal?.status === "pending" ? (
+                                    <div className="order-presence-panel">
+                                      <p className="eyebrow">
+                                        Incomplete Meeting Resolution · Preserved Evidence (
+                                        {Math.max(evidenceCount, singleDeclaration ? 1 : 0)}{" "}
+                                        declaration
+                                        {Math.max(evidenceCount, singleDeclaration ? 1 : 0) === 1
+                                          ? ""
+                                          : "s"}
+                                        )
+                                      </p>
+
+                                      {singleDeclaration && !meetingClosed ? (
+                                        <div className="order-buyer-actions-row">
+                                          <Button
+                                            disabled={closingMeetingOrderId === order.id}
+                                            onClick={() =>
+                                              void handleCloseIncompleteMeeting(order)
+                                            }
+                                            size="sm"
+                                            type="button"
+                                            variant="outline"
+                                          >
+                                            {closingMeetingOrderId === order.id
+                                              ? "Closing meeting…"
+                                              : "End Incomplete Meeting"}
+                                          </Button>
+                                          <span className="seller-helper-text">
+                                            Closes this meeting with the single declaration
+                                            preserved and Escrow held, blocking remote completion so
+                                            you can arrange one repeat or open an Active Dispute.
+                                          </span>
+                                        </div>
+                                      ) : null}
+
+                                      {meetingClosed && singleDeclaration ? (
+                                        <p className="seller-helper-text">
+                                          This meeting ended with one handover declaration preserved
+                                          as evidence and Simulated Escrow held. Remote confirmation
+                                          cannot complete this meeting.
+                                        </p>
+                                      ) : null}
+
+                                      {order.repeatProposal?.status === "pending" ? (
+                                        <div
+                                          className="schedule-adjustment-card is-pending"
+                                          role="status"
+                                        >
+                                          <p className="schedule-adjustment-title">
+                                            Proposed Repeat Meeting #2 (Final Repeat — Distinct from
+                                            Rescheduling)
+                                          </p>
+                                          <p className="seller-helper-text">
+                                            Meeting #2 requires fresh 10 m presence checks and fresh
+                                            matching declarations from both Buyer and Seller.
+                                            Earlier declarations are never combined across meetings.
+                                          </p>
+                                          <ul className="schedule-offered-list">
+                                            {order.repeatProposal.windows.map((win) => {
+                                              const acceptKey = `${order.id}:${win.id}`;
+                                              return (
+                                                <li
+                                                  className="schedule-offered-item"
+                                                  key={win.id}
+                                                >
+                                                  <span>
+                                                    <Calendar
+                                                      aria-hidden="true"
+                                                      className="seller-inline-icon"
+                                                    />{" "}
+                                                    <strong>{formatHandoverWindowLabel(win)}</strong>
+                                                  </span>
+                                                  {order.role === "buyer" ? (
+                                                    <Button
+                                                      disabled={acceptingRepeatWindowKey !== null}
+                                                      onClick={() =>
+                                                        void handleAcceptRepeatWindow(order, win.id)
+                                                      }
+                                                      size="sm"
+                                                      type="button"
+                                                    >
+                                                      {acceptingRepeatWindowKey === acceptKey
+                                                        ? "Accepting…"
+                                                        : "Accept Repeat Window"}
+                                                    </Button>
+                                                  ) : null}
+                                                </li>
+                                              );
+                                            })}
+                                          </ul>
+                                        </div>
+                                      ) : canSellerProposeRepeat ? (
+                                        order.role === "seller" ? (
+                                          <div className="schedule-adjust-toggle-wrap">
+                                            <Button
+                                              onClick={() =>
+                                                proposingRepeatOrderId === order.id
+                                                  ? setProposingRepeatOrderId(null)
+                                                  : openRepeatProposalForm(order)
+                                              }
+                                              size="sm"
+                                              type="button"
+                                              variant="outline"
+                                            >
+                                              <Calendar aria-hidden="true" className="size-3.5" />
+                                              {proposingRepeatOrderId === order.id
+                                                ? "Cancel Repeat Proposal"
+                                                : "Propose One Repeat Meeting (Final Repeat)"}
+                                            </Button>
+
+                                            {proposingRepeatOrderId === order.id ? (
+                                              <form
+                                                className="schedule-adjustment-form"
+                                                onSubmit={(event) =>
+                                                  void handleProposeRepeat(event, order)
+                                                }
+                                              >
+                                                <p className="seller-helper-text">
+                                                  Offer at least 2 future 30-minute WIB windows
+                                                  inside the original 7-day completion allowance
+                                                  (by{" "}
+                                                  <strong>
+                                                    {formatWibDateTime(
+                                                      order.effectiveCompletionDeadlineMs ??
+                                                        order.completionDeadlineMs,
+                                                    )}
+                                                  </strong>
+                                                  ). Repeat scheduling is distinct from rescheduling
+                                                  and requires fresh presence and matching
+                                                  declarations at Meeting #2.
+                                                </p>
+                                                {repeatWindows.map((win, idx) => (
+                                                  <div
+                                                    className="schedule-window-row"
+                                                    key={`repeat-win-${idx}`}
+                                                  >
+                                                    <div className="schedule-window-field">
+                                                      <Label
+                                                        htmlFor={`repeat-date-${order.id}-${idx}`}
+                                                      >
+                                                        Repeat window {idx + 1} date (WIB)
+                                                      </Label>
+                                                      <Input
+                                                        id={`repeat-date-${order.id}-${idx}`}
+                                                        max={formatWibDate(
+                                                          order.effectiveCompletionDeadlineMs ??
+                                                            order.completionDeadlineMs,
+                                                        )}
+                                                        min={formatWibDate(Date.now())}
+                                                        onChange={(event) =>
+                                                          setRepeatWindows((prev) =>
+                                                            prev.map((item, itemIdx) =>
+                                                              itemIdx === idx
+                                                                ? {
+                                                                    ...item,
+                                                                    date: event.target.value,
+                                                                  }
+                                                                : item,
+                                                            ),
+                                                          )
+                                                        }
+                                                        required
+                                                        type="date"
+                                                        value={win.date}
+                                                      />
+                                                    </div>
+                                                    <div className="schedule-window-field">
+                                                      <Label
+                                                        htmlFor={`repeat-time-${order.id}-${idx}`}
+                                                      >
+                                                        30-minute window (WIB)
+                                                      </Label>
+                                                      <select
+                                                        className="seller-select"
+                                                        id={`repeat-time-${order.id}-${idx}`}
+                                                        onChange={(event) =>
+                                                          setRepeatWindows((prev) =>
+                                                            prev.map((item, itemIdx) =>
+                                                              itemIdx === idx
+                                                                ? {
+                                                                    ...item,
+                                                                    startTime: event.target.value,
+                                                                  }
+                                                                : item,
+                                                            ),
+                                                          )
+                                                        }
+                                                        value={win.startTime}
+                                                      >
+                                                        {HANDOVER_WINDOW_START_SLOTS.map((slot) => (
+                                                          <option key={slot} value={slot}>
+                                                            {formatSlotRangeLabel(slot)}
+                                                          </option>
+                                                        ))}
+                                                      </select>
+                                                    </div>
+                                                  </div>
+                                                ))}
+                                                <Button
+                                                  disabled={submittingRepeatProposal}
+                                                  size="sm"
+                                                  type="submit"
+                                                >
+                                                  {submittingRepeatProposal
+                                                    ? "Sending repeat windows…"
+                                                    : "Send Repeat Proposal"}
+                                                </Button>
+                                              </form>
+                                            ) : null}
+                                          </div>
+                                        ) : (
+                                          <p className="seller-helper-text">
+                                            Waiting for Seller{" "}
+                                            <strong>{order.counterpartyName}</strong> to propose one
+                                            repeat meeting inside the 7-day allowance, or you may
+                                            open an Active Dispute below.
+                                          </p>
+                                        )
+                                      ) : meetingClosed &&
+                                        meetingNumber >= MAX_HANDOVER_MEETINGS ? (
+                                        <p className="seller-helper-text">
+                                          This order already used its one permitted repeat meeting.
+                                          No second repeat is available — open an Active Dispute for
+                                          Admin resolution.
+                                        </p>
+                                      ) : null}
+
+                                      {canOpenCase ? (
+                                        openingDisputeOrderId === order.id ? (
+                                          <form
+                                            className="schedule-adjustment-form"
+                                            onSubmit={(event) =>
+                                              void handleOpenIncompleteDispute(event, order)
+                                            }
+                                          >
+                                            <p className="schedule-adjustment-title">
+                                              Open Active Dispute for Admin Resolution
+                                            </p>
+                                            <p className="seller-helper-text">
+                                              Opening this case sends the preserved handover
+                                              evidence to Jualokal Admin for review without settling
+                                              or releasing Escrow. Retrying will never settle it.
+                                            </p>
+                                            <textarea
+                                              className="seller-textarea"
+                                              maxLength={600}
+                                              onChange={(event) =>
+                                                setIncompleteDisputeNote(event.target.value)
+                                              }
+                                              placeholder="Optional short note for Admin review (e.g. counterpart did not confirm before leaving)."
+                                              rows={2}
+                                              value={incompleteDisputeNote}
+                                            />
+                                            <div className="order-buyer-actions-row">
+                                              <Button
+                                                disabled={submittingIncompleteDispute}
+                                                size="sm"
+                                                type="submit"
+                                              >
+                                                {submittingIncompleteDispute
+                                                  ? "Opening case…"
+                                                  : "Submit Active Dispute Case"}
+                                              </Button>
+                                              <Button
+                                                disabled={submittingIncompleteDispute}
+                                                onClick={() => setOpeningDisputeOrderId(null)}
+                                                size="sm"
+                                                type="button"
+                                                variant="outline"
+                                              >
+                                                Cancel
+                                              </Button>
+                                            </div>
+                                          </form>
+                                        ) : (
+                                          <div className="order-buyer-actions-row">
+                                            <Button
+                                              onClick={() => {
+                                                setOpeningDisputeOrderId(order.id);
+                                                setIncompleteDisputeNote("");
+                                              }}
+                                              size="sm"
+                                              type="button"
+                                              variant="outline"
+                                            >
+                                              <Scale aria-hidden="true" className="size-3.5" />
+                                              Open Active Dispute (Admin Review)
+                                            </Button>
+                                          </div>
+                                        )
+                                      ) : null}
+                                    </div>
+                                  ) : null}
 
                                   {order.role === "buyer" && complainingOrderId === order.id ? (
                                     <form
@@ -3187,7 +3807,10 @@ export function OrdersWorkspace({
                           <p>
                             This dispute ({order.disputeReason ?? "Transaction issue"}) is under
                             review. Simulated Escrow remains held and the 7-day handover completion
-                            clock stays paused until a decision is recorded.
+                            clock stays paused until an Admin records a decision.
+                            {order.disputeCaseType === "incomplete_handover"
+                              ? ` Opened by ${order.disputeOpenedBy === "seller" ? "Seller" : "Buyer"} · Preserved evidence: ${order.confirmationEvidence?.length ?? 0} declaration(s) · Available to Admin for resolution.`
+                              : ""}
                           </p>
                         </div>
                       </div>

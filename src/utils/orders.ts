@@ -3,6 +3,7 @@ import { deleteCookie, getCookie } from "@tanstack/react-start/server";
 import { FieldValue } from "firebase-admin/firestore";
 
 import {
+  disputeCasesCollection,
   getAdminAuth,
   getAdminFirestore,
   hasProfileTierBlocker,
@@ -14,15 +15,20 @@ import {
   resolveMemberTier,
   sellerListingsCollection,
   sellerPrivateProfileRef,
+  type AdminDisputeCaseDocument,
+  type HandoverConfirmationEvidenceDocument,
   type MarketplaceOrderDocument,
   type MemberProfile,
+  type SellerListingDocument,
   type SellerPrivateProfileDocument,
 } from "./firebase.server";
 import {
   mapOrderDocumentToItem,
   parseStoredAgreedSchedule,
+  parseStoredConfirmationEvidence,
   parseStoredPendingAdjustment,
   parseStoredPresence,
+  parseStoredRepeatProposal,
   parseStoredRescheduleRequest,
   parseStoredScheduleProposal,
   serializePresenceForDoc,
@@ -31,8 +37,11 @@ import {
 import {
   appendOpenPauseInterval,
   buildLifecycleSnapshot,
+  buildPrivateStrikePlan,
+  buildSettlementOrderUpdate,
   cancelPaidOrderByMember,
   closeOpenPauseIntervals,
+  decideRelistOutcome,
 } from "./order-lifecycle.server";
 import {
   COD_HANDOVER_MAX_RADIUS_KM,
@@ -43,7 +52,7 @@ import {
   type DisputeReason,
   type MarketplaceOrderItem,
 } from "@/buyer-domain";
-import { evaluateOrderExpiry } from "@/handover-lifecycle";
+import { computeCompletionClock, evaluateOrderExpiry } from "@/handover-lifecycle";
 import {
   evaluateDemoPresenceHelperPreset,
   evaluateDevicePresenceReading,
@@ -53,6 +62,14 @@ import {
   type DemoPresenceHelperPreset,
   type HandoverPresenceRecord,
 } from "@/handover-presence";
+import {
+  canOpenIncompleteMeetingDispute,
+  canProposeRepeatMeeting,
+  evaluateNoShowReport,
+  hasSingleUnmatchedDeclaration,
+  MAX_HANDOVER_MEETINGS,
+  type AdminDisputeCaseSummary,
+} from "@/handover-resolution";
 import type { HandoverPointSource } from "@/handover-places";
 import {
   HANDOVER_AGREEMENT_DEADLINE_MS,
@@ -1436,6 +1453,14 @@ export const recordOrderHandoverPresence = createServerFn({ method: "POST" })
               "Presence can only be checked after a handover schedule has been agreed.",
             );
           }
+          if (
+            typeof order.meeting_closed_at_ms === "number" &&
+            Number.isFinite(order.meeting_closed_at_ms)
+          ) {
+            throw new Error(
+              "This handover meeting is closed. Arrange one repeat meeting or open an Active Dispute.",
+            );
+          }
 
           const nowMs = Date.now();
           if (evaluateOrderExpiry(buildLifecycleSnapshot(order, nowMs), nowMs) !== null) {
@@ -1624,6 +1649,15 @@ async function runMutualHandoverConfirmation(params: {
         );
       }
 
+      if (
+        typeof order.meeting_closed_at_ms === "number" &&
+        Number.isFinite(order.meeting_closed_at_ms)
+      ) {
+        throw new Error(
+          "This handover meeting is closed. A remote confirmation cannot complete an ended meeting — arrange one repeat meeting or open an Active Dispute.",
+        );
+      }
+
       const windowBounds = resolveAgreedWindowBounds(order);
       if (!windowBounds) {
         throw new Error(
@@ -1632,7 +1666,7 @@ async function runMutualHandoverConfirmation(params: {
       }
       if (!isWithinAgreedHandoverWindow(windowBounds.startMs, windowBounds.endMs, nowMs)) {
         throw new Error(
-          "Handover confirmation is only available during the agreed 30-minute handover window.",
+          "Handover confirmation is only available during the agreed 30-minute handover window. Remote confirmations outside the meeting cannot complete it.",
         );
       }
 
@@ -1694,6 +1728,27 @@ async function runMutualHandoverConfirmation(params: {
         };
       }
 
+      const meetingNumber =
+        typeof order.meeting_number === "number" &&
+        Number.isFinite(order.meeting_number) &&
+        order.meeting_number >= 1
+          ? Math.floor(order.meeting_number)
+          : 1;
+      const existingEvidenceDocs: HandoverConfirmationEvidenceDocument[] = Array.isArray(
+        order.confirmation_evidence,
+      )
+        ? order.confirmation_evidence.slice()
+        : [];
+      const newEvidenceDoc: HandoverConfirmationEvidenceDocument = {
+        meeting_number: meetingNumber,
+        party: actorRole,
+        confirmed_at_ms: nowMs,
+        buyer_presence: order.buyer_presence ?? null,
+        seller_presence: order.seller_presence ?? null,
+      };
+      const nextEvidenceDocs = [...existingEvidenceDocs, newEvidenceDoc];
+      const nextEvidenceItems = parseStoredConfirmationEvidence(nextEvidenceDocs);
+
       const nextBuyerConfirmedAtMs =
         actorRole === "buyer" ? nowMs : existingBuyerConfirmedAtMs;
       const nextSellerConfirmedAtMs =
@@ -1704,6 +1759,8 @@ async function runMutualHandoverConfirmation(params: {
       if (!bothConfirmed) {
         // ADR 0018: A single unmatched declaration is preserved as evidence with Escrow held.
         const singleUpdate: Record<string, unknown> = {
+          confirmation_evidence: nextEvidenceDocs,
+          meeting_number: meetingNumber,
           updated_at: FieldValue.serverTimestamp(),
         };
         if (actorRole === "buyer") {
@@ -1718,6 +1775,8 @@ async function runMutualHandoverConfirmation(params: {
           buyerSatisfied: actorRole === "buyer" ? true : Boolean(order.buyer_satisfied),
           buyerHandoverConfirmedAtMs: nextBuyerConfirmedAtMs,
           sellerHandoverConfirmedAtMs: nextSellerConfirmedAtMs,
+          meetingNumber,
+          confirmationEvidence: nextEvidenceItems,
         });
 
         return {
@@ -1747,6 +1806,8 @@ async function runMutualHandoverConfirmation(params: {
         buyer_satisfied: true,
         buyer_handover_confirmed_at_ms: nextBuyerConfirmedAtMs,
         seller_handover_confirmed_at_ms: nextSellerConfirmedAtMs,
+        confirmation_evidence: nextEvidenceDocs,
+        meeting_number: meetingNumber,
         handover_credited_at_ms: nowMs,
         completed_at: FieldValue.serverTimestamp(),
         updated_at: FieldValue.serverTimestamp(),
@@ -1774,6 +1835,8 @@ async function runMutualHandoverConfirmation(params: {
         buyerSatisfied: true,
         buyerHandoverConfirmedAtMs: nextBuyerConfirmedAtMs,
         sellerHandoverConfirmedAtMs: nextSellerConfirmedAtMs,
+        meetingNumber,
+        confirmationEvidence: nextEvidenceItems,
       });
 
       return {
@@ -1826,6 +1889,980 @@ export const confirmOrderReceivedAndSatisfied = createServerFn({ method: "POST" 
       requiredRole: "buyer",
     });
   });
+
+export const reportOrderNoShow = createServerFn({ method: "POST" })
+  .validator(parseOrderIdOnly)
+  .handler(
+    async ({
+      data,
+    }): Promise<
+      | { ok: true; alreadySettled: boolean; message: string; order: MarketplaceOrderItem }
+      | { ok: false; message: string }
+    > => {
+      const user = await getSessionUser();
+      if (user === null) {
+        return { ok: false, message: "Your session expired. Please sign in again." };
+      }
+
+      const orderRef = marketplaceOrdersCollection().doc(data.orderId);
+      try {
+        const outcome = await getAdminFirestore().runTransaction(async (tx) => {
+          const orderSnap = await tx.get(orderRef);
+          if (!orderSnap.exists) {
+            throw new Error("Order not found.");
+          }
+          const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
+          if (
+            !order.listing_snapshot ||
+            typeof order.buyer_id !== "string" ||
+            typeof order.seller_id !== "string" ||
+            typeof order.listing_id !== "string"
+          ) {
+            throw new Error("Order data is incomplete.");
+          }
+
+          const actorRole: "buyer" | "seller" | null =
+            order.buyer_id === user.id
+              ? "buyer"
+              : order.seller_id === user.id
+                ? "seller"
+                : null;
+          if (actorRole === null) {
+            throw new Error("Only the buyer or seller of this order can report a no-show.");
+          }
+
+          const buyerRef = memberProfileRef(order.buyer_id);
+          const sellerRef = memberProfileRef(order.seller_id);
+          const listingRef = sellerListingsCollection().doc(order.listing_id);
+          const activeSlotsQuery = sellerListingsCollection()
+            .where("seller_id", "==", order.seller_id)
+            .where("status", "in", LISTING_SLOT_STATUSES)
+            .select();
+
+          const [buyerSnap, sellerSnap, listingSnap, activeSlotsSnap] =
+            await Promise.all([
+              tx.get(buyerRef),
+              tx.get(sellerRef),
+              tx.get(listingRef),
+              tx.get(activeSlotsQuery),
+            ]);
+
+          const buyerProfile = buyerSnap.data() as MemberProfile | undefined;
+          const sellerProfile = sellerSnap.data() as MemberProfile | undefined;
+          const counterparty = actorRole === "buyer" ? sellerProfile : buyerProfile;
+
+          // Idempotent retry if the same no-show was already recorded.
+          const expectedReason =
+            actorRole === "buyer" ? "seller_no_show" : "buyer_no_show";
+          if (
+            normalizeOrderStatus(order.status) === "cancelled" &&
+            order.escrow_status === "refunded" &&
+            order.cancellation_reason === expectedReason
+          ) {
+            return {
+              alreadySettled: true,
+              message:
+                expectedReason === "seller_no_show"
+                  ? "Seller No-Show was already recorded and Simulated Escrow was refunded."
+                  : "Buyer No-Show was already recorded and Simulated Escrow was refunded.",
+              order: mapOrderDocumentToItem(orderRef.id, order, actorRole, counterparty),
+            };
+          }
+
+          const nowMs = Date.now();
+          const windowBounds = resolveAgreedWindowBounds(order);
+          const buyerPresence = parseStoredPresence(order.buyer_presence);
+          const sellerPresence = parseStoredPresence(order.seller_presence);
+          const buyerPresent =
+            windowBounds !== null &&
+            isPresenceEligibleForWindow(
+              buyerPresence,
+              windowBounds.startMs,
+              windowBounds.endMs,
+            );
+          const sellerPresent =
+            windowBounds !== null &&
+            isPresenceEligibleForWindow(
+              sellerPresence,
+              windowBounds.startMs,
+              windowBounds.endMs,
+            );
+
+          const evaluation = evaluateNoShowReport({
+            status: normalizeOrderStatus(order.status),
+            escrowStatus: typeof order.escrow_status === "string" ? order.escrow_status : "held",
+            safetyHoldActive: Boolean(order.safety_hold_active),
+            actorRole,
+            windowStartMs: windowBounds?.startMs ?? null,
+            buyerPresent,
+            sellerPresent,
+            nowMs,
+          });
+          if (!evaluation.ok) {
+            throw new Error(evaluation.message);
+          }
+
+          let postStrikeSeller = sellerProfile;
+          let strikeExpiresMs: number | undefined;
+          if (evaluation.strikeParty === "seller" && sellerSnap.exists) {
+            const plan = buildPrivateStrikePlan(sellerProfile, {
+              strikeId: `order:${orderRef.id}:${evaluation.reason}:seller`,
+              orderId: orderRef.id,
+              reason: evaluation.strikeReason,
+              nowMs,
+            });
+            postStrikeSeller = plan.nextProfile;
+            strikeExpiresMs = plan.strikeExpiresMs;
+            if (plan.updatePayload) {
+              tx.update(sellerRef, plan.updatePayload);
+            }
+          } else if (evaluation.strikeParty === "buyer" && buyerSnap.exists) {
+            const plan = buildPrivateStrikePlan(buyerProfile, {
+              strikeId: `order:${orderRef.id}:${evaluation.reason}:buyer`,
+              orderId: orderRef.id,
+              reason: evaluation.strikeReason,
+              nowMs,
+            });
+            strikeExpiresMs = plan.strikeExpiresMs;
+            if (plan.updatePayload) {
+              tx.update(buyerRef, plan.updatePayload);
+            }
+          }
+
+          const listing = listingSnap.exists
+            ? (listingSnap.data() as Partial<SellerListingDocument>)
+            : undefined;
+          const otherActiveSlotCount = activeSlotsSnap.docs.filter(
+            (doc) => doc.id !== listingRef.id,
+          ).length;
+          const relistOutcome: "active" | "paused" | null = evaluation.forcePauseListing
+            ? listing && listing.seller_id === order.seller_id && listing.status === "reserved"
+              ? "paused"
+              : null
+            : decideRelistOutcome({
+                listing,
+                sellerId: order.seller_id,
+                postStrikeSellerProfile: postStrikeSeller,
+                otherActiveSlotCount,
+                nowMs,
+              });
+
+          const stamp = FieldValue.serverTimestamp();
+          if (relistOutcome !== null && listingSnap.exists) {
+            tx.update(listingRef, {
+              status: relistOutcome,
+              revision: FieldValue.increment(1),
+              updated_at: stamp,
+            });
+            if (sellerSnap.exists) {
+              tx.update(sellerRef, { listing_capacity_updated_at: stamp });
+            }
+          }
+
+          tx.update(
+            orderRef,
+            buildSettlementOrderUpdate({
+              reason: evaluation.reason,
+              cancelledBy: actorRole,
+              strikeParty: evaluation.strikeParty,
+              strikeReason: evaluation.strikeReason,
+              strikeExpiresMs,
+              relistOutcome,
+              existingPauseIntervals: order.completion_pause_intervals,
+              nowMs,
+            }),
+          );
+
+          // The absent party receives the private strike — NEVER the reporting party.
+          const mapped = mapOrderDocumentToItem(orderRef.id, order, actorRole, counterparty, {
+            status: "cancelled",
+            escrowStatus: "refunded",
+            cancellationReason: evaluation.reason,
+            cancelledBy: actorRole,
+            relistOutcome,
+            resolvedAtMs: nowMs,
+          });
+
+          return {
+            alreadySettled: false,
+            message:
+              evaluation.reason === "seller_no_show"
+                ? "Seller No-Show recorded after the 15-minute grace period. Simulated Escrow was refunded to the Buyer and the listing was paused."
+                : "Buyer No-Show recorded after the 15-minute grace period. Simulated Escrow was refunded to the Buyer and the listing returned to sale if quota allows.",
+            order: mapped,
+          };
+        });
+
+        return { ok: true, ...outcome };
+      } catch (error) {
+        return {
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not report no-show. Please try again.",
+        };
+      }
+    },
+  );
+
+export const closeIncompleteHandoverOrderMeeting = createServerFn({ method: "POST" })
+  .validator(parseOrderIdOnly)
+  .handler(
+    async ({
+      data,
+    }): Promise<
+      | { ok: true; message: string; order: MarketplaceOrderItem }
+      | { ok: false; message: string }
+    > => {
+      const user = await getSessionUser();
+      if (user === null) {
+        return { ok: false, message: "Your session expired. Please sign in again." };
+      }
+
+      const orderRef = marketplaceOrdersCollection().doc(data.orderId);
+      try {
+        const outcome = await getAdminFirestore().runTransaction(async (tx) => {
+          const orderSnap = await tx.get(orderRef);
+          if (!orderSnap.exists) throw new Error("Order not found.");
+          const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
+          if (
+            !order.listing_snapshot ||
+            typeof order.buyer_id !== "string" ||
+            typeof order.seller_id !== "string"
+          ) {
+            throw new Error("Order data is incomplete.");
+          }
+
+          const actorRole: "buyer" | "seller" | null =
+            order.buyer_id === user.id
+              ? "buyer"
+              : order.seller_id === user.id
+                ? "seller"
+                : null;
+          if (actorRole === null) {
+            throw new Error("Only the buyer or seller of this order can end an incomplete meeting.");
+          }
+          if (order.safety_hold_active) {
+            throw new Error("This order is under a Safety Hold.");
+          }
+          if (normalizeOrderStatus(order.status) !== "handover_scheduled" || order.escrow_status !== "held") {
+            throw new Error("This order is not in an active scheduled handover.");
+          }
+          if (
+            !hasSingleUnmatchedDeclaration(
+              order.buyer_handover_confirmed_at_ms,
+              order.seller_handover_confirmed_at_ms,
+            )
+          ) {
+            throw new Error(
+              "An incomplete meeting requires exactly one handover declaration recorded.",
+            );
+          }
+
+          const counterpartyId =
+            actorRole === "buyer" ? order.seller_id : order.buyer_id;
+          const counterpartySnap = await tx.get(memberProfileRef(counterpartyId));
+          const counterparty = counterpartySnap.data() as MemberProfile | undefined;
+
+          const nowMs = Date.now();
+          const closedAtMs =
+            typeof order.meeting_closed_at_ms === "number" &&
+            Number.isFinite(order.meeting_closed_at_ms)
+              ? order.meeting_closed_at_ms
+              : nowMs;
+
+          if (order.meeting_closed_at_ms == null) {
+            tx.update(orderRef, {
+              meeting_closed_at_ms: closedAtMs,
+              updated_at: FieldValue.serverTimestamp(),
+            });
+          }
+
+          const meetingNumber =
+            typeof order.meeting_number === "number" && order.meeting_number >= 1
+              ? Math.floor(order.meeting_number)
+              : 1;
+
+          return {
+            message:
+              meetingNumber < MAX_HANDOVER_MEETINGS
+                ? "Incomplete meeting closed. The recorded declaration is preserved as evidence with Simulated Escrow held. Remote confirmations can no longer complete this meeting — arrange one repeat meeting or open an Active Dispute."
+                : "Incomplete repeat meeting closed. The recorded declaration is preserved as evidence with Simulated Escrow held. No second repeat is permitted — open an Active Dispute for Admin resolution.",
+            order: mapOrderDocumentToItem(orderRef.id, order, actorRole, counterparty, {
+              meetingClosedAtMs: closedAtMs,
+            }),
+          };
+        });
+
+        return { ok: true, ...outcome };
+      } catch (error) {
+        return {
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not close incomplete meeting. Please try again.",
+        };
+      }
+    },
+  );
+
+type ProposeRepeatInput = {
+  orderId: string;
+  windows: HandoverWindowInput[];
+};
+
+function parseProposeRepeatInput(raw: unknown): ProposeRepeatInput {
+  if (typeof raw !== "object" || raw === null) {
+    throw new Error("Invalid repeat proposal input.");
+  }
+  const data = raw as Record<string, unknown>;
+  const { orderId } = parseOrderIdOnly({ orderId: data.orderId });
+  if (!Array.isArray(data.windows) || data.windows.length < 2) {
+    throw new Error("Provide at least 2 future 30-minute WIB windows for the repeat meeting.");
+  }
+  const windows: HandoverWindowInput[] = [];
+  for (const item of data.windows) {
+    if (typeof item !== "object" || item === null) {
+      throw new Error("Invalid repeat handover window.");
+    }
+    const entry = item as Record<string, unknown>;
+    if (typeof entry.date !== "string" || typeof entry.startTime !== "string") {
+      throw new Error("Each repeat window requires a WIB date and start time.");
+    }
+    windows.push({ date: entry.date.trim(), startTime: entry.startTime.trim() });
+  }
+  return { orderId, windows };
+}
+
+export const proposeHandoverRepeatMeeting = createServerFn({ method: "POST" })
+  .validator(parseProposeRepeatInput)
+  .handler(
+    async ({
+      data,
+    }): Promise<
+      | { ok: true; message: string; order: MarketplaceOrderItem }
+      | { ok: false; message: string }
+    > => {
+      const user = await getSessionUser();
+      if (user === null) {
+        return { ok: false, message: "Your session expired. Please sign in again." };
+      }
+
+      const orderRef = marketplaceOrdersCollection().doc(data.orderId);
+      try {
+        const outcome = await getAdminFirestore().runTransaction(async (tx) => {
+          const orderSnap = await tx.get(orderRef);
+          if (!orderSnap.exists) throw new Error("Order not found.");
+          const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
+          if (
+            !order.listing_snapshot ||
+            typeof order.buyer_id !== "string" ||
+            typeof order.seller_id !== "string"
+          ) {
+            throw new Error("Order data is incomplete.");
+          }
+          if (order.seller_id !== user.id) {
+            throw new Error("Only the seller of this order can propose a repeat handover meeting.");
+          }
+
+          const buyerSnap = await tx.get(memberProfileRef(order.buyer_id));
+          const buyer = buyerSnap.data() as MemberProfile | undefined;
+
+          const nowMs = Date.now();
+          const meetingNumber =
+            typeof order.meeting_number === "number" && order.meeting_number >= 1
+              ? Math.floor(order.meeting_number)
+              : 1;
+          if (meetingNumber >= MAX_HANDOVER_MEETINGS) {
+            throw new Error(
+              "Only one repeat meeting is allowed after an incomplete handover. Open an Active Dispute for Admin resolution instead.",
+            );
+          }
+
+          const windowBounds = resolveAgreedWindowBounds(order);
+          const existingRepeat = parseStoredRepeatProposal(order.repeat_proposal);
+          const eligible = canProposeRepeatMeeting({
+            status: normalizeOrderStatus(order.status),
+            escrowStatus: typeof order.escrow_status === "string" ? order.escrow_status : "held",
+            safetyHoldActive: Boolean(order.safety_hold_active),
+            meetingNumber,
+            meetingClosedAtMs: order.meeting_closed_at_ms,
+            windowEndMs: windowBounds?.endMs ?? null,
+            buyerConfirmedAtMs: order.buyer_handover_confirmed_at_ms,
+            sellerConfirmedAtMs: order.seller_handover_confirmed_at_ms,
+            repeatProposalStatus: existingRepeat?.status ?? null,
+            nowMs,
+          });
+          if (!eligible) {
+            throw new Error(
+              "A repeat meeting can only be proposed after meeting #1 ends with a single unmatched declaration.",
+            );
+          }
+
+          const snapshot = buildLifecycleSnapshot(order, nowMs);
+          if (evaluateOrderExpiry(snapshot, nowMs) !== null) {
+            throw new Error(
+              "This order passed its handover completion deadline and cannot arrange a repeat meeting.",
+            );
+          }
+
+          const completionClock = computeCompletionClock(snapshot, nowMs);
+          const pointKind: HandoverPointKind =
+            order.handover_point_kind === "front_gate" ? "front_gate" : "public";
+          const buyerTier = resolveMemberTier(buyer, nowMs);
+
+          // Validate repeat windows inside 07:00-22:00 WIB & remaining 7-day completion allowance.
+          const validation = validateScheduleProposal({
+            checkoutMs: snapshot.checkoutMs,
+            nowMs,
+            pointKind,
+            publicAndWellLit: Boolean(order.handover_point_public_well_lit),
+            frontGateOptIn: Boolean(order.front_gate_opt_in),
+            buyerTier,
+            windows: data.windows,
+          });
+
+          // Note: validateScheduleProposal checks the 4h initial proposal deadline, which doesn't apply to a repeat!
+          // Re-validate each repeat window directly against future time, Handover Hours, evening well-lit rules, and effectiveCompletionDeadlineMs.
+          const parsedWindows = validation.ok
+            ? validation.windows
+            : data.windows.map((w, idx) => {
+                const startMs = Date.parse(`${w.date}T${w.startTime}:00+07:00`);
+                const endMs = startMs + 30 * 60 * 1000;
+                const startMin = Number(w.startTime.slice(0, 2)) * 60 + Number(w.startTime.slice(3, 5));
+                const endHour = String(Math.floor((startMin + 30) / 60)).padStart(2, "0");
+                const endMin = String((startMin + 30) % 60).padStart(2, "0");
+                if (
+                  !Number.isFinite(startMs) ||
+                  startMin < 7 * 60 ||
+                  startMin + 30 > 22 * 60
+                ) {
+                  throw new Error("Repeat windows must be 30-minute slots within 07:00–22:00 WIB.");
+                }
+                if (startMs <= nowMs) {
+                  throw new Error("Repeat windows must be in the future.");
+                }
+                if (endMs > completionClock.effectiveDeadlineMs) {
+                  throw new Error(
+                    "Repeat windows must finish within the original 7-day handover completion allowance.",
+                  );
+                }
+                if (startMin >= 18 * 60 && pointKind === "front_gate") {
+                  throw new Error("Evening repeat windows (18:00+ WIB) cannot use a seller front gate.");
+                }
+                if (startMin >= 18 * 60 && !order.handover_point_public_well_lit) {
+                  throw new Error("Evening repeat windows (18:00+ WIB) require a public, well-lit Handover Point.");
+                }
+                return {
+                  id: `repeat-${idx + 1}-${w.date}-${w.startTime.replace(":", "")}`,
+                  date: w.date,
+                  startTime: w.startTime,
+                  endTime: `${endHour}:${endMin}`,
+                  startMs,
+                  endMs,
+                };
+              });
+
+          const uniqueKeys = new Set(parsedWindows.map((w) => `${w.date}|${w.startTime}`));
+          if (uniqueKeys.size < 2) {
+            throw new Error("Provide at least 2 distinct future 30-minute WIB windows for the repeat meeting.");
+          }
+
+          const repeatProposalDoc = {
+            windows: parsedWindows.map(serializeWindowForDoc),
+            proposed_at_ms: nowMs,
+            proposed_by: user.id,
+            status: "pending" as const,
+            accepted_at_ms: null,
+            accepted_window_id: null,
+          };
+          const closedAtMs =
+            typeof order.meeting_closed_at_ms === "number"
+              ? order.meeting_closed_at_ms
+              : nowMs;
+
+          tx.update(orderRef, {
+            meeting_closed_at_ms: closedAtMs,
+            repeat_proposal: repeatProposalDoc,
+            updated_at: FieldValue.serverTimestamp(),
+          });
+
+          return {
+            message:
+              "Repeat handover windows sent to the Buyer. Once accepted, meeting #2 will require fresh 10 m presence checks and matching confirmations from both parties.",
+            order: mapOrderDocumentToItem(orderRef.id, order, "seller", buyer, {
+              meetingClosedAtMs: closedAtMs,
+              repeatProposal: {
+                windows: parsedWindows,
+                proposedAtMs: nowMs,
+                proposedBy: user.id,
+                status: "pending",
+                acceptedAtMs: null,
+                acceptedWindowId: null,
+              },
+            }),
+          };
+        });
+
+        return { ok: true, ...outcome };
+      } catch (error) {
+        return {
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not propose a repeat handover meeting. Please try again.",
+        };
+      }
+    },
+  );
+
+type AcceptRepeatInput = {
+  orderId: string;
+  windowId: string;
+};
+
+function parseAcceptRepeatInput(raw: unknown): AcceptRepeatInput {
+  if (typeof raw !== "object" || raw === null) {
+    throw new Error("Invalid repeat acceptance input.");
+  }
+  const data = raw as Record<string, unknown>;
+  const { orderId } = parseOrderIdOnly({ orderId: data.orderId });
+  if (typeof data.windowId !== "string" || data.windowId.trim() === "") {
+    throw new Error("Choose one of the Seller's proposed repeat windows.");
+  }
+  return { orderId, windowId: data.windowId.trim() };
+}
+
+export const acceptHandoverRepeatMeeting = createServerFn({ method: "POST" })
+  .validator(parseAcceptRepeatInput)
+  .handler(
+    async ({
+      data,
+    }): Promise<
+      | { ok: true; message: string; order: MarketplaceOrderItem }
+      | { ok: false; message: string }
+    > => {
+      const user = await getSessionUser();
+      if (user === null) {
+        return { ok: false, message: "Your session expired. Please sign in again." };
+      }
+
+      const orderRef = marketplaceOrdersCollection().doc(data.orderId);
+      try {
+        const outcome = await getAdminFirestore().runTransaction(async (tx) => {
+          const orderSnap = await tx.get(orderRef);
+          if (!orderSnap.exists) throw new Error("Order not found.");
+          const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
+          if (
+            !order.listing_snapshot ||
+            typeof order.buyer_id !== "string" ||
+            typeof order.seller_id !== "string"
+          ) {
+            throw new Error("Order data is incomplete.");
+          }
+          if (order.buyer_id !== user.id) {
+            throw new Error("Only the buyer of this order can accept a repeat handover window.");
+          }
+          if (order.safety_hold_active) {
+            throw new Error("This order is under a Safety Hold.");
+          }
+          if (normalizeOrderStatus(order.status) !== "handover_scheduled" || order.escrow_status !== "held") {
+            throw new Error("This order is no longer eligible for a repeat meeting.");
+          }
+
+          const meetingNumber =
+            typeof order.meeting_number === "number" && order.meeting_number >= 1
+              ? Math.floor(order.meeting_number)
+              : 1;
+          if (meetingNumber >= MAX_HANDOVER_MEETINGS) {
+            throw new Error("This order already used its one permitted repeat meeting.");
+          }
+
+          const repeatProposal = parseStoredRepeatProposal(order.repeat_proposal);
+          if (!repeatProposal || repeatProposal.status !== "pending") {
+            throw new Error("There is no pending repeat meeting proposal to accept.");
+          }
+          const chosen = repeatProposal.windows.find((w) => w.id === data.windowId);
+          if (!chosen) {
+            throw new Error("Selected repeat window was not found.");
+          }
+
+          const nowMs = Date.now();
+          if (chosen.startMs <= nowMs) {
+            throw new Error("The selected repeat window has already started. Ask the Seller for a future slot.");
+          }
+          const snapshot = buildLifecycleSnapshot(order, nowMs);
+          const completionClock = computeCompletionClock(snapshot, nowMs);
+          if (chosen.endMs > completionClock.effectiveDeadlineMs) {
+            throw new Error("The selected repeat window exceeds the 7-day handover completion allowance.");
+          }
+
+          const sellerSnap = await tx.get(memberProfileRef(order.seller_id));
+          const seller = sellerSnap.data() as MemberProfile | undefined;
+
+          const nextAgreedDoc = {
+            window: serializeWindowForDoc(chosen),
+            agreed_at_ms: nowMs,
+            agreed_by: "buyer_accepted_repeat" as const,
+            buyer_agreed_at_ms: nowMs,
+            seller_approved_at_ms: repeatProposal.proposedAtMs,
+          };
+          const acceptedRepeatDoc = {
+            windows: repeatProposal.windows.map(serializeWindowForDoc),
+            proposed_at_ms: repeatProposal.proposedAtMs,
+            proposed_by: repeatProposal.proposedBy,
+            status: "accepted" as const,
+            accepted_at_ms: nowMs,
+            accepted_window_id: chosen.id,
+          };
+
+          // Advance to meeting #2 and CLEAR meeting #1's presence & active declarations
+          // (meeting #1's evidence stays preserved in `confirmation_evidence`, never combined across meetings!).
+          tx.update(orderRef, {
+            meeting_number: MAX_HANDOVER_MEETINGS,
+            meeting_closed_at_ms: null,
+            handover_time: chosen.startTime,
+            handover_start_ms: chosen.startMs,
+            handover_end_ms: chosen.endMs,
+            agreed_schedule: nextAgreedDoc,
+            repeat_proposal: acceptedRepeatDoc,
+            buyer_presence: null,
+            seller_presence: null,
+            buyer_handover_confirmed_at_ms: null,
+            seller_handover_confirmed_at_ms: null,
+            buyer_satisfied: false,
+            updated_at: FieldValue.serverTimestamp(),
+          });
+
+          return {
+            message:
+              "Repeat handover scheduled (Meeting #2 — final permitted repeat). Both parties must complete fresh 10 m presence checks and fresh matching confirmations at this meeting.",
+            order: mapOrderDocumentToItem(orderRef.id, order, "buyer", seller, {
+              meetingNumber: MAX_HANDOVER_MEETINGS,
+              meetingClosedAtMs: null,
+              handoverDate: chosen.date,
+              handoverTime: chosen.startTime,
+              handoverEndTime: chosen.endTime,
+              handoverStartMs: chosen.startMs,
+              handoverEndMs: chosen.endMs,
+              buyerPresence: null,
+              sellerPresence: null,
+              buyerHandoverConfirmedAtMs: null,
+              sellerHandoverConfirmedAtMs: null,
+              buyerSatisfied: false,
+              agreedSchedule: {
+                window: chosen,
+                agreedAtMs: nowMs,
+                agreedBy: "buyer_accepted_repeat",
+                buyerAgreedAtMs: nowMs,
+                sellerApprovedAtMs: repeatProposal.proposedAtMs,
+              },
+              repeatProposal: {
+                ...repeatProposal,
+                status: "accepted",
+                acceptedAtMs: nowMs,
+                acceptedWindowId: chosen.id,
+              },
+            }),
+          };
+        });
+
+        return { ok: true, ...outcome };
+      } catch (error) {
+        return {
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not accept repeat handover window. Please try again.",
+        };
+      }
+    },
+  );
+
+type OpenIncompleteDisputeInput = {
+  orderId: string;
+  note: string;
+};
+
+function parseOpenIncompleteDisputeInput(raw: unknown): OpenIncompleteDisputeInput {
+  if (typeof raw !== "object" || raw === null) {
+    throw new Error("Invalid dispute case input.");
+  }
+  const data = raw as Record<string, unknown>;
+  const { orderId } = parseOrderIdOnly({ orderId: data.orderId });
+  const note =
+    typeof data.note === "string" && data.note.trim().length > 0
+      ? data.note.trim().slice(0, 600)
+      : "Incomplete handover meeting — only one confirmation was recorded. Submitted for Admin review with Escrow held.";
+  return { orderId, note };
+}
+
+export const openIncompleteHandoverDispute = createServerFn({ method: "POST" })
+  .validator(parseOpenIncompleteDisputeInput)
+  .handler(
+    async ({
+      data,
+    }): Promise<
+      | { ok: true; alreadyOpened: boolean; message: string; order: MarketplaceOrderItem }
+      | { ok: false; message: string }
+    > => {
+      const user = await getSessionUser();
+      if (user === null) {
+        return { ok: false, message: "Your session expired. Please sign in again." };
+      }
+
+      const orderRef = marketplaceOrdersCollection().doc(data.orderId);
+      const caseRef = disputeCasesCollection().doc(data.orderId);
+      try {
+        const outcome = await getAdminFirestore().runTransaction(async (tx) => {
+          const [orderSnap, caseSnap] = await Promise.all([
+            tx.get(orderRef),
+            tx.get(caseRef),
+          ]);
+          if (!orderSnap.exists) throw new Error("Order not found.");
+          const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
+          if (
+            !order.listing_snapshot ||
+            typeof order.buyer_id !== "string" ||
+            typeof order.seller_id !== "string" ||
+            typeof order.listing_id !== "string"
+          ) {
+            throw new Error("Order data is incomplete.");
+          }
+
+          const actorRole: "buyer" | "seller" | null =
+            order.buyer_id === user.id
+              ? "buyer"
+              : order.seller_id === user.id
+                ? "seller"
+                : null;
+          if (actorRole === null) {
+            throw new Error("Only the buyer or seller of this order can open an Active Dispute.");
+          }
+
+          const counterpartyId =
+            actorRole === "buyer" ? order.seller_id : order.buyer_id;
+          const counterpartySnap = await tx.get(memberProfileRef(counterpartyId));
+          const counterparty = counterpartySnap.data() as MemberProfile | undefined;
+
+          // Idempotent retry: opening or retrying a case NEVER settles, releases, or refunds Escrow.
+          if (
+            normalizeOrderStatus(order.status) === "under_review" &&
+            order.dispute_case_type === "incomplete_handover"
+          ) {
+            return {
+              alreadyOpened: true,
+              message:
+                "An Active Dispute case is already open for Admin review. Simulated Escrow remains held until an Admin records a decision.",
+              order: mapOrderDocumentToItem(orderRef.id, order, actorRole, counterparty),
+            };
+          }
+
+          const evidenceItems = parseStoredConfirmationEvidence(order.confirmation_evidence);
+          const eligible = canOpenIncompleteMeetingDispute({
+            status: normalizeOrderStatus(order.status),
+            escrowStatus: typeof order.escrow_status === "string" ? order.escrow_status : "held",
+            safetyHoldActive: Boolean(order.safety_hold_active),
+            evidenceCount: evidenceItems.length,
+            buyerConfirmedAtMs: order.buyer_handover_confirmed_at_ms,
+            sellerConfirmedAtMs: order.seller_handover_confirmed_at_ms,
+          });
+          if (!eligible) {
+            throw new Error(
+              "An incomplete-handover Active Dispute can only be opened when at least one handover declaration is preserved as evidence and Escrow is held.",
+            );
+          }
+
+          const nowMs = Date.now();
+          const meetingNumber =
+            typeof order.meeting_number === "number" && order.meeting_number >= 1
+              ? Math.floor(order.meeting_number)
+              : 1;
+          const closedAtMs =
+            typeof order.meeting_closed_at_ms === "number"
+              ? order.meeting_closed_at_ms
+              : nowMs;
+          const nextPauseIntervals = appendOpenPauseInterval(
+            order.completion_pause_intervals,
+            "active_dispute",
+            nowMs,
+          );
+
+          // Preserve evidence even if the order had a single active confirmation before evidence array existed.
+          const preservedDocs: HandoverConfirmationEvidenceDocument[] =
+            Array.isArray(order.confirmation_evidence) &&
+            order.confirmation_evidence.length > 0
+              ? order.confirmation_evidence
+              : order.buyer_handover_confirmed_at_ms
+                ? [
+                    {
+                      meeting_number: meetingNumber,
+                      party: "buyer",
+                      confirmed_at_ms: order.buyer_handover_confirmed_at_ms,
+                      buyer_presence: order.buyer_presence ?? null,
+                      seller_presence: order.seller_presence ?? null,
+                    },
+                  ]
+                : order.seller_handover_confirmed_at_ms
+                  ? [
+                      {
+                        meeting_number: meetingNumber,
+                        party: "seller",
+                        confirmed_at_ms: order.seller_handover_confirmed_at_ms,
+                        buyer_presence: order.buyer_presence ?? null,
+                        seller_presence: order.seller_presence ?? null,
+                      },
+                    ]
+                  : [];
+
+          const stamp = FieldValue.serverTimestamp();
+          tx.update(orderRef, {
+            status: "under_review",
+            escrow_status: "held",
+            dispute_reason: "Incomplete handover confirmation",
+            dispute_note: data.note,
+            dispute_case_type: "incomplete_handover",
+            dispute_opened_by: actorRole,
+            meeting_closed_at_ms: closedAtMs,
+            confirmation_evidence: preservedDocs,
+            completion_pause_intervals: nextPauseIntervals,
+            disputed_at: stamp,
+            updated_at: stamp,
+          });
+
+          if (!caseSnap.exists) {
+            tx.set(caseRef, {
+              case_id: orderRef.id,
+              order_id: orderRef.id,
+              listing_id: order.listing_id,
+              listing_title: order.listing_snapshot.title,
+              price_idr: order.listing_snapshot.price_idr,
+              buyer_id: order.buyer_id,
+              seller_id: order.seller_id,
+              case_type: "incomplete_handover",
+              status: "open",
+              escrow_status: "held",
+              opened_by_id: user.id,
+              opened_by_role: actorRole,
+              note: data.note,
+              meeting_number: meetingNumber,
+              confirmation_evidence: preservedDocs,
+              opened_at_ms: nowMs,
+              created_at: stamp,
+              updated_at: stamp,
+            });
+          }
+
+          const mapped = mapOrderDocumentToItem(
+            orderRef.id,
+            {
+              ...order,
+              completion_pause_intervals: nextPauseIntervals,
+              confirmation_evidence: preservedDocs,
+            },
+            actorRole,
+            counterparty,
+            {
+              status: "under_review",
+              escrowStatus: "held",
+              disputeReason: "Incomplete handover confirmation",
+              disputeNote: data.note,
+              disputeCaseType: "incomplete_handover",
+              disputeOpenedBy: actorRole,
+              meetingClosedAtMs: closedAtMs,
+              disputedAtMs: nowMs,
+              completionClockPaused: true,
+            },
+          );
+
+          return {
+            alreadyOpened: false,
+            message:
+              "Active Dispute case opened for Admin review. Simulated Escrow remains held and the 7-day completion clock is paused until an Admin resolves the case.",
+            order: mapped,
+          };
+        });
+
+        return { ok: true, ...outcome };
+      } catch (error) {
+        return {
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not open an Active Dispute case. Please try again.",
+        };
+      }
+    },
+  );
+
+export const listOpenAdminDisputeCases = createServerFn({ method: "GET" }).handler(
+  async (): Promise<
+    | { ok: true; cases: AdminDisputeCaseSummary[] }
+    | { ok: false; message: string }
+  > => {
+    const user = await getSessionUser();
+    if (user === null) {
+      return { ok: false, message: "Sign in as an Admin to view dispute cases." };
+    }
+    const adminProfileSnap = await memberProfileRef(user.id).get();
+    const adminProfile = adminProfileSnap.data() as MemberProfile | undefined;
+    if (!adminProfile?.is_admin || adminProfile.is_restricted) {
+      return { ok: false, message: "Admin access is required." };
+    }
+
+    const snap = await disputeCasesCollection().where("status", "==", "open").get();
+    if (snap.empty) return { ok: true, cases: [] };
+
+    const docs = snap.docs.map((d) => d.data() as Partial<AdminDisputeCaseDocument>);
+    const memberIds = Array.from(
+      new Set(
+        docs.flatMap((d) => [d.buyer_id, d.seller_id]).filter((id): id is string => typeof id === "string"),
+      ),
+    );
+    const profileMap = new Map<string, string>();
+    if (memberIds.length > 0) {
+      const snaps = await getAdminFirestore().getAll(
+        ...memberIds.map((id) => memberProfileRef(id)),
+      );
+      for (const pSnap of snaps) {
+        if (!pSnap.exists) continue;
+        const p = pSnap.data() as MemberProfile;
+        const name = [p.public_first_name, p.public_last_initial].filter(Boolean).join(" ") || "Member";
+        profileMap.set(pSnap.id, name);
+      }
+    }
+
+    const cases: AdminDisputeCaseSummary[] = docs
+      .filter((d) => typeof d.order_id === "string" && typeof d.buyer_id === "string" && typeof d.seller_id === "string")
+      .map((d) => ({
+        caseId: d.case_id ?? d.order_id!,
+        orderId: d.order_id!,
+        listingId: d.listing_id ?? "",
+        listingTitle: d.listing_title ?? "Order",
+        priceIdr: typeof d.price_idr === "number" ? d.price_idr : 0,
+        buyerId: d.buyer_id!,
+        sellerId: d.seller_id!,
+        buyerName: profileMap.get(d.buyer_id!) ?? "Buyer",
+        sellerName: profileMap.get(d.seller_id!) ?? "Seller",
+        caseType: "incomplete_handover" as const,
+        status: "open" as const,
+        escrowStatus: d.escrow_status ?? "held",
+        openedByRole: (d.opened_by_role === "seller" ? "seller" : "buyer") as "buyer" | "seller",
+        note: typeof d.note === "string" ? d.note : "",
+        meetingNumber: typeof d.meeting_number === "number" ? d.meeting_number : 1,
+        evidenceCount: Array.isArray(d.confirmation_evidence) ? d.confirmation_evidence.length : 0,
+        openedAtMs: typeof d.opened_at_ms === "number" ? d.opened_at_ms : Date.now(),
+      }))
+      .sort((a, b) => b.openedAtMs - a.openedAtMs);
+
+    return { ok: true, cases };
+  },
+);
 
 export const submitOrderComplaint = createServerFn({ method: "POST" })
   .validator(parseSubmitComplaintInput)

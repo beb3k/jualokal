@@ -103,7 +103,11 @@ export type HandoverRescheduleRequest = {
 export type HandoverAgreedSchedule = {
   window: HandoverWindowRecord;
   agreedAtMs: number;
-  agreedBy: "buyer" | "seller_approved_adjustment" | "seller_approved_reschedule";
+  agreedBy:
+    | "buyer"
+    | "seller_approved_adjustment"
+    | "seller_approved_reschedule"
+    | "buyer_accepted_repeat";
   buyerAgreedAtMs: number;
   sellerApprovedAtMs: number | null;
 };

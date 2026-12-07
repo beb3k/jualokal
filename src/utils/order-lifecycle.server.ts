@@ -117,7 +117,7 @@ export function closeOpenPauseIntervals(
   });
 }
 
-function buildPrivateStrikePlan(
+export function buildPrivateStrikePlan(
   memberProfile: MemberProfile | undefined,
   params: {
     strikeId: string;
@@ -244,7 +244,7 @@ function buildPrivateStrikePlan(
   };
 }
 
-function decideRelistOutcome(params: {
+export function decideRelistOutcome(params: {
   listing: Partial<SellerListingDocument> | undefined;
   sellerId: string;
   postStrikeSellerProfile: MemberProfile | undefined;
@@ -271,7 +271,7 @@ function decideRelistOutcome(params: {
   return otherActiveSlotCount < quota ? "active" : "paused";
 }
 
-function buildSettlementOrderUpdate(params: {
+export function buildSettlementOrderUpdate(params: {
   reason: OrderTerminationReason;
   cancelledBy: OrderParty | "system";
   strikeParty: OrderParty | null;

@@ -4,8 +4,12 @@ import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatRupiah } from "@/format";
+import { formatWibDateTime } from "@/handover-schedule";
+import type { AdminDisputeCaseSummary } from "@/handover-resolution";
 import { formatMemberTierLabel } from "@/trust";
 import { getCurrentMember } from "@/utils/auth";
+import { listOpenAdminDisputeCases } from "@/utils/orders";
 import {
   listPendingVerificationRequests,
   reviewVerificationRequest,
@@ -17,19 +21,28 @@ export const Route = createFileRoute("/admin")({
     const member = await getCurrentMember();
     if (member === null) throw redirect({ to: "/login" });
     if (member.restricted || !member.isAdmin) throw redirect({ to: "/dashboard" });
-    const pendingResult = await listPendingVerificationRequests();
+    const [pendingResult, casesResult] = await Promise.all([
+      listPendingVerificationRequests(),
+      listOpenAdminDisputeCases(),
+    ]);
     return {
       member,
       initialRequests: pendingResult.ok ? pendingResult.requests : [],
-      initialError: pendingResult.ok ? null : pendingResult.message,
+      initialCases: casesResult.ok ? casesResult.cases : [],
+      initialError: pendingResult.ok
+        ? casesResult.ok
+          ? null
+          : casesResult.message
+        : pendingResult.message,
     };
   },
   component: AdminPage,
 });
 
 function AdminPage() {
-  const { member, initialRequests, initialError } = Route.useRouteContext();
+  const { member, initialRequests, initialCases, initialError } = Route.useRouteContext();
   const [requests, setRequests] = useState<AdminPendingVerificationItem[]>(initialRequests);
+  const [disputeCases, setDisputeCases] = useState<AdminDisputeCaseSummary[]>(initialCases);
   const [rejectionReasons, setRejectionReasons] = useState<Record<string, string>>({});
   const [busyMemberId, setBusyMemberId] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
@@ -48,12 +61,18 @@ function AdminPage() {
     setRefreshing(true);
     setNotice(null);
     try {
-      const result = await listPendingVerificationRequests();
+      const [result, casesResult] = await Promise.all([
+        listPendingVerificationRequests(),
+        listOpenAdminDisputeCases(),
+      ]);
       if (!result.ok) {
         setNotice({ kind: "error", text: result.message });
         return;
       }
       setRequests(result.requests);
+      if (casesResult.ok) {
+        setDisputeCases(casesResult.cases);
+      }
     } catch {
       setNotice({ kind: "error", text: "Could not refresh the review queue." });
     } finally {
@@ -232,6 +251,75 @@ function AdminPage() {
                 })
               )}
             </section>
+          </CardContent>
+        </Card>
+
+        <Card className="border-primary/10 shadow-xl shadow-primary/5">
+          <CardHeader className="gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Badge className="w-fit">Group 3 Admin Handoff</Badge>
+              <span className="text-xs text-muted-foreground">
+                {disputeCases.length} open case{disputeCases.length === 1 ? "" : "s"}
+              </span>
+            </div>
+            <CardTitle className="text-xl">Open Incomplete-Handover Dispute Cases</CardTitle>
+            <CardDescription>
+              Cases opened by Buyer or Seller after an incomplete handover. Simulated Escrow
+              remains held until Admin resolution — opening or retrying never settles a case.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-3">
+            {disputeCases.length === 0 ? (
+              <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+                No open incomplete-handover dispute cases awaiting Admin resolution.
+              </p>
+            ) : (
+              disputeCases.map((item) => (
+                <article
+                  aria-label={`Dispute case for ${item.listingTitle}`}
+                  className="grid gap-2 rounded-lg border bg-background p-4"
+                  key={item.caseId}
+                >
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <h2 className="text-base font-semibold">{item.listingTitle}</h2>
+                    <Badge>Escrow Held · Open for Admin</Badge>
+                  </div>
+                  <dl className="grid gap-1 text-sm">
+                    <div>
+                      <dt className="inline font-medium">Order ID: </dt>
+                      <dd className="inline text-muted-foreground">{item.orderId}</dd>
+                    </div>
+                    <div>
+                      <dt className="inline font-medium">Amount: </dt>
+                      <dd className="inline text-muted-foreground">
+                        {formatRupiah(item.priceIdr)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="inline font-medium">Participants: </dt>
+                      <dd className="inline text-muted-foreground">
+                        Buyer {item.buyerName} · Seller {item.sellerName}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="inline font-medium">Opened by: </dt>
+                      <dd className="inline text-muted-foreground">
+                        {item.openedByRole === "seller" ? "Seller" : "Buyer"} at{" "}
+                        {formatWibDateTime(item.openedAtMs)} (Meeting #{item.meetingNumber} ·{" "}
+                        {item.evidenceCount} preserved declaration
+                        {item.evidenceCount === 1 ? "" : "s"})
+                      </dd>
+                    </div>
+                    {item.note ? (
+                      <div>
+                        <dt className="inline font-medium">Note: </dt>
+                        <dd className="inline text-muted-foreground">{item.note}</dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                </article>
+              ))
+            )}
           </CardContent>
         </Card>
       </div>

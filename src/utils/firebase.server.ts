@@ -53,6 +53,51 @@ export type HandoverPresenceDocument = {
   source: PresenceSource;
 };
 
+export type HandoverConfirmationEvidenceDocument = {
+  meeting_number: number;
+  party: OrderParty;
+  confirmed_at_ms: number;
+  buyer_presence: HandoverPresenceDocument | null;
+  seller_presence: HandoverPresenceDocument | null;
+};
+
+export type HandoverRepeatProposalDocument = {
+  windows: Array<{
+    id: string;
+    date: string;
+    start_time: string;
+    end_time: string;
+    start_ms: number;
+    end_ms: number;
+  }>;
+  proposed_at_ms: number;
+  proposed_by: string;
+  status: "pending" | "accepted" | "declined";
+  accepted_at_ms: number | null;
+  accepted_window_id: string | null;
+};
+
+export type AdminDisputeCaseDocument = {
+  case_id: string;
+  order_id: string;
+  listing_id: string;
+  listing_title: string;
+  price_idr: number;
+  buyer_id: string;
+  seller_id: string;
+  case_type: "incomplete_handover";
+  status: "open";
+  escrow_status: EscrowStatus;
+  opened_by_id: string;
+  opened_by_role: OrderParty;
+  note: string;
+  meeting_number: number;
+  confirmation_evidence: HandoverConfirmationEvidenceDocument[];
+  opened_at_ms: number;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+};
+
 export function isPresenceDemoHelperAllowedOnServer(): boolean {
   return (
     useFirebaseEmulators ||
@@ -266,7 +311,11 @@ export type MarketplaceOrderDocument = {
       end_ms: number;
     };
     agreed_at_ms: number;
-    agreed_by: "buyer" | "seller_approved_adjustment" | "seller_approved_reschedule";
+    agreed_by:
+      | "buyer"
+      | "seller_approved_adjustment"
+      | "seller_approved_reschedule"
+      | "buyer_accepted_repeat";
     buyer_agreed_at_ms: number;
     seller_approved_at_ms: number | null;
   } | null;
@@ -301,6 +350,12 @@ export type MarketplaceOrderDocument = {
   buyer_handover_confirmed_at_ms?: number | null;
   seller_handover_confirmed_at_ms?: number | null;
   handover_credited_at_ms?: number | null;
+  meeting_number?: number;
+  meeting_closed_at_ms?: number | null;
+  confirmation_evidence?: HandoverConfirmationEvidenceDocument[];
+  repeat_proposal?: HandoverRepeatProposalDocument | null;
+  dispute_case_type?: "incomplete_handover" | null;
+  dispute_opened_by?: OrderParty | null;
   cancellation_reason?: OrderTerminationReason;
   cancelled_by?: OrderParty | "system" | null;
   strike_party?: OrderParty | null;
@@ -351,6 +406,7 @@ export const SELLER_LISTINGS = "listings";
 export const MARKETPLACE_ORDERS = "orders";
 export const ORDER_MESSAGES_SUBCOLLECTION = "messages";
 export const VERIFICATION_REQUESTS = "verification_requests";
+export const DISPUTE_CASES = "dispute_cases";
 
 function getAdminApp() {
   if (useFirebaseEmulators) {
@@ -383,6 +439,10 @@ export function sellerListingsCollection() {
 
 export function marketplaceOrdersCollection() {
   return getAdminFirestore().collection(MARKETPLACE_ORDERS);
+}
+
+export function disputeCasesCollection() {
+  return getAdminFirestore().collection(DISPUTE_CASES);
 }
 
 export function orderMessagesCollection(orderId: string) {
