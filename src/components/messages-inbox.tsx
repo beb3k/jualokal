@@ -6,17 +6,27 @@ import { getInbox } from "@/utils/chat";
 import { useInboxValue } from "./use-inbox-value";
 import { Conversation } from "./chat-panel";
 
-export function MessagesInbox({ backMode }: { backMode: "buy" | "sell" }) {
+export function MessagesInbox({
+  backMode,
+  embeddedInShell = false,
+}: {
+  backMode: "buy" | "sell";
+  embeddedInShell?: boolean;
+}) {
   const [selected, setSelected] = useState<InboxThread | null>(null);
   return (
     <div className="member-shell">
-      <header className="member-header">
-        <div className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            J
-          </span>
-          <span>jualokal</span>
-        </div>
+      <header className={embeddedInShell ? "seller-ws-header seller-ws-header--embedded" : "member-header"}>
+        {embeddedInShell ? (
+          <span className="seller-ws-badge">Messages</span>
+        ) : (
+          <div className="brand">
+            <span className="brand-mark" aria-hidden="true">
+              J
+            </span>
+            <span>jualokal</span>
+          </div>
+        )}
         <Link
           to="/dashboard"
           search={{ mode: backMode }}

@@ -205,6 +205,7 @@ function OrderStepper({ status }: { status: OrderStatus }) {
 }
 
 type OrdersWorkspaceProps = {
+  embeddedInShell?: boolean;
   publicIdentity: string;
   seller: SellerProfileState;
   orders: MarketplaceOrderItem[];
@@ -220,6 +221,7 @@ type OrdersWorkspaceProps = {
 type PlacesLookupStatus = "idle" | "loading" | "success" | "empty" | "error";
 
 export function OrdersWorkspace({
+  embeddedInShell = false,
   publicIdentity,
   seller,
   orders,
@@ -1543,60 +1545,68 @@ export function OrdersWorkspace({
 
   return (
     <div className="seller-workspace-shell orders-workspace-shell">
-      <header className="seller-ws-header">
+      <header className={embeddedInShell ? "seller-ws-header seller-ws-header--embedded" : "seller-ws-header"}>
         <div className="seller-ws-header-start">
-          <div className="brand">
-            <span className="brand-mark" aria-hidden="true">
-              J
-            </span>
-            <span>jualokal</span>
-          </div>
+          {embeddedInShell ? null : (
+            <div className="brand">
+              <span className="brand-mark" aria-hidden="true">
+                J
+              </span>
+              <span>jualokal</span>
+            </div>
+          )}
           <span className="seller-ws-badge">Orders & Handover</span>
         </div>
 
         <div className="seller-ws-header-end">
-          <MessagesLink />
-          {seller.sellerActivated && onOpenSellerMode ? (
-            <button
-              className="button button-compact button-outline"
-              onClick={onOpenSellerMode}
-              type="button"
-            >
-              <Store aria-hidden="true" className="size-4" />
-              Seller Mode
-            </button>
-          ) : null}
+          {embeddedInShell ? (
+            <span className="seller-ws-identity">{publicIdentity}</span>
+          ) : (
+            <>
+              <MessagesLink />
+              {seller.sellerActivated && onOpenSellerMode ? (
+                <button
+                  className="button button-compact button-outline"
+                  onClick={onOpenSellerMode}
+                  type="button"
+                >
+                  <Store aria-hidden="true" className="size-4" />
+                  Seller Mode
+                </button>
+              ) : null}
 
-          <button
-            className="button button-compact button-outline"
-            onClick={onOpenBuyerMode}
-            type="button"
-          >
-            <ShoppingBag aria-hidden="true" className="size-4" />
-            Buyer Mode
-          </button>
+              <button
+                className="button button-compact button-outline"
+                onClick={onOpenBuyerMode}
+                type="button"
+              >
+                <ShoppingBag aria-hidden="true" className="size-4" />
+                Buyer Mode
+              </button>
 
-          <button
-            className="button button-compact button-outline"
-            onClick={onOpenProfile}
-            type="button"
-          >
-            Member Profile
-          </button>
+              <button
+                className="button button-compact button-outline"
+                onClick={onOpenProfile}
+                type="button"
+              >
+                Member Profile
+              </button>
 
-          <span className="seller-ws-identity">{publicIdentity}</span>
+              <span className="seller-ws-identity">{publicIdentity}</span>
 
-          <button
-            className="button button-compact button-outline"
-            disabled={signingOut}
-            onClick={onSignOut}
-            type="button"
-          >
-            {signingOut ? "Signing out…" : "Sign out"}
-          </button>
+              <button
+                className="button button-compact button-outline"
+                disabled={signingOut}
+                onClick={onSignOut}
+                type="button"
+              >
+                {signingOut ? "Signing out…" : "Sign out"}
+              </button>
+            </>
+          )}
         </div>
 
-        {signOutError ? (
+        {!embeddedInShell && signOutError ? (
           <p className="seller-ws-header-alert" role="alert">
             {signOutError}
           </p>

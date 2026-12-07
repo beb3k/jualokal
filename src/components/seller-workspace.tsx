@@ -68,6 +68,7 @@ async function reverseGeocodeNominatim(
 }
 
 type SellerWorkspaceProps = {
+  embeddedInShell?: boolean;
   publicIdentity: string;
   memberTier: MemberTier;
   differentPartnerCount: number;
@@ -85,6 +86,7 @@ type SellerWorkspaceProps = {
 };
 
 export function SellerWorkspace({
+  embeddedInShell = false,
   publicIdentity,
   memberTier,
   differentPartnerCount,
@@ -382,61 +384,69 @@ export function SellerWorkspace({
 
   return (
     <div className="seller-workspace-shell">
-      <header className="seller-ws-header">
+      <header className={embeddedInShell ? "seller-ws-header seller-ws-header--embedded" : "seller-ws-header"}>
         <div className="seller-ws-header-start">
-          <div className="brand">
-            <span className="brand-mark" aria-hidden="true">
-              J
-            </span>
-            <span>jualokal</span>
-          </div>
+          {embeddedInShell ? null : (
+            <div className="brand">
+              <span className="brand-mark" aria-hidden="true">
+                J
+              </span>
+              <span>jualokal</span>
+            </div>
+          )}
           <span className="seller-ws-badge">Seller Workspace</span>
         </div>
         <div className="seller-ws-header-end">
-          <MessagesLink />
-          {onOpenOrders ? (
-            <button
-              className="button button-compact button-outline buyer-header-orders"
-              onClick={onOpenOrders}
-              type="button"
-            >
-              <Package aria-hidden="true" className="size-4" />
-              <span>Orders</span>
-              {activeOrderCount > 0 ? (
-                <span className="buyer-order-badge">{activeOrderCount}</span>
+          {embeddedInShell ? (
+            <span className="seller-ws-identity">{publicIdentity}</span>
+          ) : (
+            <>
+              <MessagesLink />
+              {onOpenOrders ? (
+                <button
+                  className="button button-compact button-outline buyer-header-orders"
+                  onClick={onOpenOrders}
+                  type="button"
+                >
+                  <Package aria-hidden="true" className="size-4" />
+                  <span>Orders</span>
+                  {activeOrderCount > 0 ? (
+                    <span className="buyer-order-badge">{activeOrderCount}</span>
+                  ) : null}
+                </button>
               ) : null}
-            </button>
-          ) : null}
-          {onOpenBuyerMode ? (
-            <button
-              className="button button-compact button-outline"
-              onClick={onOpenBuyerMode}
-              type="button"
-            >
-              <ShoppingBag aria-hidden="true" className="size-4" />
-              Buyer mode
-            </button>
-          ) : null}
-          {onOpenBuyerView ? (
-            <button
-              className="button button-compact button-outline"
-              onClick={onOpenBuyerView}
-              type="button"
-            >
-              Member profile
-            </button>
-          ) : null}
-          <span className="seller-ws-identity">{publicIdentity}</span>
-          <button
-            className="button button-compact button-outline"
-            disabled={signingOut}
-            onClick={onSignOut}
-            type="button"
-          >
-            {signingOut ? "Signing out…" : "Sign out"}
-          </button>
+              {onOpenBuyerMode ? (
+                <button
+                  className="button button-compact button-outline"
+                  onClick={onOpenBuyerMode}
+                  type="button"
+                >
+                  <ShoppingBag aria-hidden="true" className="size-4" />
+                  Buyer mode
+                </button>
+              ) : null}
+              {onOpenBuyerView ? (
+                <button
+                  className="button button-compact button-outline"
+                  onClick={onOpenBuyerView}
+                  type="button"
+                >
+                  Member profile
+                </button>
+              ) : null}
+              <span className="seller-ws-identity">{publicIdentity}</span>
+              <button
+                className="button button-compact button-outline"
+                disabled={signingOut}
+                onClick={onSignOut}
+                type="button"
+              >
+                {signingOut ? "Signing out…" : "Sign out"}
+              </button>
+            </>
+          )}
         </div>
-        {signOutError ? (
+        {!embeddedInShell && signOutError ? (
           <p className="seller-ws-header-alert" role="alert">
             {signOutError}
           </p>

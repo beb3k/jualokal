@@ -47,6 +47,7 @@ import {
 type PanelView = "browse" | "seller" | "detail" | "checkout" | "confirmation";
 
 type BuyerWorkspaceProps = {
+  embeddedInShell?: boolean;
   publicIdentity: string;
   sellerActivated: boolean;
   browsingLocation: ReturnType<typeof useBrowsingLocation>;
@@ -62,6 +63,7 @@ type BuyerWorkspaceProps = {
 };
 
 export function BuyerWorkspace({
+  embeddedInShell = false,
   publicIdentity,
   sellerActivated,
   browsingLocation,
@@ -272,14 +274,18 @@ export function BuyerWorkspace({
 
   return (
     <div className="seller-workspace-shell buyer-workspace-shell">
-      <header className="seller-ws-header">
+      <header className={embeddedInShell ? "seller-ws-header seller-ws-header--embedded" : "seller-ws-header"}>
         <div className="seller-ws-header-start">
-          <div className="brand">
-            <span className="brand-mark" aria-hidden="true">
-              J
-            </span>
-            <span>jualokal</span>
-          </div>
+          {embeddedInShell ? (
+            <span className="seller-ws-badge">Nearby Discovery</span>
+          ) : (
+            <div className="brand">
+              <span className="brand-mark" aria-hidden="true">
+                J
+              </span>
+              <span>jualokal</span>
+            </div>
+          )}
           <label className="buyer-category-filter">
             <span className="visually-hidden">Filter listings by category</span>
             <select
@@ -303,18 +309,22 @@ export function BuyerWorkspace({
         </div>
 
         <div className="seller-ws-header-end">
-          <MessagesLink />
-          <button
-            className="button button-compact button-outline buyer-header-orders"
-            onClick={onOpenOrders}
-            type="button"
-          >
-            <Package aria-hidden="true" className="size-4" />
-            <span>Orders</span>
-            {activeOrderCount > 0 ? (
-              <span className="buyer-order-badge">{activeOrderCount}</span>
-            ) : null}
-          </button>
+          {embeddedInShell ? null : (
+            <>
+              <MessagesLink />
+              <button
+                className="button button-compact button-outline buyer-header-orders"
+                onClick={onOpenOrders}
+                type="button"
+              >
+                <Package aria-hidden="true" className="size-4" />
+                <span>Orders</span>
+                {activeOrderCount > 0 ? (
+                  <span className="buyer-order-badge">{activeOrderCount}</span>
+                ) : null}
+              </button>
+            </>
+          )}
 
           {onOpenSellerMode ? (
             <button
@@ -327,27 +337,31 @@ export function BuyerWorkspace({
             </button>
           ) : null}
 
-          <button
-            className="button button-compact button-outline"
-            onClick={onOpenProfile}
-            type="button"
-          >
-            Member profile
-          </button>
+          {embeddedInShell ? null : (
+            <>
+              <button
+                className="button button-compact button-outline"
+                onClick={onOpenProfile}
+                type="button"
+              >
+                Member profile
+              </button>
 
-          <span className="seller-ws-identity">{publicIdentity}</span>
+              <span className="seller-ws-identity">{publicIdentity}</span>
 
-          <button
-            className="button button-compact button-outline"
-            disabled={signingOut}
-            onClick={onSignOut}
-            type="button"
-          >
-            {signingOut ? "Signing out…" : "Sign out"}
-          </button>
+              <button
+                className="button button-compact button-outline"
+                disabled={signingOut}
+                onClick={onSignOut}
+                type="button"
+              >
+                {signingOut ? "Signing out…" : "Sign out"}
+              </button>
+            </>
+          )}
         </div>
 
-        {signOutError ? (
+        {!embeddedInShell && signOutError ? (
           <p className="seller-ws-header-alert" role="alert">
             {signOutError}
           </p>

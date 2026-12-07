@@ -1,5 +1,7 @@
-import { MessagesLink } from "@/components/messages-link";
+import { useNavigate } from "@tanstack/react-router";
 import { MessagesInbox } from "@/components/messages-inbox";
+import { DashboardOverview } from "@/components/dashboard-overview";
+import { DashboardShell, type DashboardShellSection } from "@/components/dashboard-shell";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { useBrowsingLocation } from "@/use-browsing-location";
@@ -15,12 +17,7 @@ import {
   type SellerListingItem,
   type SellerProfileState,
 } from "@/seller-domain";
-import {
-  MEMBER_TIER_LIMITS,
-  TRUSTED_MEMBER_PARTNER_TARGET,
-  formatMemberTierLabel,
-  type MemberTier,
-} from "@/trust";
+import type { MemberTier } from "@/trust";
 import { getCurrentMember } from "@/utils/auth";
 import { getMyOrders } from "@/utils/buyer";
 import { completeSellerActivation, getSellerListings } from "@/utils/seller";
@@ -354,13 +351,16 @@ function VerifiedMemberExperience({
     initialVerificationRequest?.contactReference ?? "",
   );
   const [verifyNote, setVerifyNote] = useState(initialVerificationRequest?.note ?? "");
+  const navigate = useNavigate();
   const [verifySubmitting, setVerifySubmitting] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
-  const { activePurchases: currentPurchaseLimit, activeListings: currentListingLimit } =
-    MEMBER_TIER_LIMITS[currentMemberTier];
   const [sellerState, setSellerState] = useState<SellerProfileState>(initialSeller);
-  const [sellerListings, setSellerListings] = useState<SellerListingItem[]>(initialListings);
-  const [orders, setOrders] = useState<MarketplaceOrderItem[]>(initialOrders);
+  const [sellerListings, setSellerListings] = useState<SellerListingItem[]>(
+    Array.isArray(initialListings) ? initialListings : [],
+  );
+  const [orders, setOrders] = useState<MarketplaceOrderItem[]>(
+    Array.isArray(initialOrders) ? initialOrders : [],
+  );
   const [activeView, setActiveView] = useState<"buyer" | "seller" | "orders" | "member">(() => {
     if (initialMode === "buy") return "buyer";
     if (initialMode === "orders") return "orders";
@@ -413,14 +413,13 @@ function VerifiedMemberExperience({
   const activeSellerOrderCount = orders.filter(
     (order) => order.role === "seller" && isActiveOrderStatus(order.status),
   ).length;
-  const tierLabel = formatMemberTierLabel(currentMemberTier);
-  const initials = publicIdentity
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((part) => part[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
+
+  useEffect(() => {
+    if (showInbox) return;
+    if (initialMode === "buy") setActiveView("buyer");
+    else if (initialMode === "orders") setActiveView("orders");
+    else if (initialMode === "sell" && sellerActivated) setActiveView("seller");
+  }, [initialMode, sellerActivated, showInbox]);
 
   async function handleSignOut() {
     setSignOutError(null);
@@ -485,14 +484,34 @@ function VerifiedMemberExperience({
     }
   }
 
+  async function openOverviewView() {
+    setActiveView("member");
+    if (showInbox) {
+      await navigate({ to: "/dashboard", search: {} });
+    }
+  }
+
+  async function openBuyerView() {
+    setActiveView("buyer");
+    if (showInbox) {
+      await navigate({ to: "/dashboard", search: { mode: "buyer" } });
+    }
+  }
+
   async function openOrdersView() {
     setActiveView("orders");
+    if (showInbox) {
+      await navigate({ to: "/dashboard", search: { mode: "orders" } });
+    }
     const freshOrders = await getMyOrders().catch(() => null);
     if (freshOrders) setOrders(freshOrders);
   }
 
   async function openSellerView() {
     setActiveView("seller");
+    if (showInbox) {
+      await navigate({ to: "/dashboard", search: { mode: "seller" } });
+    }
     const [freshMember, freshListings, freshOrders] = await Promise.all([
       getCurrentMember().catch(() => null),
       getSellerListings().catch(() => null),
@@ -512,412 +531,153 @@ function VerifiedMemberExperience({
     if (freshOrders) setOrders(freshOrders);
   }
 
-  if (showInbox) return <MessagesInbox backMode={activeView === "seller" ? "sell" : "buy"} />;
-
-  if (sellerActivated && activeView === "seller") {
-    return (
-      <SellerWorkspace
-        activeOrderCount={activeOrderCount}
-        activeSellerOrderCount={activeSellerOrderCount}
-        differentPartnerCount={currentPartnerCount}
-        initialListings={sellerListings}
-        memberTier={currentMemberTier}
-        onOpenBuyerMode={() => setActiveView("buyer")}
-        onOpenBuyerView={() => setActiveView("member")}
-        onOpenOrders={() => void openOrdersView()}
-        onSellerChange={setSellerState}
-        onSignOut={handleSignOut}
-        publicIdentity={publicIdentity}
-        seller={sellerState}
-        signingOut={signingOut}
-        signOutError={signOutError}
-      />
-    );
+  function handleOpenSellerEntry() {
+    if (needsOnboarding) {
+      window.location.assign("/dashboard?mode=sell");
+      return;
+    }
+    if (sellerActivated) {
+      void openSellerView();
+      return;
+    }
+    if (showInbox) {
+      void navigate({ to: "/dashboard", search: { mode: "sell" } });
+    }
+    setActivationOpen(true);
   }
 
-  if (activeView === "orders") {
-    return (
-      <OrdersWorkspace
-        onOpenBuyerMode={() => setActiveView("buyer")}
-        onOpenProfile={() => setActiveView("member")}
-        onOpenSellerMode={sellerActivated ? () => void openSellerView() : undefined}
-        onOrdersChange={setOrders}
-        onSignOut={handleSignOut}
-        orders={orders}
-        publicIdentity={publicIdentity}
-        seller={sellerState}
-        signingOut={signingOut}
-        signOutError={signOutError}
-      />
-    );
-  }
-
-  if (activeView === "buyer") {
-    return (
-      <>
-        <BuyerWorkspace
-          browsingLocation={browsingLocation}
-          needsOnboarding={needsOnboarding}
-          onOpenOrders={needsOnboarding ? () => window.location.assign("/dashboard") : () => void openOrdersView()}
-          onOpenProfile={needsOnboarding ? () => window.location.assign("/dashboard") : () => setActiveView("member")}
-          onOpenSellerMode={
-            needsOnboarding ? () => window.location.assign("/dashboard?mode=sell") :
-            sellerActivated ? () => void openSellerView() : () => setActivationOpen(true)
-          }
-          onOrdersChange={setOrders}
-          onSignOut={handleSignOut}
-          orders={orders}
-          publicIdentity={publicIdentity}
-          sellerActivated={sellerActivated}
-          signingOut={signingOut}
-          signOutError={signOutError}
-        />
-        {activationOpen ? (
-          <SellerActivationPanel
-            error={activationError}
-            onActivated={handleCompleteSellerActivation}
-            onClose={() => setActivationOpen(false)}
-            submitting={activatingSeller}
-          />
-        ) : null}
-      </>
-    );
-  }
+  const activeSection: DashboardShellSection = showInbox
+    ? "messages"
+    : sellerActivated && activeView === "seller"
+      ? "seller"
+      : activeView === "orders"
+        ? "orders"
+        : activeView === "buyer"
+          ? "buyer"
+          : "overview";
 
   return (
-    <div className="member-shell">
-      <header className="member-header">
-        <div className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            J
-          </span>
-          <span>jualokal</span>
+    <DashboardShell
+      activeOrderCount={activeOrderCount}
+      activeSection={activeSection}
+      isAdmin={isAdmin}
+      onOpenBuyer={() => void openBuyerView()}
+      onOpenOrders={
+        needsOnboarding
+          ? () => window.location.assign("/dashboard")
+          : () => void openOrdersView()
+      }
+      onOpenOverview={
+        needsOnboarding
+          ? () => window.location.assign("/dashboard")
+          : () => void openOverviewView()
+      }
+      onOpenSeller={handleOpenSellerEntry}
+      onSignOut={() => void handleSignOut()}
+      publicIdentity={publicIdentity}
+      sellerActivated={sellerActivated}
+      signingOut={signingOut}
+      signOutError={signOutError}
+    >
+      {showInbox ? (
+        <div className="jl-dash-workspace-host">
+          <MessagesInbox backMode={activeView === "seller" ? "sell" : "buy"} embeddedInShell />
         </div>
-        <div className="member-header-actions">
-          <MessagesLink />
-          {isAdmin ? (
-            <a className="button button-compact button-outline" href="/admin">
-              Admin Console
-            </a>
-          ) : null}
-          {signOutError ? <p role="alert">{signOutError}</p> : null}
-          <button
-            className="button button-compact button-outline"
-            disabled={signingOut}
-            onClick={handleSignOut}
-          >
-            {signingOut ? "Signing out…" : "Sign out"}
-          </button>
+      ) : sellerActivated && activeView === "seller" ? (
+        <div className="jl-dash-workspace-host">
+          <SellerWorkspace
+            activeOrderCount={activeOrderCount}
+            activeSellerOrderCount={activeSellerOrderCount}
+            differentPartnerCount={currentPartnerCount}
+            embeddedInShell
+            initialListings={sellerListings}
+            memberTier={currentMemberTier}
+            onOpenBuyerMode={() => void openBuyerView()}
+            onOpenBuyerView={() => void openOverviewView()}
+            onOpenOrders={() => void openOrdersView()}
+            onSellerChange={setSellerState}
+            onSignOut={handleSignOut}
+            publicIdentity={publicIdentity}
+            seller={sellerState}
+            signingOut={signingOut}
+            signOutError={signOutError}
+          />
         </div>
-      </header>
-
-      <main aria-label="Member marketplace dashboard" className="member-main">
-        <section className="member-hero">
-          <div>
-            <p className="eyebrow">
-              {sellerActivated ? `${tierLabel} · Seller active` : `${tierLabel} · Active`}
-            </p>
-            <h1>{tierLabel}</h1>
-            <p>
-              {currentMemberTier === "basic"
-                ? "Your Public Identity is saved. You can browse and participate immediately as a Basic Member under starter limits, and verify your identity anytime to unlock higher limits."
-                : sellerActivated
-                  ? "Your member account and Seller workspace are active. Manage your private Home Anchor, active listings, and nearby handovers here."
-                  : "Your account is active. Browse nearby listings, purchase with escrow protection, or complete Seller Activation when you are ready to sell."}
-            </p>
-          </div>
-          <div className="member-hero-actions">
-            <button
-              className="button member-hero-cta"
-              onClick={() => setActiveView("buyer")}
-              type="button"
-            >
-              Browse nearby listings (10 km)
-            </button>
-            {sellerActivated ? (
-              <button
-                className="button member-hero-cta"
-                onClick={() => void openSellerView()}
-                type="button"
-              >
-                Open Seller workspace
-              </button>
-            ) : null}
-            <button
-              className="button button-outline"
-              onClick={() => void openOrdersView()}
-              type="button"
-            >
-              Orders{activeOrderCount > 0 ? ` (${activeOrderCount})` : ""}
-            </button>
-          </div>
-        </section>
-
-        <section aria-label="Tier Progress" className="member-card">
-          <div className="member-card-heading">
-            <div>
-              <p className="eyebrow">Private to your account</p>
-              <h2>Tier Progress</h2>
-            </div>
-            <span className="status-pill status-success">{tierLabel}</span>
-          </div>
-          <div className="access-status-grid">
-            <article>
-              <small>Active purchases</small>
-              <strong>
-                {currentPurchaseLimit} active Purchase{" "}
-                {currentPurchaseLimit === 1 ? "Commitment" : "Commitments"}
-              </strong>
-              <p>Every tier allows 1 active 5-minute Checkout Hold at a time.</p>
-            </article>
-            <article>
-              <small>Active listings</small>
-              <strong>{currentListingLimit} active listings</strong>
-              <p>
-                {sellerActivated
-                  ? "Seller Activation is complete."
-                  : "Available immediately after one-time Seller Activation."}
-              </p>
-            </article>
-            <article>
-              <small>Trusted Member progress</small>
-              <strong>
-                {currentQualifyingPartners} of {TRUSTED_MEMBER_PARTNER_TARGET} different partners
-              </strong>
-              <p>
-                {currentMemberTier === "trusted"
-                  ? "Public Handover Points and optional front-gate handovers before 18:00."
-                  : currentMemberTier === "basic"
-                    ? "Public Handover Points only. Clean handovers while Basic count toward Trusted once verified."
-                    : `Public Handover Points only. Complete ${TRUSTED_MEMBER_PARTNER_TARGET} clean handovers with ${TRUSTED_MEMBER_PARTNER_TARGET} different partners for Trusted Member.`}
-              </p>
-            </article>
-          </div>
-          {currentStrikes > 0 || currentBlocker ? (
-            <div className="privacy-note" role="status">
-              <span aria-hidden="true">◇</span>
-              <p>
-                {currentStrikes > 0
-                  ? `${currentStrikes} active Reliability ${currentStrikes === 1 ? "Strike" : "Strikes"} on your account. `
-                  : ""}
-                {currentBlocker
-                  ? "An active dispute or trust blocker currently pauses Trusted Member eligibility."
-                  : ""}
-              </p>
-            </div>
-          ) : null}
-        </section>
-
-        <section aria-label="Public Identity" className="member-card public-identity-card">
-          <div className="public-identity-profile">
-            <div className="public-identity-avatar" aria-hidden="true">
-              {initials}
-            </div>
-            <div>
-              <p className="eyebrow">Visible to other members</p>
-              <h2>{publicIdentity}</h2>
-              <p className="profile-picture-status">
-                Profile picture{" "}
-                <strong>{profilePictureAdded ? "Optional · Added" : "Optional · Not added"}</strong>
-              </p>
-            </div>
-          </div>
-          <p>
-            Public Identity uses only your first name and optional last initial. A member with a
-            single name appears using that single name.
-          </p>
-
-          <section aria-label="Trust Summary" className="trust-summary">
-            <article>
-              <small>Identity Verification</small>
-              <strong>{currentIdentityVerified ? "Verified" : "Not verified"}</strong>
-            </article>
-            <article>
-              <small>Handovers</small>
-              <strong>{currentHandoverCount} successful handovers</strong>
-            </article>
-            <article>
-              <small>Transaction partners</small>
-              <strong>{currentPartnerCount} different partners</strong>
-            </article>
-            <article>
-              <small>Member Tier</small>
-              <strong>{tierLabel}</strong>
-            </article>
-          </section>
-
-          <div className="privacy-note">
-            <span aria-hidden="true">◇</span>
-            <p>
-              Your email, full legal name, private Home Anchor, Tier Progress, and enforcement
-              details remain hidden from other members.
-            </p>
-          </div>
-        </section>
-
-        <section aria-label="Identity Verification" className="member-card">
-          <div className="member-card-heading">
-            <div>
-              <p className="eyebrow">Private to your account</p>
-              <h2>Identity Verification</h2>
-            </div>
-            <span
-              className={
-                currentIdentityVerified ? "status-pill status-success" : "status-pill"
-              }
-            >
-              {currentIdentityVerified
-                ? "Verified"
-                : verificationRequest?.status === "pending"
-                  ? "Verification pending review"
-                  : verificationRequest?.status === "rejected"
-                    ? "Action needed"
-                    : "Optional upgrade"}
-            </span>
-          </div>
-
-          {currentIdentityVerified ? (
-            <p>
-              Your identity is verified. You hold {tierLabel} limits ({currentPurchaseLimit} active
-              Purchase Commitments and {currentListingLimit} active listings after Seller
-              Activation).
-            </p>
-          ) : verificationRequest?.status === "pending" ? (
-            <div className="grid gap-3">
-              <p>
-                <strong>Verification pending review.</strong> An Admin will review your submission.
-                You can continue browsing, buying, and selling as a Basic Member while you wait.
-              </p>
-              <div className="privacy-note">
-                <span aria-hidden="true">◇</span>
-                <p>
-                  Submitted: <strong>{verificationRequest.nameConfirmation}</strong> ·{" "}
-                  {verificationRequest.contactReference}
-                  {verificationRequest.note ? ` · ${verificationRequest.note}` : ""}
-                </p>
-              </div>
-            </div>
-          ) : (
-            <div className="grid gap-4">
-              {verificationRequest?.status === "rejected" && verificationRequest.rejectionReason ? (
-                <div
-                  className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm"
-                  role="status"
-                >
-                  <p className="font-semibold text-destructive">Verification not approved</p>
-                  <p className="mt-1 text-foreground">
-                    Private feedback: {verificationRequest.rejectionReason}
-                  </p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Only you can see this feedback. Edit your details below and resubmit.
-                  </p>
-                </div>
-              ) : null}
-
-              <p>
-                Upgrade from Basic Member to Verified Member (
-                {MEMBER_TIER_LIMITS.verified.activePurchases} active Purchase Commitments and{" "}
-                {MEMBER_TIER_LIMITS.verified.activeListings} active listings) with a lightweight
-                Admin check.
-              </p>
-
-              <div className="privacy-note">
-                <span aria-hidden="true">◇</span>
-                <p>
-                  Lightweight MVP check only: never upload real government ID cards (KTP), selfies,
-                  or biometric data here.
-                </p>
-              </div>
-
-              <form className="grid gap-4" onSubmit={handleSubmitVerification}>
-                <div className="grid gap-2">
-                  <label className="text-sm font-medium" htmlFor="verify-name">
-                    Name confirmation
-                  </label>
-                  <input
-                    className="h-10 rounded-md border bg-background px-3 text-sm"
-                    id="verify-name"
-                    maxLength={100}
-                    minLength={2}
-                    onChange={(event) => setVerifyName(event.target.value)}
-                    placeholder="Confirm your full name"
-                    required
-                    type="text"
-                    value={verifyName}
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <label className="text-sm font-medium" htmlFor="verify-contact">
-                    Phone number or campus/student email
-                  </label>
-                  <input
-                    className="h-10 rounded-md border bg-background px-3 text-sm"
-                    id="verify-contact"
-                    maxLength={120}
-                    minLength={5}
-                    onChange={(event) => setVerifyContact(event.target.value)}
-                    placeholder="e.g. +62 812-xxxx-xxxx or you@campus.ac.id"
-                    required
-                    type="text"
-                    value={verifyContact}
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <label className="text-sm font-medium" htmlFor="verify-note">
-                    Short note (optional)
-                  </label>
-                  <textarea
-                    className="rounded-md border bg-background p-3 text-sm"
-                    id="verify-note"
-                    maxLength={300}
-                    onChange={(event) => setVerifyNote(event.target.value)}
-                    placeholder="e.g. Campus affiliation or local community note (no ID numbers)"
-                    rows={2}
-                    value={verifyNote}
-                  />
-                </div>
-                {verifyError ? (
-                  <p className="text-sm text-destructive" role="alert">
-                    {verifyError}
-                  </p>
-                ) : null}
-                <div>
-                  <button
-                    className="button button-primary"
-                    disabled={verifySubmitting}
-                    type="submit"
-                  >
-                    {verifySubmitting
-                      ? "Submitting…"
-                      : verificationRequest?.status === "rejected"
-                        ? "Resubmit verification request"
-                        : "Submit verification request"}
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
-        </section>
-
-        {sellerActivated ? null : (
-          <section aria-label="Seller Activation" className="member-card seller-activation-card">
-            <div>
-              <p className="eyebrow">Separate from membership</p>
-              <h2>Seller Activation</h2>
-              <p>
-                Your {tierLabel} access is active for browsing and buying. Complete one-time Seller
-                Activation to list up to {currentListingLimit} active items nearby.
-              </p>
-            </div>
-            <div className="seller-activation-action">
-              <span className="status-pill">Not activated</span>
-              <button className="button button-primary" onClick={() => setActivationOpen(true)}>
-                Activate selling
-              </button>
-            </div>
-          </section>
-        )}
-      </main>
+      ) : activeView === "orders" ? (
+        <div className="jl-dash-workspace-host">
+          <OrdersWorkspace
+            embeddedInShell
+            onOpenBuyerMode={() => void openBuyerView()}
+            onOpenProfile={() => void openOverviewView()}
+            onOpenSellerMode={sellerActivated ? () => void openSellerView() : undefined}
+            onOrdersChange={setOrders}
+            onSignOut={handleSignOut}
+            orders={orders}
+            publicIdentity={publicIdentity}
+            seller={sellerState}
+            signingOut={signingOut}
+            signOutError={signOutError}
+          />
+        </div>
+      ) : activeView === "buyer" ? (
+        <div className="jl-dash-workspace-host">
+          <BuyerWorkspace
+            browsingLocation={browsingLocation}
+            embeddedInShell
+            needsOnboarding={needsOnboarding}
+            onOpenOrders={
+              needsOnboarding
+                ? () => window.location.assign("/dashboard")
+                : () => void openOrdersView()
+            }
+            onOpenProfile={
+              needsOnboarding
+                ? () => window.location.assign("/dashboard")
+                : () => void openOverviewView()
+            }
+            onOpenSellerMode={handleOpenSellerEntry}
+            onOrdersChange={setOrders}
+            onSignOut={handleSignOut}
+            orders={orders}
+            publicIdentity={publicIdentity}
+            sellerActivated={sellerActivated}
+            signingOut={signingOut}
+            signOutError={signOutError}
+          />
+        </div>
+      ) : (
+        <DashboardOverview
+          activeOrderCount={activeOrderCount}
+          activeSellerOrderCount={activeSellerOrderCount}
+          currentBlocker={currentBlocker}
+          currentHandoverCount={currentHandoverCount}
+          currentIdentityVerified={currentIdentityVerified}
+          currentMemberTier={currentMemberTier}
+          currentPartnerCount={currentPartnerCount}
+          currentQualifyingPartners={currentQualifyingPartners}
+          currentStrikes={currentStrikes}
+          isAdmin={isAdmin}
+          onOpenBuyer={() => void openBuyerView()}
+          onOpenOrders={() => void openOrdersView()}
+          onOpenSeller={() => void openSellerView()}
+          onOpenSellerActivation={() => setActivationOpen(true)}
+          onSubmitVerification={handleSubmitVerification}
+          onVerifyContactChange={setVerifyContact}
+          onVerifyNameChange={setVerifyName}
+          onVerifyNoteChange={setVerifyNote}
+          orders={orders}
+          profilePictureAdded={profilePictureAdded}
+          publicIdentity={publicIdentity}
+          sellerActivated={sellerActivated}
+          sellerListings={sellerListings}
+          verificationRequest={verificationRequest}
+          verifyContact={verifyContact}
+          verifyError={verifyError}
+          verifyName={verifyName}
+          verifyNote={verifyNote}
+          verifySubmitting={verifySubmitting}
+        />
+      )}
 
       {activationOpen ? (
         <SellerActivationPanel
@@ -927,7 +687,7 @@ function VerifiedMemberExperience({
           submitting={activatingSeller}
         />
       ) : null}
-    </div>
+    </DashboardShell>
   );
 }
 

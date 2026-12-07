@@ -81,18 +81,22 @@ test("Basic Member submits verification, receives private rejection reason, resu
     is_admin: { booleanValue: true },
   });
 
-  // 1. Basic Member submits lightweight non-sensitive verification request.
+  // 1. Basic Member submits lightweight non-sensitive verification request via modal.
   await signInOnPage(page, memberEmail);
   const verifySection = page.getByRole("region", { name: "Identity Verification" });
-  await expect(verifySection).toContainText("never upload real government ID cards");
-  await expect(verifySection.locator('input[type="file"]')).toHaveCount(0);
+  await verifySection.getByRole("button", { name: "Open verification" }).click();
+  const verifyDialog = page.getByRole("dialog", { name: "Identity Verification" });
+  await expect(verifyDialog).toContainText("never upload real government ID cards");
+  await expect(verifyDialog.locator('input[type="file"]')).toHaveCount(0);
 
-  await verifySection.getByLabel("Name confirmation").fill(`${memberFirstName} Putri`);
-  await verifySection.getByLabel("Phone number or campus/student email").fill(memberEmail);
-  await verifySection.getByLabel("Short note (optional)").fill("Bandung member");
-  await verifySection.getByRole("button", { name: "Submit verification request" }).click();
+  await verifyDialog.getByLabel("Name confirmation").fill(`${memberFirstName} Putri`);
+  await verifyDialog.getByLabel("Phone number or campus/student email").fill(memberEmail);
+  await verifyDialog.getByLabel("Short note (optional)").fill("Bandung member");
+  await verifyDialog.getByRole("button", { name: "Submit verification request" }).click();
 
-  await expect(verifySection).toContainText("Verification pending review", { timeout: 15_000 });
+  await expect(verifyDialog).toContainText("Verification pending review", { timeout: 15_000 });
+  await verifyDialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(verifySection).toContainText("Verification pending review");
   // Basic Member keeps full dashboard access while pending, and Trust Summary leaks nothing.
   await expect(page.getByRole("heading", { name: "Basic Member" })).toBeVisible();
   const trustSummary = page.getByRole("region", { name: "Trust Summary" });
@@ -139,11 +143,14 @@ test("Basic Member submits verification, receives private rejection reason, resu
   await expect(trustSummary).not.toContainText(/campus email|not approved|rejected/i);
 
   const updatedContact = `${memberFirstName.toLowerCase()}@itb.ac.id`;
-  await verifySection
+  await verifySection.getByRole("button", { name: "Open resubmission" }).click();
+  await verifyDialog
     .getByLabel("Phone number or campus/student email")
     .fill(updatedContact);
-  await verifySection.getByRole("button", { name: "Resubmit verification request" }).click();
-  await expect(verifySection).toContainText("Verification pending review", { timeout: 15_000 });
+  await verifyDialog.getByRole("button", { name: "Resubmit verification request" }).click();
+  await expect(verifyDialog).toContainText("Verification pending review", { timeout: 15_000 });
+  await verifyDialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(verifySection).toContainText("Verification pending review");
 
   // 4. Admin refreshes queue and approves the resubmitted request.
   await adminPage.getByRole("button", { name: "Refresh queue" }).click();
@@ -197,10 +204,14 @@ test("Basic Member with 5 clean partners upgrades straight to Trusted Member upo
   // Still Basic Member before verification even with 5 partners.
   await expect(page.getByRole("heading", { name: "Basic Member" })).toBeVisible();
   const verifySection = page.getByRole("region", { name: "Identity Verification" });
-  await verifySection.getByLabel("Name confirmation").fill(`${memberFirstName} Santoso`);
-  await verifySection.getByLabel("Phone number or campus/student email").fill("+62 812-3456-7890");
-  await verifySection.getByRole("button", { name: "Submit verification request" }).click();
-  await expect(verifySection).toContainText("Verification pending review", { timeout: 15_000 });
+  await verifySection.getByRole("button", { name: "Open verification" }).click();
+  const verifyDialog = page.getByRole("dialog", { name: "Identity Verification" });
+  await verifyDialog.getByLabel("Name confirmation").fill(`${memberFirstName} Santoso`);
+  await verifyDialog.getByLabel("Phone number or campus/student email").fill("+62 812-3456-7890");
+  await verifyDialog.getByRole("button", { name: "Submit verification request" }).click();
+  await expect(verifyDialog).toContainText("Verification pending review", { timeout: 15_000 });
+  await verifyDialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(verifySection).toContainText("Verification pending review");
 
   const adminContext = await browser.newContext({
     viewport: page.viewportSize() ?? { width: 1280, height: 720 },
