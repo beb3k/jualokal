@@ -1018,6 +1018,7 @@ export function JualokalMap({
         map.on("style.load", () => {
           if (cancelled || !map) return;
           ensureRadiusLayers(map);
+          map.resize();
           mapReadyRef.current = true;
           setMapReady(true);
         });

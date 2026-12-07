@@ -1,9 +1,12 @@
 import { MessagesLink } from "./messages-link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ImageIcon,
+  List,
   MapPin,
   Package,
   RefreshCw,
@@ -45,6 +48,9 @@ import {
 
 
 type PanelView = "browse" | "seller" | "detail" | "checkout" | "confirmation";
+
+const NARROW_OVERLAY_MEDIA_QUERY = "(max-width: 768px)";
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 type BuyerWorkspaceProps = {
   embeddedInShell?: boolean;
@@ -96,6 +102,18 @@ export function BuyerWorkspace({
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [latestOrder, setLatestOrder] = useState<MarketplaceOrderItem | null>(null);
+  const [isNarrowViewport, setIsNarrowViewport] = useState(false);
+  const [userOverlayExpanded, setUserOverlayExpanded] = useState<boolean | null>(null);
+  const overlayExpanded = userOverlayExpanded ?? !isNarrowViewport;
+
+  useIsomorphicLayoutEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mediaQuery = window.matchMedia(NARROW_OVERLAY_MEDIA_QUERY);
+    const syncViewport = () => setIsNarrowViewport(mediaQuery.matches);
+    syncViewport();
+    mediaQuery.addEventListener("change", syncViewport);
+    return () => mediaQuery.removeEventListener("change", syncViewport);
+  }, []);
 
   const activeOrderCount = orders.filter((order) => isActiveOrderStatus(order.status)).length;
   const sellerGroups = useMemo(() => groupListingsBySeller(listings), [listings]);
@@ -143,6 +161,7 @@ export function BuyerWorkspace({
     setSelectedListingId(null);
     setCheckoutError(null);
     setPanelView("seller");
+    setUserOverlayExpanded(true);
   }
 
   function handleSelectListing(listing: NearbyListingItem, fromView: "browse" | "seller") {
@@ -151,6 +170,7 @@ export function BuyerWorkspace({
     setDetailReturnView(fromView);
     setCheckoutError(null);
     setPanelView("detail");
+    setUserOverlayExpanded(true);
   }
 
   async function startCheckout() {
@@ -368,210 +388,346 @@ export function BuyerWorkspace({
         ) : null}
       </header>
 
-      <main aria-label="Buyer Discovery Workspace" className="seller-workspace-main">
+      <main
+        aria-label="Buyer Discovery Workspace"
+        className="seller-workspace-main buyer-discovery-main"
+      >
         <BuyerDiscoveryMap
           locating={browsingLocation.locating}
           onRequestLocation={browsingLocation.refresh}
           onSelectSeller={handleSelectSeller}
-          searchCenter={searchCenter}
-          selectedSellerId={selectedSellerId}
-          sellerGroups={sellerGroups}
-          totalListingsCount={listings.length}
-        />
-
-        <div className="seller-workspace-panel">
-          {panelView === "browse" ? (
-            <section aria-label="Nearby listings within 10 km" className="seller-panel-card">
-              <div className="seller-panel-heading">
-                <div>
-                  <p className="eyebrow">Discovery radius {BUYER_DISCOVERY_RADIUS_KM} km</p>
-                  <h1>
-                    {browsingLocation.locating ? "Getting your location…" : !searchCenter ? "Location required"
-                      : loadingListings ? "Finding nearby listings…" : "Nearby listings"}
-                  </h1>
-                  <p className="seller-helper-text">
-                    {searchCenter && <><MapPin aria-hidden="true" className="seller-inline-icon" /> {browsingLocation.source === "test" ? "Test location" : "Device location"}</>}
-                  </p>
-                </div>
-                <button
-                  className="seller-copy-btn"
-                  disabled={browsingLocation.locating}
-                  onClick={browsingLocation.refresh}
-                  type="button"
-                >
-                  <RefreshCw aria-hidden="true" className="seller-inline-icon" />
-                  Refresh nearby listings
-                </button>
-              </div>
-
-              {localTestEnabled && (browsingLocation.locating || searchCenter || browsingLocation.error) && (
-                <details>
-                  <summary>Local test location</summary>
-                  <form className="seller-field-group" onSubmit={event => {
-                    event.preventDefault();
-                    const data = new FormData(event.currentTarget);
-                    browsingLocation.useTestPoint({ lat: Number(data.get("lat")), lng: Number(data.get("lng")) });
-                  }}>
-                    <label>Test latitude <input name="lat" type="number" step="any" min="-90" max="90" required /></label>
-                    <label>Test longitude <input name="lng" type="number" step="any" min="-180" max="180" required /></label>
-                    <Button type="submit" variant="outline">Use test location</Button>
-                  </form>
-                </details>
-              )}
-              {browsingLocation.error && <p role="alert">{browsingLocation.error}</p>}
-              {listingsError ? (
-                <p className="seller-feedback-error" role="alert">
-                  {listingsError}
-                </p>
-              ) : null}
-
-              {!searchCenter || listingsError ? null : !loadingListings && listings.length === 0 ? (
-                <div className="seller-empty-listings">
-                  <p>
-                    {category === "All" ? "No nearby listings yet" : `No nearby listings in ${category}.`}
-                  </p>
-                  {category !== "All" ? (
-                    <div style={{ marginTop: 12 }}>
-                      <Button
-                        onClick={() => setCategory("All")}
-                        type="button"
-                        variant="outline"
-                      >
-                        Show all categories
-                      </Button>
-                    </div>
-                  ) : null}
-                </div>
-              ) : (
-                <ul className="seller-listings-grid">
-                  {listings.map((item) => (
-                    <li key={item.id}>
-                      <button
-                        className="seller-listing-card buyer-listing-card-btn"
-                        onClick={() => handleSelectListing(item, "browse")}
-                        type="button"
-                      >
-                        <div className="seller-listing-thumb">
-                          {item.photoDataUrl ? (
-                            <img alt={`Photo ${item.title}`} src={item.photoDataUrl} />
-                          ) : (
-                            <span aria-hidden="true">
-                              <ImageIcon className="seller-inline-icon" /> No photo
-                            </span>
-                          )}
-                        </div>
-                        <div className="seller-listing-body">
-                          <div className="seller-listing-topline">
-                            <Badge>{item.category}</Badge>
-                            <span className="seller-condition-pill">{item.condition}</span>
-                          </div>
-                          <h3>{item.title}</h3>
-                          <p className="seller-listing-price">{formatRupiah(item.priceIdr)}</p>
-                          <div className="buyer-listing-meta">
-                            <span>{item.distanceBand}</span>
-                            <span aria-hidden="true">·</span>
-                            <span>{item.sellerPublicIdentity}</span>
-                            <span className="buyer-tier-pill">
-                              {formatMemberTierLabel(item.sellerMemberTier)}
-                            </span>
-                          </div>
-                        </div>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          ) : null}
-
-          {panelView === "seller" && selectedSellerGroup ? (
-            <section aria-label="Seller listings" className="seller-panel-card">
+          overlay={
+            !overlayExpanded ? (
               <button
-                className="buyer-back-btn"
-                onClick={() => {
-                  setPanelView("browse");
-                  setSelectedSellerId(null);
-                }}
+                aria-expanded={false}
+                className="buyer-overlay-chip"
+                onClick={() => setUserOverlayExpanded(true)}
                 type="button"
               >
-                <ArrowLeft aria-hidden="true" className="size-4" />
-                All nearby listings
+                <List aria-hidden="true" className="size-4" />
+                <span>Nearby listings</span>
+                {searchCenter && !loadingListings && !listingsError ? (
+                  <span className="buyer-overlay-chip-count">{listings.length}</span>
+                ) : null}
+                {browsingLocation.error || listingsError ? (
+                  <span aria-hidden="true" className="buyer-overlay-chip-dot" />
+                ) : null}
+                <ChevronDown aria-hidden="true" className="size-4 buyer-overlay-chip-chevron" />
               </button>
+            ) : (
+              <>
+                {panelView === "browse" ? (
+                  <section
+                    aria-label="Nearby listings within 10 km"
+                    className="seller-panel-card buyer-overlay-card"
+                  >
+                    <div className="buyer-overlay-head">
+                      <div className="buyer-overlay-head-top">
+                        <div>
+                          <p className="eyebrow">
+                            Discovery radius {BUYER_DISCOVERY_RADIUS_KM} km
+                          </p>
+                          <h1>
+                            {browsingLocation.locating
+                              ? "Getting your location…"
+                              : !searchCenter
+                                ? "Location required"
+                                : loadingListings
+                                  ? "Finding nearby listings…"
+                                  : "Nearby listings"}
+                          </h1>
+                        </div>
+                        <button
+                          aria-expanded={true}
+                          aria-label="Collapse nearby listings"
+                          className="buyer-overlay-collapse-btn"
+                          onClick={() => setUserOverlayExpanded(false)}
+                          title="Collapse panel"
+                          type="button"
+                        >
+                          <ChevronUp aria-hidden="true" className="size-4" />
+                        </button>
+                      </div>
 
-              <div className="buyer-detail-seller-box">
-                <div>
-                  <p className="eyebrow">Seller profile</p>
-                  <h1 style={{ margin: "4px 0 0", fontSize: "1.25rem" }}>
-                    {selectedSellerGroup.sellerPublicIdentity}
-                  </h1>
-                  <p className="seller-helper-text" style={{ marginTop: 4 }}>
-                    {selectedSellerGroup.listings.length} active listings in this area
-                  </p>
-                </div>
-                <div className="buyer-detail-badges">
-                  <span className="buyer-tier-pill">
-                    {formatMemberTierLabel(selectedSellerGroup.sellerMemberTier)}
-                  </span>
-                  <span className="buyer-distance-pill">
-                    <MapPin aria-hidden="true" className="seller-inline-icon" />{" "}
-                    {selectedSellerGroup.distanceBand}
-                  </span>
-                </div>
-              </div>
-
-              <ul className="seller-listings-grid">
-                {selectedSellerGroup.listings.map((item) => (
-                  <li key={item.id}>
-                    <button
-                      className="seller-listing-card buyer-listing-card-btn"
-                      onClick={() => handleSelectListing(item, "seller")}
-                      type="button"
-                    >
-                      <div className="seller-listing-thumb">
-                        {item.photoDataUrl ? (
-                          <img alt={`Photo ${item.title}`} src={item.photoDataUrl} />
+                      <div className="buyer-overlay-toolbar">
+                        {searchCenter ? (
+                          <p className="seller-helper-text buyer-overlay-loc-status">
+                            <MapPin aria-hidden="true" className="seller-inline-icon" />{" "}
+                            {browsingLocation.source === "test"
+                              ? "Test location"
+                              : "Device location"}
+                          </p>
                         ) : (
-                          <span aria-hidden="true">
-                            <ImageIcon className="seller-inline-icon" /> No photo
+                          <span className="seller-helper-text buyer-overlay-loc-status">
+                            {browsingLocation.locating
+                              ? "Checking location…"
+                              : "Location not shared"}
                           </span>
                         )}
+                        <button
+                          className="seller-copy-btn buyer-overlay-refresh-btn"
+                          disabled={browsingLocation.locating}
+                          onClick={browsingLocation.refresh}
+                          type="button"
+                        >
+                          <RefreshCw aria-hidden="true" className="seller-inline-icon" />
+                          Refresh nearby listings
+                        </button>
                       </div>
-                      <div className="seller-listing-body">
-                        <div className="seller-listing-topline">
-                          <Badge>{item.category}</Badge>
-                          <span className="seller-condition-pill">{item.condition}</span>
-                        </div>
-                        <h3>{item.title}</h3>
-                        <p className="seller-listing-price">{formatRupiah(item.priceIdr)}</p>
-                        <p className="seller-listing-desc">{item.description}</p>
-                      </div>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
+                    </div>
 
-          {panelView === "detail" && selectedListing ? (
-            <section aria-label="Listing details" className="seller-panel-card">
-              <button
-                className="buyer-back-btn"
-                onClick={() => {
-                  setSelectedListingId(null);
-                  if (detailReturnView === "seller" && selectedSellerGroup) {
-                    setPanelView("seller");
-                  } else {
-                    setSelectedSellerId(null);
-                    setPanelView("browse");
-                  }
-                }}
-                type="button"
-              >
-                <ArrowLeft aria-hidden="true" className="size-4" />
-                {detailReturnView === "seller" && selectedSellerGroup
-                  ? `Back to listings from ${selectedSellerGroup.sellerPublicIdentity}`
-                  : "Back to nearby listings"}
-              </button>
+                    <div className="buyer-overlay-scroll">
+                      {localTestEnabled &&
+                        (browsingLocation.locating || searchCenter || browsingLocation.error) && (
+                          <details className="buyer-overlay-test-location">
+                            <summary>Local test location</summary>
+                            <form
+                              className="seller-field-group"
+                              onSubmit={(event) => {
+                                event.preventDefault();
+                                const data = new FormData(event.currentTarget);
+                                browsingLocation.useTestPoint({
+                                  lat: Number(data.get("lat")),
+                                  lng: Number(data.get("lng")),
+                                });
+                              }}
+                            >
+                              <label>
+                                Test latitude{" "}
+                                <input
+                                  name="lat"
+                                  type="number"
+                                  step="any"
+                                  min="-90"
+                                  max="90"
+                                  required
+                                />
+                              </label>
+                              <label>
+                                Test longitude{" "}
+                                <input
+                                  name="lng"
+                                  type="number"
+                                  step="any"
+                                  min="-180"
+                                  max="180"
+                                  required
+                                />
+                              </label>
+                              <Button type="submit" variant="outline">
+                                Use test location
+                              </Button>
+                            </form>
+                          </details>
+                        )}
+                      {browsingLocation.error && (
+                        <p className="seller-feedback-error" role="alert">
+                          {browsingLocation.error}
+                        </p>
+                      )}
+                      {listingsError ? (
+                        <p className="seller-feedback-error" role="alert">
+                          {listingsError}
+                        </p>
+                      ) : null}
+
+                      {!searchCenter ? (
+                        !browsingLocation.locating && !browsingLocation.error ? (
+                          <p className="buyer-overlay-empty-inline">
+                            Share your location to view nearby listings.
+                          </p>
+                        ) : null
+                      ) : listingsError ? null : loadingListings ? (
+                        <p className="buyer-overlay-empty-inline">
+                          Checking listings within {BUYER_DISCOVERY_RADIUS_KM} km…
+                        </p>
+                      ) : listings.length === 0 ? (
+                        <div className="buyer-overlay-empty-inline">
+                          <p>
+                            {category === "All"
+                              ? "No nearby listings yet"
+                              : `No nearby listings in ${category}.`}
+                          </p>
+                          {category !== "All" ? (
+                            <Button
+                              onClick={() => setCategory("All")}
+                              size="sm"
+                              type="button"
+                              variant="outline"
+                            >
+                              Show all categories
+                            </Button>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <ul className="seller-listings-grid buyer-overlay-listings">
+                          {listings.map((item) => (
+                            <li key={item.id}>
+                              <button
+                                className="seller-listing-card buyer-listing-card-btn"
+                                onClick={() => handleSelectListing(item, "browse")}
+                                type="button"
+                              >
+                                <div className="seller-listing-thumb">
+                                  {item.photoDataUrl ? (
+                                    <img alt={`Photo ${item.title}`} src={item.photoDataUrl} />
+                                  ) : (
+                                    <span aria-hidden="true">
+                                      <ImageIcon className="seller-inline-icon" /> No photo
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="seller-listing-body">
+                                  <div className="seller-listing-topline">
+                                    <Badge>{item.category}</Badge>
+                                    <span className="seller-condition-pill">{item.condition}</span>
+                                  </div>
+                                  <h3>{item.title}</h3>
+                                  <p className="seller-listing-price">
+                                    {formatRupiah(item.priceIdr)}
+                                  </p>
+                                  <div className="buyer-listing-meta">
+                                    <span>{item.distanceBand}</span>
+                                    <span aria-hidden="true">·</span>
+                                    <span>{item.sellerPublicIdentity}</span>
+                                    <span className="buyer-tier-pill">
+                                      {formatMemberTierLabel(item.sellerMemberTier)}
+                                    </span>
+                                  </div>
+                                </div>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </section>
+                ) : null}
+
+                {panelView === "seller" && selectedSellerGroup ? (
+                  <section
+                    aria-label="Seller listings"
+                    className="seller-panel-card buyer-overlay-card"
+                  >
+                    <div className="buyer-overlay-subhead">
+                      <button
+                        className="buyer-back-btn"
+                        onClick={() => {
+                          setPanelView("browse");
+                          setSelectedSellerId(null);
+                        }}
+                        type="button"
+                      >
+                        <ArrowLeft aria-hidden="true" className="size-4" />
+                        All nearby listings
+                      </button>
+                      <button
+                        aria-expanded={true}
+                        aria-label="Collapse nearby listings"
+                        className="buyer-overlay-collapse-btn"
+                        onClick={() => setUserOverlayExpanded(false)}
+                        title="Collapse panel"
+                        type="button"
+                      >
+                        <ChevronUp aria-hidden="true" className="size-4" />
+                      </button>
+                    </div>
+
+                    <div className="buyer-overlay-scroll">
+                      <div className="buyer-detail-seller-box">
+                        <div>
+                          <p className="eyebrow">Seller profile</p>
+                          <h1 style={{ margin: "4px 0 0", fontSize: "1.25rem" }}>
+                            {selectedSellerGroup.sellerPublicIdentity}
+                          </h1>
+                          <p className="seller-helper-text" style={{ marginTop: 4 }}>
+                            {selectedSellerGroup.listings.length} active listings in this area
+                          </p>
+                        </div>
+                        <div className="buyer-detail-badges">
+                          <span className="buyer-tier-pill">
+                            {formatMemberTierLabel(selectedSellerGroup.sellerMemberTier)}
+                          </span>
+                          <span className="buyer-distance-pill">
+                            <MapPin aria-hidden="true" className="seller-inline-icon" />{" "}
+                            {selectedSellerGroup.distanceBand}
+                          </span>
+                        </div>
+                      </div>
+
+                      <ul className="seller-listings-grid buyer-overlay-listings">
+                        {selectedSellerGroup.listings.map((item) => (
+                          <li key={item.id}>
+                            <button
+                              className="seller-listing-card buyer-listing-card-btn"
+                              onClick={() => handleSelectListing(item, "seller")}
+                              type="button"
+                            >
+                              <div className="seller-listing-thumb">
+                                {item.photoDataUrl ? (
+                                  <img alt={`Photo ${item.title}`} src={item.photoDataUrl} />
+                                ) : (
+                                  <span aria-hidden="true">
+                                    <ImageIcon className="seller-inline-icon" /> No photo
+                                  </span>
+                                )}
+                              </div>
+                              <div className="seller-listing-body">
+                                <div className="seller-listing-topline">
+                                  <Badge>{item.category}</Badge>
+                                  <span className="seller-condition-pill">{item.condition}</span>
+                                </div>
+                                <h3>{item.title}</h3>
+                                <p className="seller-listing-price">
+                                  {formatRupiah(item.priceIdr)}
+                                </p>
+                                <p className="seller-listing-desc">{item.description}</p>
+                              </div>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </section>
+                ) : null}
+
+                {panelView === "detail" && selectedListing ? (
+                  <section
+                    aria-label="Listing details"
+                    className="seller-panel-card buyer-overlay-card"
+                  >
+                    <div className="buyer-overlay-subhead">
+                      <button
+                        className="buyer-back-btn"
+                        onClick={() => {
+                          setSelectedListingId(null);
+                          if (detailReturnView === "seller" && selectedSellerGroup) {
+                            setPanelView("seller");
+                          } else {
+                            setSelectedSellerId(null);
+                            setPanelView("browse");
+                          }
+                        }}
+                        type="button"
+                      >
+                        <ArrowLeft aria-hidden="true" className="size-4" />
+                        {detailReturnView === "seller" && selectedSellerGroup
+                          ? `Back to listings from ${selectedSellerGroup.sellerPublicIdentity}`
+                          : "Back to nearby listings"}
+                      </button>
+                      <button
+                        aria-expanded={true}
+                        aria-label="Collapse nearby listings"
+                        className="buyer-overlay-collapse-btn"
+                        onClick={() => setUserOverlayExpanded(false)}
+                        title="Collapse panel"
+                        type="button"
+                      >
+                        <ChevronUp aria-hidden="true" className="size-4" />
+                      </button>
+                    </div>
+
+                    <div className="buyer-overlay-scroll">
 
               {selectedListing.photos.length ? selectedListing.photos.map((src, i) => (
                 <div className="buyer-detail-photo" key={src}>
@@ -664,20 +820,38 @@ export function BuyerWorkspace({
               >
                 {needsOnboarding ? "Complete profile to buy" : "Buy now"}
               </Button>
-            </section>
-          ) : null}
+                    </div>
+                  </section>
+                ) : null}
 
-          {panelView === "checkout" && selectedListing ? (
-            <section aria-label="Checkout Escrow" className="seller-panel-card">
-              <button
-                className="buyer-back-btn"
-                disabled={submittingOrder}
-                onClick={() => setPanelView("detail")}
-                type="button"
-              >
-                <ArrowLeft aria-hidden="true" className="size-4" />
-                Kembali ke detail barang
-              </button>
+                {panelView === "checkout" && selectedListing ? (
+                  <section
+                    aria-label="Checkout Escrow"
+                    className="seller-panel-card buyer-overlay-card"
+                  >
+                    <div className="buyer-overlay-subhead">
+                      <button
+                        className="buyer-back-btn"
+                        disabled={submittingOrder}
+                        onClick={() => setPanelView("detail")}
+                        type="button"
+                      >
+                        <ArrowLeft aria-hidden="true" className="size-4" />
+                        Kembali ke detail barang
+                      </button>
+                      <button
+                        aria-expanded={true}
+                        aria-label="Collapse nearby listings"
+                        className="buyer-overlay-collapse-btn"
+                        onClick={() => setUserOverlayExpanded(false)}
+                        title="Collapse panel"
+                        type="button"
+                      >
+                        <ChevronUp aria-hidden="true" className="size-4" />
+                      </button>
+                    </div>
+
+                    <div className="buyer-overlay-scroll">
 
               <div>
                 <p className="eyebrow">Checkout Escrow</p>
@@ -871,11 +1045,29 @@ export function BuyerWorkspace({
                   Cancel checkout
                 </Button>
               </div>
-            </section>
-          ) : null}
+                    </div>
+                  </section>
+                ) : null}
 
-          {panelView === "confirmation" && latestOrder ? (
-            <section aria-label="Konfirmasi Pesanan" className="seller-panel-card">
+                {panelView === "confirmation" && latestOrder ? (
+                  <section
+                    aria-label="Konfirmasi Pesanan"
+                    className="seller-panel-card buyer-overlay-card"
+                  >
+                    <div className="buyer-overlay-subhead buyer-overlay-subhead--end">
+                      <button
+                        aria-expanded={true}
+                        aria-label="Collapse nearby listings"
+                        className="buyer-overlay-collapse-btn"
+                        onClick={() => setUserOverlayExpanded(false)}
+                        title="Collapse panel"
+                        type="button"
+                      >
+                        <ChevronUp aria-hidden="true" className="size-4" />
+                      </button>
+                    </div>
+
+                    <div className="buyer-overlay-scroll">
               <div className="buyer-confirm-icon">
                 <CheckCircle2 aria-hidden="true" className="size-8" />
               </div>
@@ -931,9 +1123,17 @@ export function BuyerWorkspace({
                   Kembali Eksplorasi Peta
                 </Button>
               </div>
-            </section>
-          ) : null}
-        </div>
+                    </div>
+                  </section>
+                ) : null}
+              </>
+            )
+          }
+          searchCenter={searchCenter}
+          selectedSellerId={selectedSellerId}
+          sellerGroups={sellerGroups}
+          totalListingsCount={listings.length}
+        />
       </main>
     </div>
   );

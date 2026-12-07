@@ -1,5 +1,6 @@
 import { LocateFixed } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 
 import {
   BUYER_DISCOVERY_RADIUS_KM,
@@ -17,6 +18,7 @@ type BuyerDiscoveryMapProps = {
   locating?: boolean;
   onRequestLocation?: () => void;
   onSelectSeller: (sellerId: string) => void;
+  overlay?: ReactNode;
 };
 
 function getInitials(name: string): string {
@@ -40,6 +42,7 @@ export function BuyerDiscoveryMap({
   locating = false,
   onRequestLocation,
   onSelectSeller,
+  overlay,
 }: BuyerDiscoveryMapProps) {
   const onSelectSellerRef = useRef(onSelectSeller);
   onSelectSellerRef.current = onSelectSeller;
@@ -94,8 +97,11 @@ export function BuyerDiscoveryMap({
   const mapZoom = searchCenter ? 11.6 : 11;
 
   return (
-    <section aria-label="Nearby sellers map" className="seller-map-section">
-      <div className="seller-map-stage">
+    <section
+      aria-label="Nearby sellers map"
+      className="seller-map-section buyer-discovery-map-section"
+    >
+      <div className="seller-map-stage buyer-discovery-map-stage">
         <JualokalMap
           center={mapCenter}
           flyToTarget={flyToTarget}
@@ -139,6 +145,8 @@ export function BuyerDiscoveryMap({
             </div>
           )}
         </JualokalMap>
+
+        {overlay ? <div className="buyer-map-overlay-layer">{overlay}</div> : null}
       </div>
     </section>
   );
