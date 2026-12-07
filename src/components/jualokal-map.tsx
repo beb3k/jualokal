@@ -7,8 +7,8 @@ import type {
   Marker as MapLibreMarker,
 } from "maplibre-gl";
 import type { FeatureCollection } from "geojson";
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { PointerEvent as ReactPointerEvent, ReactNode, WheelEvent as ReactWheelEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 
 import {
   applyGranularityToLiveMap,
@@ -80,6 +80,15 @@ const PIN_ICON_SVGS = {
   invalid: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v5"/><circle cx="12" cy="16.5" r="0.8" fill="currentColor"/></svg>`,
   place: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/></svg>`,
 } as const;
+
+function easeOutCubic(t: number): number {
+  return 1 - Math.pow(1 - t, 3);
+}
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
 
 function buildRadiusGeoJson(circle: JualokalRadiusCircle | null): FeatureCollection {
   if (!circle) return { type: "FeatureCollection", features: [] };
@@ -272,9 +281,84 @@ function MapOverlayControls({
   );
 }
 
+type TileLayerSpec = {
+  zoom: number;
+  granularity: MapGranularity;
+};
+
+type RenderedTile = {
+  key: string;
+  url: string;
+  overlayUrl?: string;
+  left: number;
+  top: number;
+  size: number;
+  inViewport: boolean;
+};
+
+function computeTilesForLayer(
+  layer: TileLayerSpec,
+  camCenter: MapPoint,
+  camZoom: number,
+  viewport: { width: number; height: number },
+  marginTiles: number,
+): RenderedTile[] {
+  const { tiles: tileTemplates, overlayTiles, maxZoom: maxTileZoom } = getRasterTileTemplate(
+    layer.granularity,
+  );
+  const fetchZoom = Math.min(layer.zoom, maxTileZoom);
+  const renderedTileSize = TILE_SIZE * Math.pow(2, camZoom - fetchZoom);
+  const centerWorld = lngLatToWorldPx(camCenter, camZoom);
+  const halfW = viewport.width / 2;
+  const halfH = viewport.height / 2;
+
+  const visMinX = Math.floor((centerWorld.x - halfW) / renderedTileSize);
+  const visMaxX = Math.floor((centerWorld.x + halfW) / renderedTileSize);
+  const visMinY = Math.floor((centerWorld.y - halfH) / renderedTileSize);
+  const visMaxY = Math.floor((centerWorld.y + halfH) / renderedTileSize);
+
+  const minTileX = visMinX - marginTiles;
+  const maxTileX = visMaxX + marginTiles;
+  const minTileY = visMinY - marginTiles;
+  const maxTileY = visMaxY + marginTiles;
+  const maxIndex = Math.pow(2, fetchZoom);
+
+  const list: RenderedTile[] = [];
+  for (let tx = minTileX; tx <= maxTileX; tx++) {
+    for (let ty = minTileY; ty <= maxTileY; ty++) {
+      if (ty < 0 || ty >= maxIndex) continue;
+      const wrappedX = ((tx % maxIndex) + maxIndex) % maxIndex;
+      const tpl = tileTemplates[Math.abs(tx + ty) % tileTemplates.length] ?? tileTemplates[0];
+      const url = tpl
+        .replace("{z}", String(fetchZoom))
+        .replace("{x}", String(wrappedX))
+        .replace("{y}", String(ty));
+      const overlayTpl = overlayTiles?.[Math.abs(tx + ty) % overlayTiles.length];
+      const overlayUrl = overlayTpl
+        ? overlayTpl
+            .replace("{z}", String(fetchZoom))
+            .replace("{x}", String(wrappedX))
+            .replace("{y}", String(ty))
+        : undefined;
+      list.push({
+        key: `${layer.granularity}-${fetchZoom}-${tx}-${ty}`,
+        url,
+        overlayUrl,
+        left: tx * renderedTileSize - centerWorld.x + halfW,
+        top: ty * renderedTileSize - centerWorld.y + halfH,
+        size: renderedTileSize,
+        inViewport: tx >= visMinX && tx <= visMaxX && ty >= visMinY && ty <= visMaxY,
+      });
+    }
+  }
+  return list;
+}
+
 /**
- * Interactive 2D Web Mercator slippy-tile fallback used automatically when
- * WebGL2 is unavailable (e.g. hardware acceleration disabled or software GPU).
+ * Interactive 2D Web Mercator slippy-tile map used automatically when WebGL2 is
+ * unavailable. Features smooth eased rAF camera panning/zooming, continuous
+ * fractional zoom scaling, and a two-layer retain-until-loaded tile stack so
+ * already-loaded tiles stay visible underneath while target tiles crossfade in.
  */
 function SlippyFallbackMap({
   center,
@@ -283,7 +367,6 @@ function SlippyFallbackMap({
   maxZoom,
   flyToTarget,
   recenterPoint,
-  recenterZoom,
   radiusCircle,
   markers,
   onMapClick,
@@ -298,7 +381,6 @@ function SlippyFallbackMap({
   maxZoom: number;
   flyToTarget?: { point: MapPoint; zoom?: number; seq: number } | null;
   recenterPoint: MapPoint;
-  recenterZoom: number;
   radiusCircle?: JualokalRadiusCircle | null;
   markers: JualokalMapMarker[];
   onMapClick?: (point: MapPoint) => void;
@@ -309,8 +391,28 @@ function SlippyFallbackMap({
 }) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ width: 640, height: 420 });
-  const [camCenter, setCamCenter] = useState<MapPoint>(center);
-  const [camZoom, setCamZoom] = useState<number>(Math.round(zoom));
+  const initialZoom = Math.max(minZoom, Math.min(maxZoom, zoom));
+  const [camera, setCamera] = useState<{ center: MapPoint; zoom: number }>({
+    center,
+    zoom: initialZoom,
+  });
+  const cameraRef = useRef(camera);
+  cameraRef.current = camera;
+
+  // Target camera tracks the destination of any in-flight animation so rapid
+  // +/- clicks or scroll ticks compound smoothly without jumping.
+  const targetCameraRef = useRef(camera);
+  const animRafRef = useRef<number | null>(null);
+
+  const [targetLayer, setTargetLayer] = useState<TileLayerSpec>({
+    zoom: Math.round(initialZoom),
+    granularity,
+  });
+  const [backdropLayer, setBackdropLayer] = useState<TileLayerSpec | null>(null);
+
+  const loadedUrlsRef = useRef<Set<string>>(new Set());
+  const [loadedTick, setLoadedTick] = useState(0);
+
   const [draggingPinId, setDraggingPinId] = useState<string | null>(null);
   const [draggingPinPoint, setDraggingPinPoint] = useState<MapPoint | null>(null);
 
@@ -323,17 +425,104 @@ function SlippyFallbackMap({
     moved: boolean;
   } | null>(null);
 
-  useEffect(() => {
-    setCamCenter(center);
-  }, [center.lat, center.lng]);
+  const cancelAnimation = useCallback(() => {
+    if (animRafRef.current !== null) {
+      window.cancelAnimationFrame(animRafRef.current);
+      animRafRef.current = null;
+    }
+  }, []);
 
+  const promoteTargetLayer = useCallback((nextZoom: number, nextGranularity: MapGranularity) => {
+    const roundedZoom = Math.max(minZoom, Math.min(maxZoom, Math.round(nextZoom)));
+    setTargetLayer((current) => {
+      if (current.zoom === roundedZoom && current.granularity === nextGranularity) {
+        return current;
+      }
+      setBackdropLayer(current);
+      return { zoom: roundedZoom, granularity: nextGranularity };
+    });
+  }, [maxZoom, minZoom]);
+
+  const animateCameraTo = useCallback(
+    (nextCenter: MapPoint, nextZoom: number, durationMs: number) => {
+      cancelAnimation();
+      const clampedZoom = Math.max(minZoom, Math.min(maxZoom, nextZoom));
+      targetCameraRef.current = { center: nextCenter, zoom: clampedZoom };
+
+      // Start fetching destination tiles on frame 1 so they are ready as zoom settles.
+      promoteTargetLayer(clampedZoom, granularity);
+
+      const effectiveDuration = prefersReducedMotion() ? 0 : durationMs;
+      if (effectiveDuration <= 0) {
+        setCamera({ center: nextCenter, zoom: clampedZoom });
+        return;
+      }
+
+      const start = cameraRef.current;
+      const startW0 = lngLatToWorldPx(start.center, 0);
+      const endW0 = lngLatToWorldPx(nextCenter, 0);
+      const startZoom = start.zoom;
+      const deltaZoom = clampedZoom - startZoom;
+      const startTime = performance.now();
+
+      const step = (now: number) => {
+        const rawT = Math.min(1, (now - startTime) / effectiveDuration);
+        const eased = easeOutCubic(rawT);
+        const curW0X = startW0.x + (endW0.x - startW0.x) * eased;
+        const curW0Y = startW0.y + (endW0.y - startW0.y) * eased;
+        const curZoom = startZoom + deltaZoom * eased;
+
+        setCamera({
+          center: worldPxToLngLat(curW0X, curW0Y, 0),
+          zoom: curZoom,
+        });
+
+        if (rawT < 1) {
+          animRafRef.current = window.requestAnimationFrame(step);
+        } else {
+          animRafRef.current = null;
+          setCamera({ center: nextCenter, zoom: clampedZoom });
+        }
+      };
+
+      animRafRef.current = window.requestAnimationFrame(step);
+    },
+    [cancelAnimation, granularity, maxZoom, minZoom, promoteTargetLayer],
+  );
+
+  useEffect(() => () => cancelAnimation(), [cancelAnimation]);
+
+  // Keep granularity in sync with retained backdrop so switching Minimal/Balanced/Detailed crossfades cleanly.
+  useEffect(() => {
+    promoteTargetLayer(targetCameraRef.current.zoom, granularity);
+  }, [granularity, promoteTargetLayer]);
+
+  // Smooth pan when external center prop changes (e.g. location acquired).
+  const initialCenterRef = useRef(center);
+  useEffect(() => {
+    if (
+      initialCenterRef.current.lat === center.lat &&
+      initialCenterRef.current.lng === center.lng
+    ) {
+      return;
+    }
+    initialCenterRef.current = center;
+    animateCameraTo(center, targetCameraRef.current.zoom, 520);
+  }, [center.lat, center.lng, animateCameraTo]);
+
+  // Smooth flyTo on search selection or seller focus.
   useEffect(() => {
     if (!flyToTarget) return;
-    setCamCenter(flyToTarget.point);
-    if (typeof flyToTarget.zoom === "number") {
-      setCamZoom(Math.max(minZoom, Math.min(maxZoom, Math.round(flyToTarget.zoom))));
-    }
-  }, [flyToTarget?.seq, flyToTarget?.point.lat, flyToTarget?.point.lng, flyToTarget?.zoom, minZoom, maxZoom]);
+    const nextZoom =
+      typeof flyToTarget.zoom === "number" ? flyToTarget.zoom : targetCameraRef.current.zoom;
+    animateCameraTo(flyToTarget.point, nextZoom, 560);
+  }, [
+    flyToTarget?.seq,
+    flyToTarget?.point.lat,
+    flyToTarget?.point.lng,
+    flyToTarget?.zoom,
+    animateCameraTo,
+  ]);
 
   useEffect(() => {
     const el = stageRef.current;
@@ -350,69 +539,49 @@ function SlippyFallbackMap({
     return () => observer.disconnect();
   }, []);
 
-  const intZoom = Math.max(minZoom, Math.min(maxZoom, Math.round(camZoom)));
-  const centerWorld = lngLatToWorldPx(camCenter, intZoom);
-  const { tiles: tileTemplates, overlayTiles, maxZoom: maxTileZoom, attribution } =
-    getRasterTileTemplate(granularity);
+  const centerWorld = lngLatToWorldPx(camera.center, camera.zoom);
+  const { attribution } = getRasterTileTemplate(granularity);
 
-  const visibleTiles = useMemo(() => {
-    const fetchZoom = Math.min(intZoom, maxTileZoom);
-    const overzoomScale = Math.pow(2, intZoom - fetchZoom);
-    const renderedTileSize = TILE_SIZE * overzoomScale;
-    const halfW = size.width / 2;
-    const halfH = size.height / 2;
-    const minTileX = Math.floor((centerWorld.x - halfW) / renderedTileSize) - 1;
-    const maxTileX = Math.floor((centerWorld.x + halfW) / renderedTileSize) + 1;
-    const minTileY = Math.floor((centerWorld.y - halfH) / renderedTileSize) - 1;
-    const maxTileY = Math.floor((centerWorld.y + halfH) / renderedTileSize) + 1;
-    const maxIndex = Math.pow(2, fetchZoom);
+  // Prefetch 1 extra tile around the viewport so short pans have zero blank edges.
+  const targetTiles = useMemo(
+    () => computeTilesForLayer(targetLayer, camera.center, camera.zoom, size, 1),
+    [camera.center, camera.zoom, size, targetLayer],
+  );
 
-    const list: {
-      key: string;
-      url: string;
-      overlayUrl?: string;
-      left: number;
-      top: number;
-      size: number;
-    }[] = [];
-    for (let tx = minTileX; tx <= maxTileX; tx++) {
-      for (let ty = minTileY; ty <= maxTileY; ty++) {
-        if (ty < 0 || ty >= maxIndex) continue;
-        const wrappedX = ((tx % maxIndex) + maxIndex) % maxIndex;
-        const tpl = tileTemplates[Math.abs(tx + ty) % tileTemplates.length] ?? tileTemplates[0];
-        const url = tpl
-          .replace("{z}", String(fetchZoom))
-          .replace("{x}", String(wrappedX))
-          .replace("{y}", String(ty));
-        const overlayTpl = overlayTiles?.[Math.abs(tx + ty) % overlayTiles.length];
-        const overlayUrl = overlayTpl
-          ? overlayTpl
-              .replace("{z}", String(fetchZoom))
-              .replace("{x}", String(wrappedX))
-              .replace("{y}", String(ty))
-          : undefined;
-        list.push({
-          key: `${granularity}-${fetchZoom}-${tx}-${ty}`,
-          url,
-          overlayUrl,
-          left: tx * renderedTileSize - centerWorld.x + halfW,
-          top: ty * renderedTileSize - centerWorld.y + halfH,
-          size: renderedTileSize,
-        });
-      }
+  const backdropTiles = useMemo(() => {
+    if (
+      !backdropLayer ||
+      (backdropLayer.zoom === targetLayer.zoom &&
+        backdropLayer.granularity === targetLayer.granularity)
+    ) {
+      return [];
     }
-    return list;
-  }, [
-    centerWorld.x,
-    centerWorld.y,
-    granularity,
-    intZoom,
-    maxTileZoom,
-    overlayTiles,
-    size.height,
-    size.width,
-    tileTemplates,
-  ]);
+    return computeTilesForLayer(backdropLayer, camera.center, camera.zoom, size, 0);
+  }, [backdropLayer, camera.center, camera.zoom, size, targetLayer]);
+
+  // Retire the backdrop layer once every visible tile in the active target layer has loaded.
+  useEffect(() => {
+    if (!backdropLayer) return;
+    const viewportTiles = targetTiles.filter((tile) => tile.inViewport);
+    if (viewportTiles.length === 0) return;
+    const allLoaded = viewportTiles.every((tile) => loadedUrlsRef.current.has(tile.url));
+    if (allLoaded) {
+      const timer = window.setTimeout(() => {
+        setBackdropLayer(null);
+      }, 200);
+      return () => window.clearTimeout(timer);
+    }
+  }, [backdropLayer, loadedTick, targetTiles]);
+
+  const handleTileLoaded = useCallback((url: string) => {
+    if (loadedUrlsRef.current.has(url)) return;
+    // Cap in-memory loaded URL cache so long sessions stay lean.
+    if (loadedUrlsRef.current.size > 600) {
+      loadedUrlsRef.current.clear();
+    }
+    loadedUrlsRef.current.add(url);
+    setLoadedTick((n) => n + 1);
+  }, []);
 
   const radiusPolygonPoints = useMemo(() => {
     if (!radiusCircle) return null;
@@ -420,11 +589,11 @@ function SlippyFallbackMap({
     const halfH = size.height / 2;
     return circleRing(radiusCircle.center, radiusCircle.radiusKm, 72)
       .map((pt) => {
-        const w = lngLatToWorldPx(pt, intZoom);
+        const w = lngLatToWorldPx(pt, camera.zoom);
         return `${(w.x - centerWorld.x + halfW).toFixed(1)},${(w.y - centerWorld.y + halfH).toFixed(1)}`;
       })
       .join(" ");
-  }, [centerWorld.x, centerWorld.y, intZoom, radiusCircle, size.height, size.width]);
+  }, [camera.zoom, centerWorld.x, centerWorld.y, radiusCircle, size.height, size.width]);
 
   function clientToLngLat(clientX: number, clientY: number): MapPoint | null {
     const el = stageRef.current;
@@ -432,14 +601,19 @@ function SlippyFallbackMap({
     const rect = el.getBoundingClientRect();
     const dx = clientX - rect.left - rect.width / 2;
     const dy = clientY - rect.top - rect.height / 2;
-    return worldPxToLngLat(centerWorld.x + dx, centerWorld.y + dy, intZoom);
+    return worldPxToLngLat(centerWorld.x + dx, centerWorld.y + dy, camera.zoom);
   }
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
-    if ((event.target as HTMLElement).closest("button, input, a, .jl-map-granularity, .jl-map-controls-br, .seller-map-overlay-top")) {
+    if (
+      (event.target as HTMLElement).closest(
+        "button, input, a, .jl-map-granularity, .jl-map-controls-br, .seller-map-overlay-top, .jl-map-location-prompt",
+      )
+    ) {
       return;
     }
+    cancelAnimation();
     event.currentTarget.setPointerCapture(event.pointerId);
     panStateRef.current = {
       pointerId: event.pointerId,
@@ -460,7 +634,9 @@ function SlippyFallbackMap({
       pan.moved = true;
     }
     if (pan.moved) {
-      setCamCenter(worldPxToLngLat(pan.startWorldX - dx, pan.startWorldY - dy, intZoom));
+      const nextCenter = worldPxToLngLat(pan.startWorldX - dx, pan.startWorldY - dy, camera.zoom);
+      targetCameraRef.current = { center: nextCenter, zoom: camera.zoom };
+      setCamera((current) => ({ ...current, center: nextCenter }));
     }
   }
 
@@ -474,9 +650,44 @@ function SlippyFallbackMap({
     }
   }
 
-  function handleWheel(event: ReactWheelEvent<HTMLDivElement>) {
-    const delta = event.deltaY < 0 ? 1 : -1;
-    setCamZoom((current) => Math.max(minZoom, Math.min(maxZoom, current + delta)));
+  const handleWheelRef = useRef<(event: WheelEvent) => void>(() => {});
+  handleWheelRef.current = (event: WheelEvent) => {
+    event.preventDefault();
+    const el = stageRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const dx = event.clientX - rect.left - rect.width / 2;
+    const dy = event.clientY - rect.top - rect.height / 2;
+
+    const step = event.deltaY < 0 ? 0.65 : -0.65;
+    const baseTarget = targetCameraRef.current;
+    const nextZoom = Math.max(minZoom, Math.min(maxZoom, baseTarget.zoom + step));
+    if (Math.abs(nextZoom - baseTarget.zoom) < 0.01) return;
+
+    // Anchor zoom smoothly toward the cursor position.
+    const curWorld = lngLatToWorldPx(cameraRef.current.center, cameraRef.current.zoom);
+    const cursorGeo = worldPxToLngLat(curWorld.x + dx, curWorld.y + dy, cameraRef.current.zoom);
+    const cursorAtNext = lngLatToWorldPx(cursorGeo, nextZoom);
+    const nextCenter = worldPxToLngLat(cursorAtNext.x - dx, cursorAtNext.y - dy, nextZoom);
+
+    animateCameraTo(nextCenter, nextZoom, 240);
+  };
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const listener = (event: WheelEvent) => handleWheelRef.current(event);
+    el.addEventListener("wheel", listener, { passive: false });
+    return () => el.removeEventListener("wheel", listener);
+  }, []);
+
+  function handleStepZoom(delta: 1 | -1) {
+    const baseTarget = targetCameraRef.current;
+    const nextZoom = Math.max(
+      minZoom,
+      Math.min(maxZoom, Math.round(baseTarget.zoom) + delta),
+    );
+    animateCameraTo(baseTarget.center, nextZoom, 340);
   }
 
   return (
@@ -485,7 +696,6 @@ function SlippyFallbackMap({
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      onWheel={handleWheel}
       ref={stageRef}
     >
       {/* Interactive canvas element kept for click compatibility */}
@@ -496,35 +706,80 @@ function SlippyFallbackMap({
         width={Math.round(size.width)}
       />
 
-      <div aria-hidden="true" className={`jl-slippy-tiles jl-slippy-tiles--${granularity}`}>
-        {visibleTiles.map((tile) => (
-          <img
-            alt=""
-            className="jl-slippy-tile"
-            decoding="async"
-            draggable={false}
-            key={tile.key}
-            src={tile.url}
-            style={{
-              width: `${tile.size}px`,
-              height: `${tile.size}px`,
-              transform: `translate3d(${Math.round(tile.left)}px, ${Math.round(tile.top)}px, 0)`,
-            }}
-          />
-        ))}
-        {visibleTiles.map((tile) =>
+      {/* Retained backdrop zoom/granularity layer: scales smoothly at 60fps so no blank flash appears */}
+      {backdropLayer && backdropTiles.length > 0 ? (
+        <div
+          aria-hidden="true"
+          className={`jl-slippy-tiles jl-slippy-tiles--backdrop jl-slippy-tiles--${backdropLayer.granularity}`}
+        >
+          {backdropTiles.map((tile) => (
+            <img
+              alt=""
+              className="jl-slippy-tile is-loaded"
+              decoding="async"
+              draggable={false}
+              key={`bg-${tile.key}`}
+              src={tile.url}
+              style={{
+                width: `${tile.size + 0.75}px`,
+                height: `${tile.size + 0.75}px`,
+                transform: `translate3d(${tile.left}px, ${tile.top}px, 0)`,
+              }}
+            />
+          ))}
+        </div>
+      ) : null}
+
+      {/* Active target tile layer: tiles crossfade in smoothly as each finishes loading */}
+      <div
+        aria-hidden="true"
+        className={`jl-slippy-tiles jl-slippy-tiles--active jl-slippy-tiles--${targetLayer.granularity}`}
+      >
+        {targetTiles.map((tile) => {
+          const isLoaded = loadedUrlsRef.current.has(tile.url);
+          return (
+            <img
+              alt=""
+              className={`jl-slippy-tile${isLoaded ? " is-loaded" : ""}`}
+              decoding="async"
+              draggable={false}
+              key={tile.key}
+              onError={() => handleTileLoaded(tile.url)}
+              onLoad={() => handleTileLoaded(tile.url)}
+              ref={(img) => {
+                if (img && img.complete && img.naturalWidth > 0) {
+                  handleTileLoaded(tile.url);
+                }
+              }}
+              src={tile.url}
+              style={{
+                width: `${tile.size + 0.75}px`,
+                height: `${tile.size + 0.75}px`,
+                transform: `translate3d(${tile.left}px, ${tile.top}px, 0)`,
+              }}
+            />
+          );
+        })}
+        {targetTiles.map((tile) =>
           tile.overlayUrl ? (
             <img
               alt=""
-              className="jl-slippy-tile"
+              className={`jl-slippy-tile${loadedUrlsRef.current.has(tile.overlayUrl) ? " is-loaded" : ""}`}
               decoding="async"
               draggable={false}
               key={`${tile.key}-label`}
+              onError={() => handleTileLoaded(tile.overlayUrl!)}
+              onLoad={() => handleTileLoaded(tile.overlayUrl!)}
+              ref={(img) => {
+                if (img && img.complete && img.naturalWidth > 0) {
+                  handleTileLoaded(tile.overlayUrl!);
+                }
+              }}
               src={tile.overlayUrl}
               style={{
-                width: `${tile.size}px`,
-                height: `${tile.size}px`,
-                transform: `translate3d(${Math.round(tile.left)}px, ${Math.round(tile.top)}px, 0)`,
+                width: `${tile.size + 0.75}px`,
+                height: `${tile.size + 0.75}px`,
+                transform: `translate3d(${tile.left}px, ${tile.top}px, 0)`,
               }}
             />
           ) : null,
@@ -548,7 +803,7 @@ function SlippyFallbackMap({
         {markers.map((marker) => {
           const activePoint =
             draggingPinId === marker.id && draggingPinPoint ? draggingPinPoint : marker.point;
-          const world = lngLatToWorldPx(activePoint, intZoom);
+          const world = lngLatToWorldPx(activePoint, camera.zoom);
           const left = world.x - centerWorld.x + size.width / 2;
           const top = world.y - centerWorld.y + size.height / 2;
           const isMe = marker.kind === "me";
@@ -564,6 +819,7 @@ function SlippyFallbackMap({
             ? {
                 onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
                   event.stopPropagation();
+                  cancelAnimation();
                   event.currentTarget.setPointerCapture(event.pointerId);
                   setDraggingPinId(marker.id);
                   setDraggingPinPoint(marker.point);
@@ -625,10 +881,10 @@ function SlippyFallbackMap({
         granularity={granularity}
         onGranularityChange={onGranularityChange}
         onRecenter={() => {
-          setCamCenter(recenterPoint);
+          animateCameraTo(recenterPoint, targetCameraRef.current.zoom, 600);
         }}
-        onZoomIn={() => setCamZoom((z) => Math.min(maxZoom, z + 1))}
-        onZoomOut={() => setCamZoom((z) => Math.max(minZoom, z - 1))}
+        onZoomIn={() => handleStepZoom(1)}
+        onZoomOut={() => handleStepZoom(-1)}
         showGranularityControl={showGranularityControl}
       />
 
@@ -644,7 +900,6 @@ export function JualokalMap({
   maxZoom = 18,
   flyToTarget = null,
   recenterPoint,
-  recenterZoom,
   radiusCircle = null,
   markers,
   onMapClick,
@@ -669,7 +924,6 @@ export function JualokalMap({
   radiusCircleRef.current = radiusCircle;
 
   const effectiveRecenterPoint = recenterPoint ?? center;
-  const effectiveRecenterZoom = recenterZoom ?? zoom;
 
   function handleGranularityChange(next: MapGranularity) {
     setGranularity(next);
@@ -751,10 +1005,14 @@ export function JualokalMap({
           zoom,
           minZoom,
           maxZoom,
+          fadeDuration: 220,
+          maxTileCacheSize: 160,
           dragRotate: false,
           pitchWithRotate: false,
           touchPitch: false,
         });
+        map.scrollZoom.setWheelZoomRate(1 / 260);
+        map.scrollZoom.setZoomRate(1 / 90);
         mapRef.current = map;
 
         map.on("style.load", () => {
@@ -823,11 +1081,15 @@ export function JualokalMap({
     }
   }, [engineMode, granularity, mapReady]);
 
-  // Keep center synced when center prop changes.
+  // Keep center synced smoothly when center prop changes.
   useEffect(() => {
     const map = mapRef.current;
     if (engineMode !== "webgl" || !map || !mapReady) return;
-    map.easeTo({ center: [center.lng, center.lat], duration: 320 });
+    map.easeTo({
+      center: [center.lng, center.lat],
+      duration: prefersReducedMotion() ? 0 : 520,
+      easing: easeOutCubic,
+    });
   }, [engineMode, center.lat, center.lng, mapReady]);
 
   // Smooth flyTo for explicit search or marker selection.
@@ -837,7 +1099,8 @@ export function JualokalMap({
     map.easeTo({
       center: [flyToTarget.point.lng, flyToTarget.point.lat],
       zoom: flyToTarget.zoom ?? map.getZoom(),
-      duration: 420,
+      duration: prefersReducedMotion() ? 0 : 560,
+      easing: easeOutCubic,
     });
   }, [engineMode, flyToTarget?.seq, flyToTarget?.point.lat, flyToTarget?.point.lng, flyToTarget?.zoom, mapReady]);
 
@@ -902,7 +1165,6 @@ export function JualokalMap({
           onMapClick={onMapClick}
           radiusCircle={radiusCircle}
           recenterPoint={effectiveRecenterPoint}
-          recenterZoom={effectiveRecenterZoom}
           showGranularityControl={showGranularityControl}
           zoom={zoom}
         >
@@ -922,11 +1184,22 @@ export function JualokalMap({
         onRecenter={() => {
           mapRef.current?.easeTo({
             center: [effectiveRecenterPoint.lng, effectiveRecenterPoint.lat],
-            duration: 380,
+            duration: prefersReducedMotion() ? 0 : 600,
+            easing: easeOutCubic,
           });
         }}
-        onZoomIn={() => mapRef.current?.zoomIn({ duration: 220 })}
-        onZoomOut={() => mapRef.current?.zoomOut({ duration: 220 })}
+        onZoomIn={() =>
+          mapRef.current?.zoomIn({
+            duration: prefersReducedMotion() ? 0 : 360,
+            easing: easeOutCubic,
+          })
+        }
+        onZoomOut={() =>
+          mapRef.current?.zoomOut({
+            duration: prefersReducedMotion() ? 0 : 360,
+            easing: easeOutCubic,
+          })
+        }
         showGranularityControl={showGranularityControl}
       />
 
