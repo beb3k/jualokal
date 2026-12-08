@@ -2,6 +2,7 @@ import { MessagesLink } from "./messages-link";
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -595,6 +596,9 @@ export function BuyerWorkspace({
                                     </span>
                                   </div>
                                 </div>
+                                <span aria-hidden="true" className="buyer-overlay-row-cue">
+                                  <ArrowRight className="size-3.5" />
+                                </span>
                               </button>
                             </li>
                           ))}
@@ -637,7 +641,7 @@ export function BuyerWorkspace({
                       <div className="buyer-detail-seller-box">
                         <div>
                           <p className="eyebrow">Seller profile</p>
-                          <h1 style={{ margin: "4px 0 0", fontSize: "1.25rem" }}>
+                          <h1 className="buyer-overlay-seller-title">
                             {selectedSellerGroup.sellerPublicIdentity}
                           </h1>
                           <p className="seller-helper-text" style={{ marginTop: 4 }}>
@@ -683,6 +687,9 @@ export function BuyerWorkspace({
                                 </p>
                                 <p className="seller-listing-desc">{item.description}</p>
                               </div>
+                              <span aria-hidden="true" className="buyer-overlay-row-cue">
+                                <ArrowRight className="size-3.5" />
+                              </span>
                             </button>
                           </li>
                         ))}

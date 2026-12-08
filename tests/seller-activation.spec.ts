@@ -263,21 +263,24 @@ test("Basic Member completes Seller Activation with private Home Anchor and payo
   await completeBtn.click();
 
   // Basic Member enters Seller Workspace immediately without manual approval or verification.
-  await expect(page.getByRole("heading", { name: "Set your Home Anchor" })).toBeVisible({
+  await expect(page.getByRole("navigation", { name: "Seller workspace panels" })).toBeVisible({
     timeout: 15_000,
   });
 
+  await page.getByRole("button", { name: "Home Anchor" }).click();
+  await expect(page.getByRole("heading", { name: "Set your Home Anchor" })).toBeVisible();
   const anchorSection = page.getByRole("region", { name: "Home Anchor", exact: true });
   await expect(anchorSection.getByLabel(/Location label \/ address/i)).toHaveValue(
     "Jl. Dipatiukur No. 12, Coblong, Bandung",
   );
 
+  await page.getByRole("button", { name: "Payout Destination" }).click();
   const payoutSection = page.getByRole("region", { name: "Payout Destination" });
   await expect(payoutSection).toContainText("BCA · •••• 7890 · Rani Wijaya");
   await expect(page.locator("body")).not.toContainText("1234567890");
 
-  const quotaSection = page.getByRole("region", { name: "Member Tier and Listing Quota" });
-  await expect(quotaSection).toContainText("Basic Member · 0/2 listings");
+  await page.getByRole("button", { name: /My Listings/ }).click();
+  await expect(page.getByRole("region", { name: "My Listings" })).toContainText("0/2 active");
 
   // Persists across full page reload.
   await page.reload();
@@ -285,12 +288,20 @@ test("Basic Member completes Seller Activation with private Home Anchor and payo
   if (await openSellerBtn.isVisible({ timeout: 2_000 }).catch(() => false)) {
     await openSellerBtn.click();
   }
-  await expect(page.getByRole("heading", { name: "Set your Home Anchor" })).toBeVisible({
+  await expect(page.getByRole("navigation", { name: "Seller workspace panels" })).toBeVisible({
     timeout: 15_000,
   });
+  await expect(async () => {
+    const heading = page.getByRole("heading", { name: "Set your Home Anchor" });
+    if (!(await heading.isVisible())) {
+      await page.getByRole("button", { name: "Home Anchor" }).click();
+    }
+    await expect(heading).toBeVisible({ timeout: 1_500 });
+  }).toPass();
   await expect(
     page.getByRole("region", { name: "Home Anchor", exact: true }).getByLabel(/Location label \/ address/i),
   ).toHaveValue("Jl. Dipatiukur No. 12, Coblong, Bandung");
+  await page.getByRole("button", { name: "Payout Destination" }).click();
   await expect(page.getByRole("region", { name: "Payout Destination" })).toContainText(
     "BCA · •••• 7890 · Rani Wijaya",
   );
@@ -448,11 +459,13 @@ test("active paid order blocks Home Anchor updates while allowing payout updates
 
   await signInOnPage(page, sellerEmail);
   await page.getByRole("button", { name: "Open Seller workspace" }).click();
-  await expect(page.getByRole("heading", { name: "Set your Home Anchor" })).toBeVisible({
+  await expect(page.getByRole("navigation", { name: "Seller workspace panels" })).toBeVisible({
     timeout: 15_000,
   });
 
   // 1. Active paid order shows lock notice and blocks Home Anchor save on the server.
+  await page.getByRole("button", { name: "Home Anchor" }).click();
+  await expect(page.getByRole("heading", { name: "Set your Home Anchor" })).toBeVisible();
   const anchorSection = page.getByRole("region", { name: "Home Anchor", exact: true });
   await expect(anchorSection).toContainText(
     "Home Anchor is locked while you have 1 active paid order",
@@ -478,6 +491,7 @@ test("active paid order blocks Home Anchor updates while allowing payout updates
   );
 
   // 2. While active paid order is STILL open, payout destination update succeeds immediately.
+  await page.getByRole("button", { name: "Payout Destination" }).click();
   const payoutSection = page.getByRole("region", { name: "Payout Destination" });
   await payoutSection.getByLabel("Bank or e-wallet").fill("GoPay");
   await payoutSection.getByLabel("Account or e-wallet number").fill("081234569876");
@@ -492,10 +506,20 @@ test("active paid order blocks Home Anchor updates while allowing payout updates
   // 3. Complete the order -> Home Anchor update now succeeds.
   await seedOrder(request, orderId, seller.memberId, buyer.memberId, "completed");
   await page.reload();
-  await page.getByRole("button", { name: "Open Seller workspace" }).click();
-  await expect(page.getByRole("heading", { name: "Set your Home Anchor" })).toBeVisible({
+  const reopenSellerBtn = page.getByRole("button", { name: "Open Seller workspace" });
+  if (await reopenSellerBtn.isVisible({ timeout: 2_000 }).catch(() => false)) {
+    await reopenSellerBtn.click();
+  }
+  await expect(page.getByRole("navigation", { name: "Seller workspace panels" })).toBeVisible({
     timeout: 15_000,
   });
+  await expect(async () => {
+    const heading = page.getByRole("heading", { name: "Set your Home Anchor" });
+    if (!(await heading.isVisible())) {
+      await page.getByRole("button", { name: "Home Anchor" }).click();
+    }
+    await expect(heading).toBeVisible({ timeout: 1_500 });
+  }).toPass();
 
   const unlockedAnchorSection = page.getByRole("region", { name: "Home Anchor", exact: true });
   await expect(unlockedAnchorSection).not.toContainText("Home Anchor is locked");
@@ -506,6 +530,7 @@ test("active paid order blocks Home Anchor updates while allowing payout updates
   await expect(unlockedAnchorSection).toContainText("Home Anchor saved");
 
   // Updated payout destination also persisted across reload.
+  await page.getByRole("button", { name: "Payout Destination" }).click();
   await expect(page.getByRole("region", { name: "Payout Destination" })).toContainText(
     "GoPay · •••• 9876 · Rani W",
   );

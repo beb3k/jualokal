@@ -64,6 +64,9 @@ test("seller previews clean photos, selects a cover, removes a photo and publish
   await signIn(context);
   await page.goto("/dashboard?mode=sell");
   await expect(async () => {
+    if (!(await page.getByRole("region", { name: "My Listings" }).isVisible())) {
+      await page.getByRole("button", { name: /My Listings/ }).click();
+    }
     const open = page.getByRole("button", { name: "Create listing" });
     if (await open.isVisible()) await open.click();
     await expect(page.getByLabel("Add photos")).toBeVisible({ timeout: 1000 });
@@ -128,6 +131,12 @@ test("seller previews clean photos, selects a cover, removes a photo and publish
   await save.click();
   await expect(page.getByRole("img", { name: `Photo of ${title}` })).toHaveAttribute("src", third);
   await page.reload();
+  await expect(async () => {
+    if (!(await page.getByRole("region", { name: "My Listings" }).isVisible())) {
+      await page.getByRole("button", { name: /My Listings/ }).click();
+    }
+    await expect(page.getByRole("img", { name: `Photo of ${title}` })).toBeVisible({ timeout: 1000 });
+  }).toPass();
   await expect(page.getByRole("img", { name: `Photo of ${title}` })).toHaveAttribute("src", third);
   await expect(page.getByRole("img", { name: `Photo of ${title}` })).toHaveJSProperty("naturalWidth", 1600);
   expect((await page.request.delete(third)).status()).toBe(409);

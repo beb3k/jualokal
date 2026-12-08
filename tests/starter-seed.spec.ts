@@ -179,21 +179,24 @@ test("all four seeded starter accounts sign in via /login into their exact tier,
     "10 active listings",
   );
   await page.getByRole("button", { name: "Open Seller workspace" }).click();
-  await expect(page.getByRole("heading", { name: "Set your Home Anchor" })).toBeVisible({
+  await expect(page.getByRole("navigation", { name: "Seller workspace panels" })).toBeVisible({
     timeout: 15_000,
   });
+  await page.getByRole("button", { name: "Home Anchor" }).click();
+  await expect(page.getByRole("heading", { name: "Set your Home Anchor" })).toBeVisible();
   await expect(
     page
       .getByRole("region", { name: "Home Anchor", exact: true })
       .getByLabel(/Location label \/ address/i),
   ).toHaveValue("Fictional Sample Street No. 10, Example District");
+  await page.getByRole("button", { name: "Payout Destination" }).click();
   await expect(page.getByRole("region", { name: "Payout Destination" })).toContainText(
     "BCA · •••• 4242 · Dimas R (Local Test)",
   );
   await expect(page.locator("body")).not.toContainText("0000004242");
-  await expect(
-    page.getByRole("region", { name: "Member Tier and Listing Quota" }),
-  ).toContainText("Trusted Member · 0/10 listings");
+  await page.getByRole("button", { name: /My Listings/ }).click();
+  await expect(page.getByRole("region", { name: "My Listings" })).toContainText("0/10 active");
+  await page.getByRole("button", { name: "Close My Listings panel" }).click();
   await signOutStarter(page);
 
   // 4. Admin

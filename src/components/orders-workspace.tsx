@@ -2150,7 +2150,9 @@ export function OrdersWorkspace({
                   role="tab"
                   type="button"
                 >
-                  All ({orders.length})
+                  <span aria-hidden="true" className="jl-woodbu-dot" />
+                  <span className="jl-woodbu-link-text">All</span>
+                  <span className="orders-filter-count">{orders.length}</span>
                 </button>
                 <button
                   aria-selected={roleFilter === "seller"}
@@ -2161,7 +2163,8 @@ export function OrdersWorkspace({
                   role="tab"
                   type="button"
                 >
-                  Incoming Orders
+                  <span aria-hidden="true" className="jl-woodbu-dot" />
+                  <span className="jl-woodbu-link-text">Incoming Orders</span>
                   {incomingSellerCount > 0 ? (
                     <span className="buyer-order-badge">{incomingSellerCount}</span>
                   ) : null}
@@ -2175,18 +2178,19 @@ export function OrdersWorkspace({
                   role="tab"
                   type="button"
                 >
-                  My Purchases
+                  <span aria-hidden="true" className="jl-woodbu-dot" />
+                  <span className="jl-woodbu-link-text">My Purchases</span>
                 </button>
               </div>
               <button
-                className="seller-copy-btn"
+                className="orders-toolbar-pill"
                 onClick={() => void handleToggleSnapHistory()}
                 type="button"
               >
                 {showSnapHistory ? "Tutup Riwayat Snap" : "Riwayat Snap"}
               </button>
               <button
-                className="seller-copy-btn"
+                className="orders-toolbar-pill"
                 disabled={refreshing}
                 onClick={() => void handleRefreshOrders()}
                 type="button"
@@ -2198,7 +2202,10 @@ export function OrdersWorkspace({
           </div>
 
           {showSnapHistory ? (
-            <section aria-label="Midtrans Snap Settlement History" className="seller-panel-card">
+            <section
+              aria-label="Midtrans Snap Settlement History"
+              className="seller-panel-card orders-snap-panel"
+            >
               <div className="seller-field-header">
                 <div>
                   <p className="eyebrow">Midtrans Snap Sandbox</p>
@@ -2258,13 +2265,14 @@ export function OrdersWorkspace({
           ) : null}
 
           {filteredOrders.length === 0 ? (
-            <section className="seller-panel-card">
+            <section className="orders-editorial-sheet orders-editorial-sheet--empty">
               <div className="seller-empty-listings">
                 <p>No orders in this tab yet.</p>
               </div>
             </section>
           ) : (
-            <ul className="orders-cards-list">
+            <section aria-label="Orders list" className="orders-editorial-sheet">
+              <ul className="orders-cards-list">
               {filteredOrders.map((order) => (
                 <li className="seller-panel-card order-full-card" key={order.id}>
                   <div className="order-card-top">
@@ -4047,7 +4055,8 @@ export function OrdersWorkspace({
                   <ChatPanel target={{ kind: "order", id: order.id }} label="Order chat" />
                 </li>
               ))}
-            </ul>
+              </ul>
+            </section>
           )}
         </main>
       )}

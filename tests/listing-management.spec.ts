@@ -215,6 +215,10 @@ test("seller edits an older listing, keeps its original cover and publication ti
   await page.goto("/dashboard?mode=sell");
   const card = page.locator(".seller-listing-card").filter({ hasText: title });
   await expect(async () => {
+    if (!(await page.getByRole("region", { name: "My Listings" }).isVisible())) {
+      await page.getByRole("button", { name: /My Listings/ }).click();
+    }
+    await expect(card).toBeVisible({ timeout: 1200 });
     await card.getByRole("button", { name: "Edit" }).click();
     await expect(page.getByLabel("Condition disclosure")).toBeVisible({ timeout: 1200 });
   }).toPass();
@@ -242,7 +246,12 @@ test("seller edits an older listing, keeps its original cover and publication ti
   await card.getByRole("button", { name: "Delete" }).click();
   await expect(card).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "My Listings" })).toBeVisible();
+  await expect(async () => {
+    if (!(await page.getByRole("heading", { name: "My Listings" }).isVisible())) {
+      await page.getByRole("button", { name: /My Listings/ }).click();
+    }
+    await expect(page.getByRole("heading", { name: "My Listings" })).toBeVisible({ timeout: 1200 });
+  }).toPass();
   await expect(card).toHaveCount(0);
 });
 
