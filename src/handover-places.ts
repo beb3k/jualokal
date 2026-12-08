@@ -124,9 +124,25 @@ function extractElementPoint(element: OverpassElement): MapPoint | null {
     return null;
   }
 
+  return { lat: rawLat, lng: rawLng };
+}
+
+export function isPublicHandoverDistance(distanceKm: number, radiusKm = COD_HANDOVER_MAX_RADIUS_KM) {
+  return distanceKm > 0 && distanceKm <= radiusKm;
+}
+
+// Send a coarse search area to the provider. Apply the exact private radius locally.
+export function publicPlaceSearchBounds(homeAnchor: MapPoint, radiusKm = COD_HANDOVER_MAX_RADIUS_KM) {
+  const deltaLat = radiusKm / 110;
+  const outerLatitude = Math.min(90, Math.abs(homeAnchor.lat) + deltaLat);
+  const deltaLng = deltaLat / Math.cos((outerLatitude * Math.PI) / 180);
+  const lower = (value: number, min: number) => Math.max(min, Math.floor(value * 100) / 100);
+  const upper = (value: number, max: number) => Math.min(max, Math.ceil(value * 100) / 100);
   return {
-    lat: Number(rawLat.toFixed(6)),
-    lng: Number(rawLng.toFixed(6)),
+    south: lower(homeAnchor.lat - deltaLat, -90),
+    north: upper(homeAnchor.lat + deltaLat, 90),
+    west: lower(homeAnchor.lng - deltaLng, -180),
+    east: upper(homeAnchor.lng + deltaLng, 180),
   };
 }
 
@@ -134,15 +150,7 @@ export function buildOverpassPublicPlacesQuery(
   homeAnchor: MapPoint,
   radiusKm = COD_HANDOVER_MAX_RADIUS_KM,
 ): string {
-  const safeRadiusKm = Math.max(0.1, radiusKm);
-  const deltaLat = safeRadiusKm / 111.32;
-  const cosLat = Math.max(0.01, Math.cos((homeAnchor.lat * Math.PI) / 180));
-  const deltaLng = safeRadiusKm / (111.32 * cosLat);
-
-  const south = Math.max(-90, homeAnchor.lat - deltaLat).toFixed(5);
-  const north = Math.min(90, homeAnchor.lat + deltaLat).toFixed(5);
-  const west = Math.max(-180, homeAnchor.lng - deltaLng).toFixed(5);
-  const east = Math.min(180, homeAnchor.lng + deltaLng).toFixed(5);
+  const { south, north, west, east } = publicPlaceSearchBounds(homeAnchor, radiusKm);
 
   return [
     `[out:json][timeout:12][bbox:${south},${west},${north},${east}];`,
@@ -153,7 +161,7 @@ export function buildOverpassPublicPlacesQuery(
     '  nw["public_transport"="station"]["name"];',
     '  nw["railway"="station"]["name"];',
     ");",
-    "out center qt 60;",
+    "out center qt;",
   ].join("\n");
 }
 
@@ -194,7 +202,7 @@ export function parseOverpassPublicPlaces(
     if (!point) continue;
 
     const distanceKm = haversineDistanceKm(homeAnchor, point);
-    if (!Number.isFinite(distanceKm) || distanceKm > maxRadiusKm) continue;
+    if (!isPublicHandoverDistance(distanceKm, maxRadiusKm)) continue;
 
     const osmType = typeof element.type === "string" ? element.type : "node";
     const osmId =

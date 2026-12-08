@@ -10,6 +10,7 @@ import {
   demoSellers,
   type DemoListingSeed,
 } from "./demo-data";
+import { RupiahPriceInput } from "./components/ui/rupiah-price-input";
 import DiscoveryMap, {
   type DiscoveryMapHandle,
   type DiscoverySellerGroupMarker,
@@ -3613,12 +3614,9 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
             </label>
             <label>
               Fixed rupiah price
-              <input
-                inputMode="numeric"
-                min="1"
-                onChange={(event) => setPrice(event.target.value)}
-                type="number"
-                value={price}
+              <RupiahPriceInput
+                digits={price}
+                onDigitsChange={setPrice}
               />
             </label>
             <label>

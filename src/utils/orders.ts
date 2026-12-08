@@ -78,7 +78,7 @@ import {
   MAX_HANDOVER_MEETINGS,
   type AdminDisputeCaseSummary,
 } from "@/handover-resolution";
-import type { HandoverPointSource } from "@/handover-places";
+import { isPublicHandoverDistance, type HandoverPointSource } from "@/handover-places";
 import {
   HANDOVER_AGREEMENT_DEADLINE_MS,
   HANDOVER_COMPLETION_ALLOWANCE_MS,
@@ -486,7 +486,10 @@ export const proposeHandoverSchedule = createServerFn({ method: "POST" })
 
           if (pointKind === "public") {
             const distanceKm = haversineDistanceKm(homeAnchor, effectivePoint);
-            if (distanceKm > COD_HANDOVER_MAX_RADIUS_KM) {
+            if (distanceKm === 0) {
+              throw new Error("Choose a public Handover Point separate from your private Home Anchor.");
+            }
+            if (!isPublicHandoverDistance(distanceKm)) {
               throw new Error(
                 `Handover Point is ${formatDistanceKm(distanceKm)} from your Home Anchor (maximum ${COD_HANDOVER_MAX_RADIUS_KM} km).`,
               );

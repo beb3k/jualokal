@@ -595,7 +595,7 @@ export function worldPxToLngLat(x: number, y: number, zoom: number): MapPoint {
   const n = Math.PI - (2 * Math.PI * y) / scale;
   const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
   return {
-    lat: Number(Math.max(-85.05112878, Math.min(85.05112878, lat)).toFixed(6)),
-    lng: Number((((lng + 540) % 360) - 180).toFixed(6)),
+    lat: Math.max(-85.05112878, Math.min(85.05112878, lat)),
+    lng: ((lng + 540) % 360) - 180,
   };
 }

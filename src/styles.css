@@ -12375,8 +12375,21 @@ textarea:focus-visible,
   transform: scale(0.95);
 }
 
+/* Both map engines position the bottom center of the marker at its coordinate. */
+.handover-map-stage .jl-pin {
+  position: absolute;
+}
+
+.handover-map-stage .jl-pin-shadow {
+  position: absolute;
+  top: 100%;
+  margin: 0;
+  pointer-events: none;
+}
+
 /* Nearby Public Handover Place Pin */
 .jl-pin--public-place {
+  gap: 0;
   padding: 0;
   border: 0;
   background: transparent;
@@ -12414,7 +12427,9 @@ textarea:focus-visible,
 }
 
 .jl-pin-place-label {
-  margin-top: 3px;
+  position: absolute;
+  bottom: calc(100% + 3px);
+  width: max-content;
   max-width: 165px;
   overflow: hidden;
   text-overflow: ellipsis;

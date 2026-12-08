@@ -1,22 +1,31 @@
 import { MapPin, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { COD_HANDOVER_MAX_RADIUS_KM, formatDistanceKm } from "@/buyer-domain";
+import { COD_HANDOVER_MAX_RADIUS_KM, formatDistanceKm, haversineDistanceKm } from "@/buyer-domain";
 import { JualokalMap, type JualokalMapMarker } from "@/components/jualokal-map";
-import type { PublicHandoverPlace } from "@/handover-places";
+import { isPublicHandoverDistance, publicPlaceSearchBounds, type PublicHandoverPlace } from "@/handover-places";
 import type { MapPoint } from "@/map-points";
+import { isValidMapPoint } from "@/seller-domain";
 
 type SearchResult = { id: string; label: string; point: MapPoint };
 
 const SEARCH_DEBOUNCE_MS = 600;
 const SEARCH_TIMEOUT_MS = 6_000;
 
-async function searchNominatim(query: string, signal: AbortSignal): Promise<SearchResult[]> {
+function readCoordinate(value: unknown): number {
+  if (typeof value === "number") return value;
+  return typeof value === "string" && value.trim() ? Number(value) : NaN;
+}
+
+async function searchNominatim(query: string, anchor: MapPoint, signal: AbortSignal): Promise<SearchResult[]> {
   const url = new URL("https://nominatim.openstreetmap.org/search");
   url.searchParams.set("format", "jsonv2");
   url.searchParams.set("countrycodes", "id");
   url.searchParams.set("limit", "6");
   url.searchParams.set("accept-language", "en,id");
+  const { west, north, east, south } = publicPlaceSearchBounds(anchor);
+  url.searchParams.set("viewbox", [west, north, east, south].join(","));
+  url.searchParams.set("bounded", "1");
   url.searchParams.set("q", query);
 
   const response = await fetch(url.toString(), {
@@ -31,15 +40,13 @@ async function searchNominatim(query: string, signal: AbortSignal): Promise<Sear
   for (const entry of payload) {
     if (typeof entry !== "object" || entry === null) continue;
     const row = entry as Record<string, unknown>;
-    const lat = Number(row.lat);
-    const lng = Number(row.lon);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng) || typeof row.display_name !== "string") {
-      continue;
-    }
+    const point = { lat: readCoordinate(row.lat), lng: readCoordinate(row.lon) };
+    if (!isValidMapPoint(point) || typeof row.display_name !== "string") continue;
+    if (!isPublicHandoverDistance(haversineDistanceKm(anchor, point))) continue;
     results.push({
-      id: String(row.place_id ?? `${lat},${lng}`),
+      id: String(row.place_id ?? `${point.lat},${point.lng}`),
       label: row.display_name,
-      point: { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) },
+      point,
     });
   }
   return results;
@@ -92,7 +99,7 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
   const skipNextSearchRef = useRef(false);
 
   useEffect(() => {
-    if (!isPicker) return;
+    if (!homeAnchor) return;
     if (skipNextSearchRef.current) {
       skipNextSearchRef.current = false;
       return;
@@ -106,6 +113,8 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
       return;
     }
 
+    setSearchResults([]);
+    setSearchError(null);
     const debounce = window.setTimeout(async () => {
       searchAbortRef.current?.abort();
       const controller = new AbortController();
@@ -114,12 +123,12 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
       setSearching(true);
       setSearchError(null);
       try {
-        const results = await searchNominatim(query, controller.signal);
+        const results = await searchNominatim(query, homeAnchor, controller.signal);
         if (searchAbortRef.current !== controller) return;
         setSearchResults(results);
         setResultsOpen(true);
         if (results.length === 0) {
-          setSearchError("No places found. Try a different search term or click on the map.");
+          setSearchError("No places found within 2 km. Try another name or click inside the zone.");
         }
       } catch {
         if (searchAbortRef.current !== controller) return;
@@ -132,10 +141,12 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
       }
     }, SEARCH_DEBOUNCE_MS);
 
-    return () => window.clearTimeout(debounce);
-  }, [isPicker, searchQuery]);
-
-  useEffect(() => () => searchAbortRef.current?.abort(), []);
+    return () => {
+      window.clearTimeout(debounce);
+      searchAbortRef.current?.abort();
+      searchAbortRef.current = null;
+    };
+  }, [homeAnchor, searchQuery]);
 
   useEffect(() => {
     if (!isPicker || !selectedPlaceId) return;
@@ -202,7 +213,7 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
   }, [handoverPoint, homeAnchor, isPicker, outOfBounds, publicPlaces, selectedPlaceId]);
 
   function selectSearchResult(result: SearchResult) {
-    if (!isPicker) return;
+    if (!isPicker || !isPublicHandoverDistance(haversineDistanceKm(props.homeAnchor, result.point))) return;
     skipNextSearchRef.current = true;
     setSearchQuery(result.label);
     setSearchResults([]);

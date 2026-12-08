@@ -69,6 +69,7 @@ const RADIUS_SOURCE_ID = "jl-map-radius-source";
 const RADIUS_FILL_ID = "jl-map-radius-fill";
 const RADIUS_LINE_ID = "jl-map-radius-line";
 const TILE_SIZE = 256;
+const RADIUS_RING_SEGMENTS = 720;
 
 const GRANULARITY_OPTIONS: readonly { id: MapGranularity; label: string }[] = [
   { id: "minimal", label: "Minimal" },
@@ -94,7 +95,7 @@ function prefersReducedMotion(): boolean {
 
 function buildRadiusGeoJson(circle: JualokalRadiusCircle | null): FeatureCollection {
   if (!circle) return { type: "FeatureCollection", features: [] };
-  const ring = circleRing(circle.center, circle.radiusKm, 96).map(
+  const ring = circleRing(circle.center, circle.radiusKm, RADIUS_RING_SEGMENTS).map(
     (pt) => [pt.lng, pt.lat] as [number, number],
   );
   return {
@@ -649,17 +650,21 @@ function SlippyFallbackMap({
     targetTiles,
   ]);
 
+  const radiusRing = useMemo(
+    () => radiusCircle ? circleRing(radiusCircle.center, radiusCircle.radiusKm, RADIUS_RING_SEGMENTS) : [],
+    [radiusCircle],
+  );
   const radiusPolygonPoints = useMemo(() => {
-    if (!radiusCircle) return null;
+    if (radiusRing.length === 0) return null;
     const halfW = size.width / 2;
     const halfH = size.height / 2;
-    return circleRing(radiusCircle.center, radiusCircle.radiusKm, 72)
+    return radiusRing
       .map((pt) => {
         const w = lngLatToWorldPx(pt, camera.zoom);
         return `${(w.x - centerWorld.x + halfW).toFixed(1)},${(w.y - centerWorld.y + halfH).toFixed(1)}`;
       })
       .join(" ");
-  }, [camera.zoom, centerWorld.x, centerWorld.y, radiusCircle, size.height, size.width]);
+  }, [camera.zoom, centerWorld.x, centerWorld.y, radiusRing, size.height, size.width]);
 
   function clientToLngLat(clientX: number, clientY: number): MapPoint | null {
     const el = stageRef.current;
@@ -674,7 +679,7 @@ function SlippyFallbackMap({
     if (event.button !== 0) return;
     if (
       (event.target as HTMLElement).closest(
-        "button, input, a, .jl-map-granularity, .jl-map-controls-br, .seller-map-overlay-top, .jl-map-location-prompt",
+        "button, input, a, .jl-pin--home-anchor, .jl-map-granularity, .jl-map-controls-br, .seller-map-overlay-top, .jl-map-location-prompt",
       )
     ) {
       return;
@@ -1026,6 +1031,7 @@ export function JualokalMap({
       instance.addSource(RADIUS_SOURCE_ID, {
         type: "geojson",
         data: geojson,
+        tolerance: 0,
       });
       instance.addLayer({
         id: RADIUS_FILL_ID,
@@ -1105,9 +1111,11 @@ export function JualokalMap({
         });
 
         map.on("click", (event) => {
+          const target = event.originalEvent.target;
+          if (target instanceof Element && target.closest(".jl-pin--home-anchor")) return;
           onMapClickRef.current?.({
-            lat: Number(event.lngLat.lat.toFixed(6)),
-            lng: Number(event.lngLat.lng.toFixed(6)),
+            lat: event.lngLat.lat,
+            lng: event.lngLat.wrap().lng,
           });
         });
 
@@ -1222,8 +1230,8 @@ export function JualokalMap({
           el.classList.remove("is-dragging");
           const pos = marker.getLngLat();
           item.onDragEnd?.({
-            lat: Number(pos.lat.toFixed(6)),
-            lng: Number(pos.lng.toFixed(6)),
+            lat: pos.lat,
+            lng: pos.wrap().lng,
           });
         });
       }

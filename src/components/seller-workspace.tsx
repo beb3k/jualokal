@@ -9,6 +9,7 @@ import { SellerAnchorMap } from "@/components/seller-anchor-map";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { RupiahPriceInput } from "@/components/ui/rupiah-price-input";
 import { Label } from "@/components/ui/label";
 import { formatRupiah } from "@/format";
 import { MAX_PHOTOS } from "@/photo-domain";
@@ -831,16 +832,14 @@ export function SellerWorkspace({
 
                 <div className="seller-field-group">
                   <Label htmlFor="listing-price">Price (Rp)</Label>
-                  <Input
+                  <RupiahPriceInput
                     id="listing-price"
-                    inputMode="numeric"
-                    min={1000}
-                    onChange={(event) => setPriceInput(event.target.value)}
-                    placeholder="e.g. 150000"
+                    onDigitsChange={setPriceInput}
+                    pattern={String.raw`[1-9][0-9]{0,2}(\.[0-9]{3})+`}
+                    placeholder="e.g. 150.000"
                     required
-                    step={1}
-                    type="number"
-                    value={priceInput}
+                    title="Enter at least Rp 1.000."
+                    digits={priceInput}
                   />
                 </div>
 

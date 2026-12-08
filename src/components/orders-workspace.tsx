@@ -69,6 +69,7 @@ import { Label } from "@/components/ui/label";
 import { formatRupiah } from "@/format";
 import {
   fetchNearbyPublicPlaces,
+  isPublicHandoverDistance,
   HANDOVER_PLACES_TIMEOUT_MS,
   type HandoverPointSource,
   type PublicHandoverPlace,
@@ -238,11 +239,11 @@ export function OrdersWorkspace({
 
   // Seller Handover Point picker state
   const [acceptingOrderId, setAcceptingOrderId] = useState<string | null>(null);
-  const [codPoint, setCodPoint] = useState<MapPoint | null>(null);
+  const [customPoint, setCustomPoint] = useState<MapPoint | null>(null);
   const [pinSource, setPinSource] = useState<HandoverPointSource>("osm_directory");
   const [customPickerOpen, setCustomPickerOpen] = useState(false);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
-  const [publicPlaces, setPublicPlaces] = useState<PublicHandoverPlace[]>([]);
+  const [directory, setDirectory] = useState<{ anchor: MapPoint; places: PublicHandoverPlace[] } | null>(null);
   const [placesStatus, setPlacesStatus] = useState<PlacesLookupStatus>("idle");
   const [placesNotice, setPlacesNotice] = useState<string | null>(null);
 
@@ -363,6 +364,17 @@ export function OrdersWorkspace({
         order.status === "disputed"),
   ).length;
 
+  const publicPlaces =
+    directory &&
+    directory.anchor.lat === seller.homeAnchor?.lat &&
+    directory.anchor.lng === seller.homeAnchor.lng
+      ? directory.places
+      : [];
+  const selectedPlace =
+    selectedPlaceId !== null
+      ? publicPlaces.find((place) => place.id === selectedPlaceId) ?? null
+      : null;
+  const codPoint = pinSource === "osm_directory" ? selectedPlace?.point ?? null : customPoint;
   const isFrontGateSelected = pinSource === "front_gate" && frontGateOptIn;
   const effectiveMapPoint = isFrontGateSelected ? seller.homeAnchor : codPoint;
   const codDistanceKm =
@@ -373,6 +385,11 @@ export function OrdersWorkspace({
     !isFrontGateSelected &&
     codDistanceKm !== null &&
     codDistanceKm > COD_HANDOVER_MAX_RADIUS_KM;
+
+  const publicCoordinates =
+    !isFrontGateSelected && codPoint && codDistanceKm !== null && isPublicHandoverDistance(codDistanceKm)
+      ? `${codPoint.lat}, ${codPoint.lng}`
+      : null;
 
   const proposalHasEveningWindow = proposedWindows.some((win) =>
     windowRequiresWellLitPublicPoint({
@@ -395,7 +412,7 @@ export function OrdersWorkspace({
       if (placesAbortRef.current !== controller) return;
 
       if (places.length === 0) {
-        setPublicPlaces([]);
+        setDirectory(null);
         setPlacesStatus("empty");
         setPlacesNotice(
           `No OpenStreetMap public places were found within ${COD_HANDOVER_MAX_RADIUS_KM} km. Drop a custom public pin with a required landmark, or retry the lookup.`,
@@ -404,13 +421,13 @@ export function OrdersWorkspace({
         setPinSource("custom_pin");
         setSelectedPlaceId(null);
       } else {
-        setPublicPlaces(places);
+        setDirectory({ anchor, places });
         setPlacesStatus("success");
         setPlacesNotice(null);
       }
     } catch {
       if (placesAbortRef.current !== controller) return;
-      setPublicPlaces([]);
+      setDirectory(null);
       setPlacesStatus("error");
       setPlacesNotice(
         "Could not load nearby OpenStreetMap public places. Drop a custom public pin with a required landmark, or retry the lookup.",
@@ -494,11 +511,12 @@ export function OrdersWorkspace({
     geocodeAbortRef.current?.abort();
     placesAbortRef.current?.abort();
     setAcceptingOrderId(order.id);
-    setCodPoint(null);
+    setCopiedId(null);
+    setCustomPoint(null);
     setPinSource("osm_directory");
     setCustomPickerOpen(false);
     setSelectedPlaceId(null);
-    setPublicPlaces([]);
+    setDirectory(null);
     setPlacesStatus("idle");
     setPlacesNotice(null);
     setCodAddress("");
@@ -526,13 +544,14 @@ export function OrdersWorkspace({
     setPinSource("osm_directory");
     setFrontGateOptIn(false);
     setCustomPickerOpen(false);
-    setCodPoint(place.point);
+    setCustomPoint(null);
     setCodAddress(place.address);
     setGeocodeFallbackNotice(null);
     setAcceptError(null);
   }
 
   function handleOpenCustomPicker() {
+    if (pinSource === "osm_directory") setCodAddress("");
     setCustomPickerOpen(true);
     setPinSource("custom_pin");
     setFrontGateOptIn(false);
@@ -591,7 +610,18 @@ export function OrdersWorkspace({
     setFrontGateOptIn(false);
     setCustomPickerOpen(true);
     setSelectedPlaceId(null);
-    setCodPoint(point);
+    if (!seller.homeAnchor || !isPublicHandoverDistance(haversineDistanceKm(seller.homeAnchor, point))) {
+      geocodeAbortRef.current?.abort();
+      geocodeAbortRef.current = null;
+      setGeocoding(false);
+      setCustomPoint(null);
+      setCodAddress("");
+      setGeocodeFallbackNotice(null);
+      setAcceptError("Choose a public point within 2 km and separate from your private Home Anchor.");
+      return;
+    }
+    setCustomPoint(point);
+    setCodAddress("");
     setAcceptError(null);
     setGeocodeFallbackNotice(null);
 
@@ -627,6 +657,7 @@ export function OrdersWorkspace({
   }
 
   function handleCodSearchSelect(point: MapPoint, resolvedAddress: string) {
+    if (!seller.homeAnchor || !isPublicHandoverDistance(haversineDistanceKm(seller.homeAnchor, point))) return;
     geocodeAbortRef.current?.abort();
     geocodeAbortRef.current = null;
     setGeocoding(false);
@@ -634,7 +665,7 @@ export function OrdersWorkspace({
     setFrontGateOptIn(false);
     setCustomPickerOpen(true);
     setSelectedPlaceId(null);
-    setCodPoint(point);
+    setCustomPoint(point);
     setCodAddress(resolvedAddress);
     setGeocodeFallbackNotice(null);
     setAcceptError(null);
@@ -692,7 +723,7 @@ export function OrdersWorkspace({
         return;
       }
     } else {
-      if (!codPoint) {
+      if (!codPoint || codDistanceKm === 0) {
         setAcceptError("Select a nearby public place or drop a custom public pin first.");
         return;
       }
@@ -1538,11 +1569,6 @@ export function OrdersWorkspace({
     }
   }
 
-  const selectedPlace =
-    selectedPlaceId !== null
-      ? publicPlaces.find((place) => place.id === selectedPlaceId) ?? null
-      : null;
-
   return (
     <div className="seller-workspace-shell orders-workspace-shell">
       <header className={embeddedInShell ? "seller-ws-header seller-ws-header--embedded" : "seller-ws-header"}>
@@ -1624,7 +1650,7 @@ export function OrdersWorkspace({
           >
             {seller.homeAnchor ? (
               <HandoverLocationMap
-                handoverPoint={effectiveMapPoint}
+                handoverPoint={isFrontGateSelected ? null : codPoint}
                 homeAnchor={seller.homeAnchor}
                 mode="seller-picker"
                 onPickPoint={(point) => void handlePickCodPoint(point)}
@@ -1892,22 +1918,19 @@ export function OrdersWorkspace({
                       <Label htmlFor="cod-address">Public Handover Point label</Label>
                       <button
                         className="seller-copy-btn"
-                        disabled={!codAddress.trim() && !codPoint}
-                        onClick={() =>
-                          void copyText(
-                            "cod-draft",
-                            codAddress.trim() || (codPoint ? formatCoordsFallback(codPoint) : ""),
-                          )
-                        }
+                        disabled={!publicCoordinates}
+                        onClick={() => {
+                          if (publicCoordinates) void copyText(`cod-draft-${publicCoordinates}`, publicCoordinates);
+                        }}
                         type="button"
                       >
-                        {copiedId === "cod-draft" ? (
+                        {publicCoordinates && copiedId === `cod-draft-${publicCoordinates}` ? (
                           <>
                             <Check aria-hidden="true" className="seller-inline-icon" /> Copied
                           </>
                         ) : (
                           <>
-                            <Copy aria-hidden="true" className="seller-inline-icon" /> Copy
+                            <Copy aria-hidden="true" className="seller-inline-icon" /> Copy coordinates
                           </>
                         )}
                       </button>
