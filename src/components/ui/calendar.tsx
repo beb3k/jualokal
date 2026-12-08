@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "@/components/ui/animated-icons";
 import * as React from "react";
 import { DayPicker } from "react-day-picker";
 

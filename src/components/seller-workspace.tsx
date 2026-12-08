@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   X,
-} from "lucide-react";
+} from "@/components/ui/animated-icons";
 
 import { ListingQuestions } from "@/components/chat-panel";
 import { PhotoUploader } from "@/components/photo-uploader";

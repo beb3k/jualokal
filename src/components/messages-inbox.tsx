@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { MessageCircle, Search, X } from "lucide-react";
+import { MessageCircle, Search, X } from "@/components/ui/animated-icons";
 import { useMemo, useState } from "react";
 
 import type { InboxThread } from "@/chat";

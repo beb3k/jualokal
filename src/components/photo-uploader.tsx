@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { Camera } from "lucide-react";
+import { Camera } from "@/components/ui/animated-icons";
 import { Button } from "@/components/ui/button";
 import {
   MAX_PHOTOS,

@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FocusEvent, KeyboardEvent, PointerEvent, TouchEvent } from "react";
-import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  IconSwap,
+  IconSwapItem,
+  Pause,
+  Play,
+} from "@/components/ui/animated-icons";
 
 type JourneySlide = {
   step: string;
@@ -231,7 +238,11 @@ export function LandingCoverflow() {
             ref={toggleRef}
             type="button"
           >
-            {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
+            <IconSwap>
+              <IconSwapItem key={playing ? "pause" : "play"}>
+                {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
+              </IconSwapItem>
+            </IconSwap>
             <span>{playing ? "Pause slideshow" : "Play slideshow"}</span>
           </button>
         )}

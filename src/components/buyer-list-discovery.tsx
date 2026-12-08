@@ -9,7 +9,7 @@ import {
   RefreshCw,
   ShieldCheck,
   X,
-} from "lucide-react";
+} from "@/components/ui/animated-icons";
 
 import {
   BUYER_DISCOVERY_RADIUS_KM,

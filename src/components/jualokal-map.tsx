@@ -1,4 +1,4 @@
-import { Crosshair, Minus, Plus } from "lucide-react";
+import { Crosshair, Minus, Plus } from "@/components/ui/animated-icons";
 import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import type {

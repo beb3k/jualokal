@@ -9,7 +9,7 @@ import {
   Lock,
   MapPin,
   ShieldCheck,
-} from "lucide-react";
+} from "@/components/ui/animated-icons";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 

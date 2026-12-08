@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode } from "react";
-import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  IconSwap,
+  IconSwapItem,
+  Pause,
+  Play,
+} from "@/components/ui/animated-icons";
 
 const ASSET_DIR = "/landing/principles";
 const COVER_SIZE = 2048;
@@ -616,7 +623,11 @@ export function MarketplacePrinciples({ onOpenDemo }: { onOpenDemo: () => void }
                 onClick={() => setMotionPaused((paused) => !paused)}
                 type="button"
               >
-                {motionPaused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
+                <IconSwap>
+                  <IconSwapItem key={motionPaused ? "play" : "pause"}>
+                    {motionPaused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
+                  </IconSwapItem>
+                </IconSwap>
                 <span>{motionPaused ? "Play motion" : "Pause motion"}</span>
               </button>
             )}

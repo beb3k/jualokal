@@ -1,5 +1,5 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { ChevronDown, ShieldCheck } from "lucide-react";
+import { ChevronDown, ShieldCheck } from "@/components/ui/animated-icons";
 import { useState } from "react";
 
 import VerifiedMemberExperience from "@/VerifiedMemberExperience";

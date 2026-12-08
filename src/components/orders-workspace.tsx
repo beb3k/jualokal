@@ -20,7 +20,7 @@ import {
   ShoppingBag,
   Store,
   Trash2,
-} from "lucide-react";
+} from "@/components/ui/animated-icons";
 
 import {
   COD_HANDOVER_MAX_RADIUS_KM,

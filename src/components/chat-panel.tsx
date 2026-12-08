@@ -6,7 +6,7 @@ import {
   MoreHorizontal,
   ShieldAlert,
   UserX,
-} from "lucide-react";
+} from "@/components/ui/animated-icons";
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { ADJUSTMENT_CUTOFF_MS, chatPrompts, REPLY_LIMIT, type ChatTarget, type ChatView } from "@/chat";

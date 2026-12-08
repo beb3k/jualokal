@@ -3,13 +3,12 @@ import {
   Compass,
   Home,
   LogOut,
-  Menu,
+  MenuToggleIcon,
   MessageCircle,
   Package,
   Shield,
   Store,
-  X,
-} from "lucide-react";
+} from "@/components/ui/animated-icons";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
@@ -318,11 +317,7 @@ export function DashboardShell({
           onClick={() => setDrawerOpen((current) => !current)}
           type="button"
         >
-          {drawerOpen ? (
-            <X aria-hidden="true" className="size-5" />
-          ) : (
-            <Menu aria-hidden="true" className="size-5" />
-          )}
+          <MenuToggleIcon aria-hidden="true" className="size-5" open={drawerOpen} />
         </button>
       </nav>
 

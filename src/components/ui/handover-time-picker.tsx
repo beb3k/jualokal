@@ -1,5 +1,5 @@
 import { format } from "date-fns";
-import { CalendarDays, Clock, Moon, X } from "lucide-react";
+import { CalendarDays, Clock, Moon, X } from "@/components/ui/animated-icons";
 import { useEffect, useMemo, useState } from "react";
 
 import { Calendar } from "@/components/ui/calendar";
