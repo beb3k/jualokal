@@ -96,6 +96,7 @@ type LayerGranularityKind =
   | "building"
   | "housenumber"
   | "poi-primary"
+  | "poi-primary-balanced"
   | "poi-secondary"
   | "poi-transit"
   | "minor-road"
@@ -106,7 +107,6 @@ type LayerGranularityKind =
 export type VectorLayerSnapshot = Readonly<{
   kind: LayerGranularityKind;
   visibility: "visible" | "none";
-  filter: unknown;
   paint: Readonly<Record<string, unknown>>;
 }>;
 
@@ -136,6 +136,7 @@ function classifyLayer(layer: MutableStyleLayer): LayerGranularityKind | null {
   }
   if (sourceLayer === "poi" || /^poi_/i.test(id)) {
     if (/^poi_transit$/i.test(id)) return "poi-transit";
+    if (/^poi_r1_balanced$/i.test(id)) return "poi-primary-balanced";
     if (/^poi_r1$/i.test(id)) return "poi-primary";
     return "poi-secondary";
   }
@@ -236,6 +237,17 @@ function tintStyleInPlace(style: StyleSpecification): StyleSpecification {
     }
   }
 
+  // Pre-split poi_r1 into Detailed (poi_r1) and Balanced (poi_r1_balanced) once at load time
+  // so switching Minimal/Balanced/Detailed only toggles visibility with zero setFilter re-bucketing.
+  const poiPrimaryIndex = layers.findIndex((layer) => /^poi_r1$/i.test(layer.id ?? ""));
+  if (poiPrimaryIndex !== -1 && !layers.some((layer) => layer.id === "poi_r1_balanced")) {
+    const basePoi = layers[poiPrimaryIndex];
+    const balancedPoi = cloneJson(basePoi);
+    balancedPoi.id = "poi_r1_balanced";
+    balancedPoi.filter = buildHandoverPoiFilter(basePoi.filter);
+    layers.splice(poiPrimaryIndex + 1, 0, balancedPoi);
+  }
+
   return style;
 }
 
@@ -258,7 +270,6 @@ function captureSnapshots(style: StyleSpecification): Map<string, VectorLayerSna
     snapshots.set(layer.id, {
       kind,
       visibility: layer.layout?.visibility === "none" ? "none" : "visible",
-      filter: layer.filter,
       paint,
     });
   }
@@ -278,11 +289,13 @@ function buildHandoverPoiFilter(baseFilter: unknown) {
 
 function resolveLayerRule(base: VectorLayerSnapshot, granularity: MapGranularity) {
   let visibility: "visible" | "none" = base.visibility;
-  let filter = base.filter;
   const paint: Partial<Record<TrackedPaintKey, unknown>> = {};
 
   if (granularity === "detailed") {
-    return { visibility, filter, paint: { ...base.paint } };
+    if (base.kind === "poi-primary-balanced") {
+      return { visibility: "none" as const, paint: {} };
+    }
+    return { visibility, paint: { ...base.paint } };
   }
 
   const isMinimal = granularity === "minimal";
@@ -302,10 +315,13 @@ function resolveLayerRule(base: VectorLayerSnapshot, granularity: MapGranularity
       visibility = "none";
       break;
     case "poi-primary":
+      visibility = "none";
+      break;
+    case "poi-primary-balanced":
       if (isMinimal) {
         visibility = "none";
       } else {
-        filter = buildHandoverPoiFilter(base.filter);
+        visibility = "visible";
         paint["text-opacity"] = 0.9;
         paint["icon-opacity"] = 0.9;
       }
@@ -340,7 +356,7 @@ function resolveLayerRule(base: VectorLayerSnapshot, granularity: MapGranularity
       break;
   }
 
-  return { visibility, filter, paint };
+  return { visibility, paint };
 }
 
 function applyGranularityToStyleJson(
@@ -356,11 +372,6 @@ function applyGranularityToStyleJson(
 
     const rule = resolveLayerRule(base, granularity);
     layer.layout = { ...(layer.layout ?? {}), visibility: rule.visibility };
-
-    if (base.kind === "poi-primary") {
-      if (rule.filter !== undefined) layer.filter = rule.filter;
-      else delete layer.filter;
-    }
 
     const nextPaintEntries = Object.entries(rule.paint).filter(([, v]) => v !== undefined);
     if (nextPaintEntries.length > 0) {
@@ -383,9 +394,6 @@ export function applyGranularityToLiveMap(
     const rule = resolveLayerRule(base, granularity);
     try {
       map.setLayoutProperty(layerId, "visibility", rule.visibility);
-      if (base.kind === "poi-primary") {
-        map.setFilter(layerId, (rule.filter ?? null) as never);
-      }
       for (const [key, value] of Object.entries(rule.paint)) {
         if (value !== undefined) {
           map.setPaintProperty(layerId, key as TrackedPaintKey, value as never);
@@ -453,9 +461,11 @@ export function getRasterTileTemplate(granularity: MapGranularity): RasterTileCo
     return {
       tiles: [
         "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+        "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
       ],
       overlayTiles: [
         "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+        "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
       ],
       maxZoom: 16,
       attribution: "© Esri · © OpenStreetMap contributors",
@@ -471,48 +481,100 @@ export function getRasterTileTemplate(granularity: MapGranularity): RasterTileCo
   return {
     tiles: [
       "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+      "https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
     ],
     maxZoom: 18,
     attribution: "© Esri · © OpenStreetMap contributors",
   };
 }
 
+const RASTER_LAYER_IDS = {
+  minimalBase: "basemap-minimal-tiles",
+  minimalLabels: "basemap-minimal-label-tiles",
+  balanced: "basemap-balanced-tiles",
+  detailed: "basemap-detailed-tiles",
+} as const;
+
 export function createFallbackRasterStyle(granularity: MapGranularity): StyleSpecification {
-  const { tiles, overlayTiles, maxZoom, attribution } = getRasterTileTemplate(granularity);
-  const sources: StyleSpecification["sources"] = {
-    basemap: {
-      type: "raster",
-      tiles,
-      tileSize: 256,
-      attribution,
-      maxzoom: maxZoom,
-    },
-  };
-  const layers: StyleSpecification["layers"] = [
-    {
-      id: "basemap-tiles",
-      type: "raster",
-      source: "basemap",
-    },
-  ];
-  if (overlayTiles && overlayTiles.length > 0) {
-    sources["basemap-labels"] = {
-      type: "raster",
-      tiles: overlayTiles,
-      tileSize: 256,
-      maxzoom: maxZoom,
-    };
-    layers.push({
-      id: "basemap-label-tiles",
-      type: "raster",
-      source: "basemap-labels",
-    });
-  }
+  const minimal = getRasterTileTemplate("minimal");
+  const balanced = getRasterTileTemplate("balanced");
+  const detailed = getRasterTileTemplate("detailed");
+
   return {
     version: 8,
-    sources,
-    layers,
+    sources: {
+      "basemap-minimal": {
+        type: "raster",
+        tiles: minimal.tiles,
+        tileSize: 256,
+        attribution: minimal.attribution,
+        maxzoom: minimal.maxZoom,
+      },
+      "basemap-minimal-labels": {
+        type: "raster",
+        tiles: minimal.overlayTiles ?? [],
+        tileSize: 256,
+        maxzoom: minimal.maxZoom,
+      },
+      "basemap-balanced": {
+        type: "raster",
+        tiles: balanced.tiles,
+        tileSize: 256,
+        attribution: balanced.attribution,
+        maxzoom: balanced.maxZoom,
+      },
+      "basemap-detailed": {
+        type: "raster",
+        tiles: detailed.tiles,
+        tileSize: 256,
+        attribution: detailed.attribution,
+        maxzoom: detailed.maxZoom,
+      },
+    },
+    layers: [
+      {
+        id: RASTER_LAYER_IDS.minimalBase,
+        type: "raster",
+        source: "basemap-minimal",
+        layout: { visibility: granularity === "minimal" ? "visible" : "none" },
+      },
+      {
+        id: RASTER_LAYER_IDS.minimalLabels,
+        type: "raster",
+        source: "basemap-minimal-labels",
+        layout: { visibility: granularity === "minimal" ? "visible" : "none" },
+      },
+      {
+        id: RASTER_LAYER_IDS.balanced,
+        type: "raster",
+        source: "basemap-balanced",
+        layout: { visibility: granularity === "balanced" ? "visible" : "none" },
+      },
+      {
+        id: RASTER_LAYER_IDS.detailed,
+        type: "raster",
+        source: "basemap-detailed",
+        layout: { visibility: granularity === "detailed" ? "visible" : "none" },
+      },
+    ],
   };
+}
+
+export function applyGranularityToRasterMap(
+  map: MapLibreMap,
+  granularity: MapGranularity,
+): void {
+  const rules: readonly [string, "visible" | "none"][] = [
+    [RASTER_LAYER_IDS.minimalBase, granularity === "minimal" ? "visible" : "none"],
+    [RASTER_LAYER_IDS.minimalLabels, granularity === "minimal" ? "visible" : "none"],
+    [RASTER_LAYER_IDS.balanced, granularity === "balanced" ? "visible" : "none"],
+    [RASTER_LAYER_IDS.detailed, granularity === "detailed" ? "visible" : "none"],
+  ];
+  for (const [layerId, visibility] of rules) {
+    if (map.getLayer(layerId)) {
+      map.setLayoutProperty(layerId, "visibility", visibility);
+    }
+  }
 }
 
 // Web Mercator projection helpers for the 2D interactive fallback map (no WebGL2 required).

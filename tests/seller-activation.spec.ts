@@ -179,12 +179,17 @@ test("Basic Member completes Seller Activation with private Home Anchor and payo
 
   const mapStageBox = await dialog.locator(".seller-map-stage").boundingBox();
   expect(mapStageBox).not.toBeNull();
-  if (testInfo.project.name === "desktop") {
-    expect(mapStageBox!.width).toBeGreaterThanOrEqual(viewport.width * 0.6);
-  } else {
-    expect(mapStageBox!.height).toBeGreaterThanOrEqual(320);
-  }
+  // Map extends full viewport width and full height below the slim wizard header on both desktop and phone.
+  expect(Math.abs(mapStageBox!.width - viewport.width)).toBeLessThanOrEqual(2);
+  expect(mapStageBox!.height).toBeGreaterThanOrEqual(viewport.height - 80);
 
+  // Private Home Anchor overlay wrapper passes pointer events through to the map.
+  const overlayPointerEvents = await dialog
+    .locator(".seller-anchor-overlay-layer")
+    .evaluate((el) => getComputedStyle(el).pointerEvents);
+  expect(overlayPointerEvents).toBe("none");
+
+  const overlayCard = dialog.getByRole("complementary", { name: "Private Home Anchor details" });
   const continueBtn = dialog.getByRole("button", { name: "Continue" });
   await expect(continueBtn).toBeDisabled();
 
@@ -192,25 +197,34 @@ test("Basic Member completes Seller Activation with private Home Anchor and payo
   await dialog.getByRole("button", { name: "My location" }).click();
   await expect(dialog.getByRole("alert")).toContainText("Device location permission is unavailable");
 
-  await dialog.getByRole("button", { name: "Place pin at map center" }).click();
-  await dialog
+  await overlayCard.getByRole("button", { name: "Place pin at map center" }).click();
+  await overlayCard
     .getByLabel("Location label / address")
     .fill("Jl. Dipatiukur No. 12, Coblong, Bandung");
-  await dialog.getByLabel("Landmark note (optional)").fill("Near corner coffee shop");
+  await overlayCard.getByLabel("Landmark note (optional)").fill("Near corner coffee shop");
+  await expect(overlayCard.getByText("Private Home Anchor ready")).toBeVisible();
   await expect(continueBtn).toBeEnabled();
   await continueBtn.click();
 
-  // Step 2: Private payout destination on its own screen.
+  // Step 2: Private payout destination with branded dropdown selector.
   await expect(dialog.getByText("Step 2 of 3").first()).toBeVisible();
   await expect(dialog.getByLabel("Location label / address")).toHaveCount(0);
   await expect(continueBtn).toBeDisabled();
 
-  await dialog.getByLabel("Bank or e-wallet").fill("BCA");
+  const providerTrigger = dialog.getByRole("combobox", { name: "Bank or e-wallet" });
+  await providerTrigger.click();
+  const providerListbox = dialog.getByRole("listbox", { name: "Bank or e-wallet" });
+  await expect(providerListbox).toBeVisible();
+  await expect(providerListbox.getByRole("option")).toHaveCount(8);
+  await expect(providerListbox.locator("svg").first()).toBeVisible();
+  await providerListbox.getByRole("option", { name: /BCA/ }).click();
+  await expect(providerTrigger).toContainText("BCA");
+
   await dialog.getByLabel("Account or e-wallet number").fill("1234567890");
   await dialog.getByLabel("Account holder name").fill("Rani Wijaya");
   await expect(continueBtn).toBeEnabled();
 
-  // Moving Back and Continue preserves entered values and pin.
+  // Moving Back and Continue preserves entered values, pin, and dropdown selection.
   await dialog.getByRole("button", { name: "Back" }).click();
   await expect(dialog.getByText("Step 1 of 3").first()).toBeVisible();
   await expect(dialog.getByLabel("Location label / address")).toHaveValue(
@@ -221,7 +235,7 @@ test("Basic Member completes Seller Activation with private Home Anchor and payo
   );
   await expect(dialog.getByText("Private pin placed")).toBeVisible();
   await continueBtn.click();
-  await expect(dialog.getByLabel("Bank or e-wallet")).toHaveValue("BCA");
+  await expect(dialog.getByRole("combobox", { name: "Bank or e-wallet" })).toContainText("BCA");
   await expect(dialog.getByLabel("Account or e-wallet number")).toHaveValue("1234567890");
   await expect(dialog.getByLabel("Account holder name")).toHaveValue("Rani Wijaya");
   await continueBtn.click();

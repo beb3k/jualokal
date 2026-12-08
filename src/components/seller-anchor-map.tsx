@@ -1,5 +1,6 @@
 import { LocateFixed, MapPin, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 
 import { JualokalMap, type JualokalMapMarker } from "@/components/jualokal-map";
 import { JAKARTA_CENTER } from "@/lib/map-engine";
@@ -13,6 +14,7 @@ type SellerAnchorMapProps = {
   onCenterChange?: (point: MapPoint) => void;
   onPickLocation: (point: MapPoint) => void;
   onSearchSelect: (point: MapPoint, address: string) => void;
+  overlay?: ReactNode;
 };
 
 type SearchResult = { id: string; label: string; point: MapPoint };
@@ -60,6 +62,7 @@ export function SellerAnchorMap({
   onCenterChange,
   onPickLocation,
   onSearchSelect,
+  overlay,
 }: SellerAnchorMapProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
@@ -265,6 +268,8 @@ export function SellerAnchorMap({
             </div>
           ) : null}
         </JualokalMap>
+
+        {overlay ? <div className="seller-anchor-overlay-layer">{overlay}</div> : null}
       </div>
     </section>
   );

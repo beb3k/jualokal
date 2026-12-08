@@ -12,6 +12,7 @@ import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 
 import {
   applyGranularityToLiveMap,
+  applyGranularityToRasterMap,
   createFallbackRasterStyle,
   getRasterTileTemplate,
   lngLatToWorldPx,
@@ -555,10 +556,12 @@ function SlippyFallbackMap({
   const { attribution } = getRasterTileTemplate(granularity);
 
   // Prefetch 1 extra tile around the viewport so short pans have zero blank edges.
-  const targetTiles = useMemo(
-    () => computeTilesForLayer(targetLayer, camera.center, camera.zoom, size, 1),
-    [camera.center, camera.zoom, size, targetLayer],
-  );
+  // Order visible viewport tiles first so the browser downloads them before offscreen margin tiles.
+  const targetTiles = useMemo(() => {
+    const tiles = computeTilesForLayer(targetLayer, camera.center, camera.zoom, size, 1);
+    tiles.sort((a, b) => Number(b.inViewport) - Number(a.inViewport));
+    return tiles;
+  }, [camera.center, camera.zoom, size, targetLayer]);
 
   const backdropTiles = useMemo(() => {
     if (
@@ -580,7 +583,7 @@ function SlippyFallbackMap({
     if (allLoaded) {
       const timer = window.setTimeout(() => {
         setBackdropLayer(null);
-      }, 200);
+      }, 150);
       return () => window.clearTimeout(timer);
     }
   }, [backdropLayer, loadedTick, targetTiles]);
@@ -588,12 +591,63 @@ function SlippyFallbackMap({
   const handleTileLoaded = useCallback((url: string) => {
     if (loadedUrlsRef.current.has(url)) return;
     // Cap in-memory loaded URL cache so long sessions stay lean.
-    if (loadedUrlsRef.current.size > 600) {
+    if (loadedUrlsRef.current.size > 900) {
       loadedUrlsRef.current.clear();
     }
     loadedUrlsRef.current.add(url);
     setLoadedTick((n) => n + 1);
   }, []);
+
+  // Prewarm visible viewport tiles for the two inactive granularity levels while idle so
+  // clicking Minimal / Balanced / Detailed switches almost instantaneously from cache.
+  const prewarmedUrlsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!showGranularityControl) return;
+    const viewportLoaded = targetTiles
+      .filter((tile) => tile.inViewport)
+      .every((tile) => loadedUrlsRef.current.has(tile.url));
+    if (!viewportLoaded) return;
+
+    const timer = window.setTimeout(() => {
+      const siblingLevels: MapGranularity[] = (
+        ["minimal", "balanced", "detailed"] as const
+      ).filter((level) => level !== targetLayer.granularity);
+
+      for (const level of siblingLevels) {
+        const siblingTiles = computeTilesForLayer(
+          { zoom: targetLayer.zoom, granularity: level },
+          cameraRef.current.center,
+          cameraRef.current.zoom,
+          size,
+          0,
+        );
+        for (const tile of siblingTiles) {
+          for (const url of tile.overlayUrl ? [tile.url, tile.overlayUrl] : [tile.url]) {
+            if (loadedUrlsRef.current.has(url) || prewarmedUrlsRef.current.has(url)) continue;
+            if (prewarmedUrlsRef.current.size > 400) {
+              prewarmedUrlsRef.current.clear();
+            }
+            prewarmedUrlsRef.current.add(url);
+            const img = new Image();
+            img.decoding = "async";
+            img.onload = () => handleTileLoaded(url);
+            img.onerror = () => handleTileLoaded(url);
+            img.src = url;
+          }
+        }
+      }
+    }, 320);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    handleTileLoaded,
+    loadedTick,
+    showGranularityControl,
+    size,
+    targetLayer.granularity,
+    targetLayer.zoom,
+    targetTiles,
+  ]);
 
   const radiusPolygonPoints = useMemo(() => {
     if (!radiusCircle) return null;
@@ -755,6 +809,7 @@ function SlippyFallbackMap({
               className={`jl-slippy-tile${isLoaded ? " is-loaded" : ""}`}
               decoding="async"
               draggable={false}
+              fetchPriority={tile.inViewport ? "high" : "low"}
               key={tile.key}
               onError={() => handleTileLoaded(tile.url)}
               onLoad={() => handleTileLoaded(tile.url)}
@@ -773,12 +828,13 @@ function SlippyFallbackMap({
           );
         })}
         {targetTiles.map((tile) =>
-          tile.overlayUrl ? (
+          tile.overlayUrl && tile.inViewport ? (
             <img
               alt=""
               className={`jl-slippy-tile${loadedUrlsRef.current.has(tile.overlayUrl) ? " is-loaded" : ""}`}
               decoding="async"
               draggable={false}
+              fetchPriority="high"
               key={`${tile.key}-label`}
               onError={() => handleTileLoaded(tile.overlayUrl!)}
               onLoad={() => handleTileLoaded(tile.overlayUrl!)}
@@ -1095,14 +1151,14 @@ export function JualokalMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [engineMode]);
 
-  // Apply granularity changes live on MapLibre without re-initializing.
+  // Apply granularity changes live on MapLibre without re-initializing or wiping cached tiles.
   useEffect(() => {
     const map = mapRef.current;
     if (engineMode !== "webgl" || !map || !mapReady) return;
     if (usingVectorRef.current && snapshotsRef.current) {
       applyGranularityToLiveMap(map, snapshotsRef.current, granularity);
     } else {
-      map.setStyle(createFallbackRasterStyle(granularity));
+      applyGranularityToRasterMap(map, granularity);
     }
   }, [engineMode, granularity, mapReady]);
 
