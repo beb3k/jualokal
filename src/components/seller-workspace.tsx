@@ -114,6 +114,7 @@ export function SellerWorkspace({
   const [activePanel, setActivePanel] = useState<SellerPanel>(
     seller.homeAnchor ? null : "anchor",
   );
+  const [isChangingAnchor, setIsChangingAnchor] = useState(!seller.homeAnchor);
   const [draftAnchor, setDraftAnchor] = useState<MapPoint | null>(seller.homeAnchor);
   const [address, setAddress] = useState(seller.homeAnchorAddress ?? "");
   const [landmark, setLandmark] = useState(seller.homeAnchorLandmark ?? "");
@@ -122,6 +123,10 @@ export function SellerWorkspace({
   const [copiedAddress, setCopiedAddress] = useState(false);
   const [savingLocation, setSavingLocation] = useState(false);
   const [locationMessage, setLocationMessage] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
+  const [mapToast, setMapToast] = useState<{
     kind: "success" | "error";
     text: string;
   } | null>(null);
@@ -145,6 +150,9 @@ export function SellerWorkspace({
     setDraftAnchor(seller.homeAnchor);
     setAddress(seller.homeAnchorAddress ?? "");
     setLandmark(seller.homeAnchorLandmark ?? "");
+    if (!seller.homeAnchor) {
+      setIsChangingAnchor(true);
+    }
     setPayoutProvider(seller.payoutSummary?.provider ?? "");
     setPayoutAccountHolder(seller.payoutSummary?.accountHolderName ?? "");
   }, [seller]);
@@ -180,15 +188,20 @@ export function SellerWorkspace({
 
   const maxQuota = getSellerListingQuota(memberTier);
   useEffect(() => {
-    if (!activePanel) return;
+    if (!activePanel && !isChangingAnchor) return;
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
-        setActivePanel(null);
+        if (activePanel) {
+          setActivePanel(null);
+        } else if (isChangingAnchor && seller.homeAnchor) {
+          setIsChangingAnchor(false);
+          setDraftAnchor(seller.homeAnchor);
+        }
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activePanel]);
+  }, [activePanel, isChangingAnchor, seller.homeAnchor]);
 
   useEffect(() => {
     let current = true;
@@ -211,24 +224,103 @@ export function SellerWorkspace({
     setActivePanel((current) => (current === panel ? null : panel));
   }
 
+  function showMapToast(kind: "success" | "error", text: string) {
+    setMapToast({ kind, text });
+    window.setTimeout(() => {
+      setMapToast((current) => (current?.text === text ? null : current));
+    }, 4500);
+  }
+
+  async function persistHomeAnchor(
+    point: MapPoint,
+    resolvedAddress: string,
+    landmarkText: string,
+    fromMapPick: boolean,
+  ) {
+    const effectiveAddress = resolvedAddress.trim() || formatCoordsFallback(point);
+    setSavingLocation(true);
+    setLocationMessage(null);
+    try {
+      const result = await saveSellerHomeAnchor({
+        data: {
+          homeAnchor: point,
+          address: effectiveAddress,
+          landmark: landmarkText.trim() || null,
+        },
+      });
+      if (!result.ok) {
+        setDraftAnchor(seller.homeAnchor);
+        setAddress(seller.homeAnchorAddress ?? "");
+        setIsChangingAnchor(false);
+        setLocationMessage({ kind: "error", text: result.message });
+        if (fromMapPick) {
+          showMapToast("error", result.message);
+          setActivePanel("anchor");
+        }
+        return;
+      }
+      setAddress(result.seller.homeAnchorAddress ?? effectiveAddress);
+      onSellerChange(result.seller);
+      setIsChangingAnchor(false);
+      const successText =
+        "Home Anchor saved. Your exact location stays private — buyers only see an approximate Seller Discovery Marker within 1 km.";
+      setLocationMessage({ kind: "success", text: successText });
+      if (fromMapPick) {
+        showMapToast("success", "Home Anchor updated and saved.");
+      }
+    } catch (error) {
+      const msg =
+        error instanceof Error
+          ? error.message
+          : "Could not save Home Anchor. Check your connection and try again.";
+      setDraftAnchor(seller.homeAnchor);
+      setAddress(seller.homeAnchorAddress ?? "");
+      setIsChangingAnchor(false);
+      setLocationMessage({ kind: "error", text: msg });
+      if (fromMapPick) {
+        showMapToast("error", msg);
+        setActivePanel("anchor");
+      }
+    } finally {
+      setSavingLocation(false);
+    }
+  }
+
+  function handleStartChangingAnchor() {
+    setLocationMessage(null);
+    setGeocodeFallbackNotice(null);
+    setMapToast(null);
+    setIsChangingAnchor(true);
+    setActivePanel(null);
+  }
+
+  function handleCancelChangingAnchor() {
+    geocodeAbortRef.current?.abort();
+    geocodeAbortRef.current = null;
+    setGeocoding(false);
+    setIsChangingAnchor(false);
+    setDraftAnchor(seller.homeAnchor);
+    setAddress(seller.homeAnchorAddress ?? "");
+  }
+
   function handleSearchSelect(point: MapPoint, resolvedAddress: string) {
+    if (!isChangingAnchor) return;
     geocodeAbortRef.current?.abort();
     geocodeAbortRef.current = null;
     setGeocoding(false);
     setDraftAnchor(point);
     setAddress(resolvedAddress);
     setGeocodeFallbackNotice(null);
-    setLocationMessage(null);
     setCopiedAddress(false);
-    setActivePanel("anchor");
+    void persistHomeAnchor(point, resolvedAddress, landmark, true);
   }
 
   async function handlePickLocation(point: MapPoint) {
+    if (!isChangingAnchor || savingLocation) return;
     setDraftAnchor(point);
     setLocationMessage(null);
     setGeocodeFallbackNotice(null);
     setCopiedAddress(false);
-    setActivePanel("anchor");
 
     geocodeAbortRef.current?.abort();
     const controller = new AbortController();
@@ -236,22 +328,24 @@ export function SellerWorkspace({
     const timeoutId = window.setTimeout(() => controller.abort(), NOMINATIM_TIMEOUT_MS);
 
     setGeocoding(true);
+    let resolvedLabel = formatCoordsFallback(point);
     try {
       const resolved = await reverseGeocodeNominatim(point, controller.signal);
       if (controller.signal.aborted) return;
       if (resolved) {
+        resolvedLabel = resolved;
         setAddress(resolved);
       } else {
-        setAddress(formatCoordsFallback(point));
+        setAddress(resolvedLabel);
         setGeocodeFallbackNotice(
-          "Could not look up a street label from OpenStreetMap. Your pin coordinates are saved — edit the label manually and click Save Home Anchor.",
+          "Could not look up a street label from OpenStreetMap. Your pin coordinates were saved — you can edit the label here anytime.",
         );
       }
     } catch {
       if (controller.signal.aborted && geocodeAbortRef.current !== controller) return;
-      setAddress(formatCoordsFallback(point));
+      setAddress(resolvedLabel);
       setGeocodeFallbackNotice(
-        "OpenStreetMap reverse geocoding failed or timed out. Your pin coordinates are still recorded — edit the label manually and click Save Home Anchor.",
+        "OpenStreetMap reverse geocoding failed or timed out. Your pin coordinates were saved — you can edit the label here anytime.",
       );
     } finally {
       window.clearTimeout(timeoutId);
@@ -259,6 +353,9 @@ export function SellerWorkspace({
         setGeocoding(false);
       }
     }
+
+    if (controller.signal.aborted) return;
+    await persistHomeAnchor(point, resolvedLabel, landmark, true);
   }
 
   async function handleCopyAddress() {
@@ -281,42 +378,12 @@ export function SellerWorkspace({
     if (!draftAnchor) {
       setLocationMessage({
         kind: "error",
-        text: "Click the map to place your private Home Anchor pin first.",
+        text: "Click Change Home Anchor and pick a spot on the map first.",
       });
       return;
     }
 
-    const effectiveAddress = address.trim() || formatCoordsFallback(draftAnchor);
-    setSavingLocation(true);
-    try {
-      const result = await saveSellerHomeAnchor({
-        data: {
-          homeAnchor: draftAnchor,
-          address: effectiveAddress,
-          landmark: landmark.trim() || null,
-        },
-      });
-      if (!result.ok) {
-        setLocationMessage({ kind: "error", text: result.message });
-        return;
-      }
-      setAddress(result.seller.homeAnchorAddress ?? effectiveAddress);
-      onSellerChange(result.seller);
-      setLocationMessage({
-        kind: "success",
-        text: "Home Anchor saved. Your exact location stays private — buyers only see an approximate Seller Discovery Marker within 1 km.",
-      });
-    } catch (error) {
-      setLocationMessage({
-        kind: "error",
-        text:
-          error instanceof Error
-            ? error.message
-            : "Could not save Home Anchor. Check your connection and try again.",
-      });
-    } finally {
-      setSavingLocation(false);
-    }
+    await persistHomeAnchor(draftAnchor, address, landmark, false);
   }
 
   function openForm(item: SellerListingItem | null) {
@@ -535,12 +602,49 @@ export function SellerWorkspace({
       </header>
 
       <main aria-label="Seller Map Workspace" className="seller-workspace-main seller-map-full-main">
-        {/* Full-width interactive Home Anchor map */}
+        {/* Full-width Home Anchor map (read-only until Change Home Anchor is activated) */}
         <SellerAnchorMap
+          hintText={
+            isChangingAnchor
+              ? savingLocation || geocoding
+                ? "Saving your new private Home Anchor…"
+                : "Click a new location on the map or search a place — saves immediately"
+              : "Private Home Anchor set · Open Home Anchor and click Change Home Anchor to move it"
+          }
           homeAnchor={draftAnchor}
+          interactive={isChangingAnchor}
           onPickLocation={handlePickLocation}
           onSearchSelect={handleSearchSelect}
         />
+
+        {isChangingAnchor && activePanel === null ? (
+          <div className="seller-anchor-picking-banner" role="status">
+            <span aria-hidden="true" className="seller-anchor-picking-banner-dot" />
+            <span>
+              {savingLocation || geocoding
+                ? "Saving your new Home Anchor…"
+                : "Click anywhere on the map or search a place to save your new Home Anchor."}
+            </span>
+            {seller.homeAnchor && !savingLocation ? (
+              <button
+                className="seller-anchor-picking-cancel"
+                onClick={handleCancelChangingAnchor}
+                type="button"
+              >
+                Cancel
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {!isChangingAnchor && mapToast ? (
+          <div
+            className={`seller-anchor-toast${mapToast.kind === "error" ? " is-error" : ""}`}
+            role={mapToast.kind === "error" ? "alert" : "status"}
+          >
+            <span>{mapToast.text}</span>
+          </div>
+        ) : null}
 
         {/* Independent Woodbu Slide-Over Drawers */}
         {activePanel === "anchor" ? (
@@ -670,13 +774,33 @@ export function SellerWorkspace({
                     </p>
                   ) : null}
 
-                  <Button
-                    className="w-full"
-                    disabled={!hydrated || !draftAnchor || savingLocation}
-                    type="submit"
-                  >
-                    {savingLocation ? "Saving Home Anchor…" : "Save Home Anchor"}
-                  </Button>
+                  <div className="seller-anchor-actions">
+                    <Button
+                      className="w-full"
+                      disabled={!hydrated || savingLocation || activeSellerOrderCount > 0}
+                      onClick={handleStartChangingAnchor}
+                      type="button"
+                    >
+                      <MapPin aria-hidden="true" className="size-4" />
+                      {savingLocation
+                        ? "Saving Home Anchor…"
+                        : isChangingAnchor
+                          ? "Pick new location on map"
+                          : "Change Home Anchor"}
+                    </Button>
+                    {(address.trim() !== (seller.homeAnchorAddress ?? "").trim() ||
+                      landmark.trim() !== (seller.homeAnchorLandmark ?? "").trim()) &&
+                    draftAnchor ? (
+                      <Button
+                        className="w-full mt-2"
+                        disabled={!hydrated || savingLocation}
+                        type="submit"
+                        variant="outline"
+                      >
+                        {savingLocation ? "Saving details…" : "Save label & landmark"}
+                      </Button>
+                    ) : null}
+                  </div>
                 </form>
               </div>
             </section>

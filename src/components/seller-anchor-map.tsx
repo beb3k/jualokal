@@ -11,6 +11,8 @@ const PRIVACY_ZONE_RADIUS_KM = 1;
 type SellerAnchorMapProps = {
   homeAnchor: MapPoint | null;
   initialCenter?: MapPoint;
+  interactive?: boolean;
+  hintText?: string;
   onCenterChange?: (point: MapPoint) => void;
   onPickLocation: (point: MapPoint) => void;
   onSearchSelect: (point: MapPoint, address: string) => void;
@@ -59,6 +61,8 @@ async function searchNominatim(query: string, signal: AbortSignal): Promise<Sear
 export function SellerAnchorMap({
   homeAnchor,
   initialCenter,
+  interactive = true,
+  hintText,
   onCenterChange,
   onPickLocation,
   onSearchSelect,
@@ -169,11 +173,11 @@ export function SellerAnchorMap({
         kind: "home-anchor",
         label: "Home Anchor",
         ariaLabel: "Private Home Anchor pin",
-        draggable: true,
-        onDragEnd: (point) => onPickRef.current(point),
+        draggable: interactive,
+        onDragEnd: interactive ? (point) => onPickRef.current(point) : undefined,
       },
     ];
-  }, [homeAnchor]);
+  }, [homeAnchor, interactive]);
 
   const mapCenter = homeAnchor ?? initialCenter ?? JAKARTA_CENTER;
   const mapZoom = homeAnchor ? 14 : 12.5;
@@ -186,10 +190,14 @@ export function SellerAnchorMap({
           flyToTarget={flyToTarget}
           markers={markers}
           onCenterChange={onCenterChange}
-          onMapClick={(point) => {
-            setResultsOpen(false);
-            onPickRef.current(point);
-          }}
+          onMapClick={
+            interactive
+              ? (point) => {
+                  setResultsOpen(false);
+                  onPickRef.current(point);
+                }
+              : undefined
+          }
           radiusCircle={
             homeAnchor
               ? {
@@ -204,62 +212,67 @@ export function SellerAnchorMap({
           recenterZoom={mapZoom}
           zoom={mapZoom}
         >
-          <div className="seller-map-overlay-top">
-            <div className="seller-map-search" role="search">
-              <Search aria-hidden="true" className="seller-map-search-icon" />
-              <input
-                aria-autocomplete="list"
-                aria-controls="seller-map-search-results"
-                aria-expanded={resultsOpen && (searchResults.length > 0 || searchError !== null)}
-                aria-label="Search street, area, or landmark"
-                autoComplete="off"
-                className="seller-map-search-input"
-                onChange={(event) => setSearchQuery(event.target.value)}
-                onFocus={() => setResultsOpen(true)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") setResultsOpen(false);
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    if (searchResults[0]) {
-                      selectSearchResult(searchResults[0]);
+          {interactive ? (
+            <div className="seller-map-overlay-top">
+              <div className="seller-map-search" role="search">
+                <Search aria-hidden="true" className="seller-map-search-icon" />
+                <input
+                  aria-autocomplete="list"
+                  aria-controls="seller-map-search-results"
+                  aria-expanded={resultsOpen && (searchResults.length > 0 || searchError !== null)}
+                  aria-label="Search street, area, or landmark"
+                  autoComplete="off"
+                  className="seller-map-search-input"
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  onFocus={() => setResultsOpen(true)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") setResultsOpen(false);
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      if (searchResults[0]) {
+                        selectSearchResult(searchResults[0]);
+                      }
                     }
-                  }
-                }}
-                placeholder="Search street, place, or neighborhood…"
-                role="combobox"
-                type="search"
-                value={searchQuery}
-              />
-              {searching ? <span className="seller-map-search-status">Searching…</span> : null}
-              {resultsOpen && (searchResults.length > 0 || searchError) ? (
-                <ul className="seller-map-search-results" id="seller-map-search-results" role="listbox">
-                  {searchResults.map((result) => (
-                    <li aria-selected="false" key={result.id} role="option">
-                      <button onClick={() => selectSearchResult(result)} type="button">
-                        <MapPin aria-hidden="true" className="seller-map-search-result-icon" />
-                        <span>{result.label}</span>
-                      </button>
-                    </li>
-                  ))}
-                  {searchError ? <li className="seller-map-search-empty">{searchError}</li> : null}
-                </ul>
-              ) : null}
+                  }}
+                  placeholder="Search street, place, or neighborhood…"
+                  role="combobox"
+                  type="search"
+                  value={searchQuery}
+                />
+                {searching ? <span className="seller-map-search-status">Searching…</span> : null}
+                {resultsOpen && (searchResults.length > 0 || searchError) ? (
+                  <ul className="seller-map-search-results" id="seller-map-search-results" role="listbox">
+                    {searchResults.map((result) => (
+                      <li aria-selected="false" key={result.id} role="option">
+                        <button onClick={() => selectSearchResult(result)} type="button">
+                          <MapPin aria-hidden="true" className="seller-map-search-result-icon" />
+                          <span>{result.label}</span>
+                        </button>
+                      </li>
+                    ))}
+                    {searchError ? <li className="seller-map-search-empty">{searchError}</li> : null}
+                  </ul>
+                ) : null}
+              </div>
+              <button
+                className="seller-map-locate-btn"
+                disabled={locating}
+                onClick={useCurrentDeviceLocation}
+                type="button"
+              >
+                <LocateFixed aria-hidden="true" className="seller-map-search-icon" />
+                {locating ? "Locating…" : "My location"}
+              </button>
             </div>
-            <button
-              className="seller-map-locate-btn"
-              disabled={locating}
-              onClick={useCurrentDeviceLocation}
-              type="button"
-            >
-              <LocateFixed aria-hidden="true" className="seller-map-search-icon" />
-              {locating ? "Locating…" : "My location"}
-            </button>
-          </div>
+          ) : null}
 
           <span className="jl-map-hint-top">
-            {homeAnchor
-              ? "Click the map or drag the pin to move your private Home Anchor"
-              : "Search a place or click the map to drop your private Home Anchor pin"}
+            {hintText ??
+              (interactive
+                ? homeAnchor
+                  ? "Click the map or drag the pin to move your private Home Anchor"
+                  : "Search a place or click the map to drop your private Home Anchor pin"
+                : "Private Home Anchor set · Open Home Anchor to change it")}
           </span>
 
           {geoError ? (

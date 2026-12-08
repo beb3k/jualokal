@@ -10253,6 +10253,15 @@ textarea:focus-visible,
    adapted to Jualokal warm linen / deep forest / warm ochre palette, Inter)
    ========================================================================== */
 
+html:has(.jl-dash-shell) {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+html:has(.jl-dash-shell)::-webkit-scrollbar {
+  display: none;
+}
+
 .jl-dash-shell {
   --jl-dash-bg: #f3f0e8;
   --jl-dash-surface: #fffdf8;
@@ -10445,6 +10454,7 @@ textarea:focus-visible,
 .jl-dash-content {
   flex: 1 1 auto;
   min-width: 0;
+  overflow-x: clip;
   display: flex;
   flex-direction: column;
 }
@@ -11574,7 +11584,16 @@ textarea:focus-visible,
 
 /* Tablet breakpoint (621px – 1180px): 2-column Vitalis reflow */
 @media (max-width: 1180px) {
-  .jl-dash-shell {
+  html:has(.jl-dash-shell) {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+html:has(.jl-dash-shell)::-webkit-scrollbar {
+  display: none;
+}
+
+.jl-dash-shell {
     --jl-dash-rail-w: 84px;
   }
 
@@ -11593,7 +11612,16 @@ textarea:focus-visible,
 
 /* Mobile breakpoint (<= 620px): sticky frosted topbar + bottom glass pill tab bar */
 @media (max-width: 620px) {
-  .jl-dash-shell {
+  html:has(.jl-dash-shell) {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+html:has(.jl-dash-shell)::-webkit-scrollbar {
+  display: none;
+}
+
+.jl-dash-shell {
     flex-direction: column;
     padding-bottom: 94px;
   }
@@ -15915,15 +15943,13 @@ textarea:focus-visible,
   pointer-events: none;
 }
 
-/* Dashboard view stage: crisp fade + 6px rise on sidebar/mobile tab switches */
+/* Dashboard view stage: crisp opacity fade without vertical overflow shift */
 @keyframes jl-view-enter {
   from {
     opacity: 0;
-    transform: translateY(6px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
@@ -15933,7 +15959,7 @@ textarea:focus-visible,
   width: 100%;
   display: flex;
   flex-direction: column;
-  animation: jl-view-enter 200ms var(--jl-motion-ease);
+  animation: jl-view-enter 180ms ease-out;
 }
 
 /* Sidebar left rail & mobile bottom bar animated active indicator */
@@ -17688,5 +17714,90 @@ textarea:focus-visible,
   .ios-chat-send-circle {
     transition-duration: 0ms !important;
     animation: none !important;
+  }
+}
+
+/* ---------- Seller Workspace Home Anchor Picking Banner & Toast ---------- */
+
+.seller-anchor-picking-banner {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(560px, calc(100% - 32px));
+  padding: 10px 14px 10px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(204, 251, 94, 0.36);
+  background: rgba(23, 60, 43, 0.94);
+  color: #fbfef8;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 14px 36px -12px rgba(23, 37, 30, 0.45);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.seller-anchor-picking-banner-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #ccfb5e;
+  flex-shrink: 0;
+}
+
+.seller-anchor-picking-cancel {
+  border: 1px solid rgba(251, 254, 248, 0.28);
+  border-radius: 999px;
+  padding: 4px 12px;
+  background: rgba(251, 254, 248, 0.12);
+  color: #fbfef8;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease;
+}
+
+.seller-anchor-picking-cancel:hover {
+  background: rgba(251, 254, 248, 0.24);
+}
+
+.seller-anchor-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(540px, calc(100% - 32px));
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(23, 60, 43, 0.2);
+  background: rgba(251, 254, 248, 0.95);
+  color: #173c2b;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 12px 30px -12px rgba(23, 37, 30, 0.28);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.seller-anchor-toast.is-error {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #991b1b;
+}
+
+@media (max-width: 620px) {
+  .seller-anchor-picking-banner,
+  .seller-anchor-toast {
+    bottom: 92px;
+    border-radius: 18px;
   }
 }

@@ -463,17 +463,20 @@ test("active paid order blocks Home Anchor updates while allowing payout updates
     timeout: 15_000,
   });
 
-  // 1. Active paid order shows lock notice and blocks Home Anchor save on the server.
+  // 1. Active paid order shows lock notice, disables Change Home Anchor, and blocks save on the server.
   await page.getByRole("button", { name: "Home Anchor" }).click();
   await expect(page.getByRole("heading", { name: "Set your Home Anchor" })).toBeVisible();
   const anchorSection = page.getByRole("region", { name: "Home Anchor", exact: true });
   await expect(anchorSection).toContainText(
     "Home Anchor is locked while you have 1 active paid order",
   );
+  await expect(
+    anchorSection.getByRole("button", { name: "Change Home Anchor" }),
+  ).toBeDisabled();
   await anchorSection
     .getByLabel(/Location label \/ address/i)
     .fill("Jl. Dago No. 99, Bandung");
-  await anchorSection.getByRole("button", { name: "Save Home Anchor" }).click();
+  await anchorSection.getByRole("button", { name: "Save label & landmark" }).click();
   await expect(anchorSection.getByRole("alert")).toContainText(
     "You cannot update your Home Anchor while you have an active paid order",
   );
@@ -523,11 +526,38 @@ test("active paid order blocks Home Anchor updates while allowing payout updates
 
   const unlockedAnchorSection = page.getByRole("region", { name: "Home Anchor", exact: true });
   await expect(unlockedAnchorSection).not.toContainText("Home Anchor is locked");
-  await unlockedAnchorSection
-    .getByLabel(/Location label \/ address/i)
-    .fill("Jl. Dago No. 99, Bandung");
-  await unlockedAnchorSection.getByRole("button", { name: "Save Home Anchor" }).click();
-  await expect(unlockedAnchorSection).toContainText("Home Anchor saved");
+  // Map starts read-only (search hidden) until Change Home Anchor is clicked.
+  await expect(page.getByRole("combobox", { name: "Search street, area, or landmark" })).toHaveCount(0);
+  await expect(
+    unlockedAnchorSection.getByRole("button", { name: "Change Home Anchor" }),
+  ).toBeEnabled();
+
+  // Clicking Change Home Anchor activates map picking mode; selecting a location saves instantly.
+  await page.route("https://nominatim.openstreetmap.org/search*", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify([
+        {
+          place_id: 9091,
+          display_name: "Jl. Dago No. 99, Bandung",
+          lat: "-6.89012",
+          lon: "107.61345",
+        },
+      ]),
+    });
+  });
+  await unlockedAnchorSection.getByRole("button", { name: "Change Home Anchor" }).click();
+  await expect(
+    page.getByText(/Click anywhere on the map or search a place to save your new Home Anchor/i),
+  ).toBeVisible();
+  const searchBox = page.getByRole("combobox", { name: "Search street, area, or landmark" });
+  await expect(searchBox).toBeVisible();
+  await searchBox.fill("Jl. Dago No. 99");
+  await page.getByRole("option", { name: /Jl\. Dago No\. 99, Bandung/ }).click();
+  await expect(page.getByText("Home Anchor updated and saved.")).toBeVisible();
+  // Map returns to read-only immediately after instant save.
+  await expect(page.getByRole("combobox", { name: "Search street, area, or landmark" })).toHaveCount(0);
 
   // Updated payout destination also persisted across reload.
   await page.getByRole("button", { name: "Payout Destination" }).click();
