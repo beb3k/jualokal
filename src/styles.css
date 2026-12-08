@@ -8394,6 +8394,11 @@ textarea:focus-visible,
   margin: 0;
 }
 
+.seller-photo-item {
+  display: grid;
+  gap: 10px;
+}
+
 .seller-photo-field {
   display: flex;
   align-items: center;
@@ -8402,8 +8407,8 @@ textarea:focus-visible,
 }
 
 .seller-photo-preview {
-  width: 96px;
-  height: 96px;
+  width: 108px;
+  height: 81px;
   border-radius: 12px;
   border: 1px dashed rgba(23, 60, 43, 0.28);
   background: #fffdf8;
@@ -8414,7 +8419,85 @@ textarea:focus-visible,
   color: #5b6d63;
   font-size: 0.74rem;
   text-align: center;
-  padding: 6px;
+}
+
+.photo-crop-editor {
+  display: grid;
+  grid-template-columns: minmax(150px, 210px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(23, 60, 43, 0.16);
+  background: rgba(246, 249, 244, 0.85);
+}
+
+.photo-crop-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1.5px solid rgba(23, 60, 43, 0.34);
+  background: #eef3ec;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.photo-crop-stage.is-dragging {
+  cursor: grabbing;
+}
+
+.photo-crop-stage img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+}
+
+.photo-crop-focal {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 2px solid #ffffff;
+  background: rgba(23, 60, 43, 0.82);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.38);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.photo-crop-controls {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.photo-crop-slider-label {
+  display: grid;
+  gap: 4px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #173c2b;
+}
+
+.photo-crop-slider-label input[type="range"] {
+  width: 100%;
+  accent-color: #173c2b;
+}
+
+.photo-crop-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 560px) {
+  .photo-crop-editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .seller-photo-preview img {
@@ -15549,7 +15632,8 @@ html:has(.jl-dash-shell)::-webkit-scrollbar {
   gap: 8px;
 }
 
-.buyer-woodbu-stage-head h1 {
+.buyer-woodbu-stage-head h1,
+.buyer-woodbu-stage-head h2 {
   margin: 0;
   font-family: var(--jl-ed-serif);
   font-size: clamp(1.9rem, 3.4vw, 2.85rem);
@@ -15596,15 +15680,21 @@ html:has(.jl-dash-shell)::-webkit-scrollbar {
   overflow: hidden;
   border: 1px solid var(--jl-ed-line);
   background: var(--jl-ed-canvas);
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
 }
 
 .buyer-woodbu-photo-frame img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  object-position: center;
   display: block;
+  border-radius: 10px;
 }
 
 .buyer-woodbu-photo-shadow {
@@ -17799,5 +17889,88 @@ html:has(.jl-dash-shell)::-webkit-scrollbar {
   .seller-anchor-toast {
     bottom: 92px;
     border-radius: 18px;
+  }
+}
+
+.buyer-map-detail-actions {
+  display: grid;
+  gap: 10px;
+}
+
+.buyer-full-listing-modal-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: clamp(12px, 3vw, 28px);
+}
+
+.buyer-full-listing-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 31, 23, 0.5);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.buyer-full-listing-modal {
+  position: relative;
+  z-index: 1;
+  width: min(920px, 100%);
+  max-height: min(90dvh, 860px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 26px;
+  border: 1px solid var(--jl-ed-line);
+  background: var(--jl-ed-canvas);
+  box-shadow: 0 32px 80px -24px rgba(15, 31, 23, 0.44);
+}
+
+.buyer-full-listing-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--jl-ed-line);
+  background: var(--jl-ed-surface);
+  flex-shrink: 0;
+}
+
+.buyer-full-listing-modal-head .eyebrow {
+  margin: 0;
+}
+
+.buyer-full-listing-modal-body {
+  overflow-y: auto;
+  padding: clamp(14px, 2.4vw, 24px);
+}
+
+.buyer-full-listing-modal-body .buyer-woodbu-stage-inner {
+  box-shadow: none;
+}
+
+@media (max-width: 620px) {
+  .buyer-full-listing-modal-layer {
+    padding: 8px;
+  }
+
+  .buyer-full-listing-modal {
+    max-height: 92dvh;
+    border-radius: 20px;
+  }
+
+  .buyer-full-listing-modal-head {
+    padding: 12px 14px;
+  }
+
+  .buyer-full-listing-modal-body {
+    padding: 10px;
+  }
+
+  .buyer-full-listing-modal-body .buyer-woodbu-hero-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -1,5 +1,5 @@
 import { MessagesLink } from "./messages-link";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -14,6 +14,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Store,
+  X,
 } from "@/components/ui/animated-icons";
 
 import {
@@ -31,6 +32,7 @@ import {
 import { ChatPanel } from "@/components/chat-panel";
 import { BuyerDiscoveryMap } from "@/components/buyer-discovery-map";
 import { BuyerListDiscovery, type ListDrawerMode } from "@/components/buyer-list-discovery";
+import { BuyerListingDetailCard } from "@/components/buyer-listing-detail-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DISCOVERY_CATEGORIES, type DiscoveryCategory } from "@/discovery";
@@ -39,6 +41,7 @@ import {
   formatSnapPaymentStatusLabel,
   type SnapPaymentSessionView,
 } from "@/payment-domain";
+import { thumbnailCropObjectPosition } from "@/photo-domain";
 import type { useBrowsingLocation } from "@/use-browsing-location";
 import { useFirebaseEmulators } from "@/utils/firebase-config";
 import { formatMemberTierLabel } from "@/trust";
@@ -99,6 +102,8 @@ export function BuyerWorkspace({
   const [panelView, setPanelView] = useState<PanelView>("browse");
   const [selectedSellerId, setSelectedSellerId] = useState<string | null>(null);
   const [selectedListingId, setSelectedListingId] = useState<string | null>(null);
+  const [fullListingModalOpen, setFullListingModalOpen] = useState(false);
+  const fullListingTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [detailReturnView, setDetailReturnView] = useState<"browse" | "seller">("browse");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("qris");
   const [holdUntil, setHoldUntil] = useState(0);
@@ -184,6 +189,7 @@ export function BuyerWorkspace({
     if (loadingListings || listingsError) return;
     if ((panelView === "detail" && !selectedListing) || (panelView === "seller" && !selectedSellerGroup)) {
       setPanelView("browse");
+      setFullListingModalOpen(false);
     }
     if (viewMode === "list") {
       if (listings.length === 0) {
@@ -210,9 +216,33 @@ export function BuyerWorkspace({
     listDrawerMode,
   ]);
 
+  useEffect(() => {
+    if (!fullListingModalOpen) return;
+    if (viewMode !== "map" || !selectedListing) {
+      setFullListingModalOpen(false);
+      return;
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setFullListingModalOpen(false);
+        fullListingTriggerRef.current?.focus();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [fullListingModalOpen, viewMode, selectedListing]);
+
+  function closeFullListingModal() {
+    setFullListingModalOpen(false);
+    window.requestAnimationFrame(() => {
+      fullListingTriggerRef.current?.focus();
+    });
+  }
+
   function handleSelectSeller(sellerId: string) {
     setSelectedSellerId(sellerId);
     setSelectedListingId(null);
+    setFullListingModalOpen(false);
     setCheckoutError(null);
     setPanelView("seller");
     setUserOverlayExpanded(true);
@@ -221,6 +251,7 @@ export function BuyerWorkspace({
   function handleSelectListing(listing: NearbyListingItem, fromView: "browse" | "seller") {
     setSelectedSellerId(listing.sellerId);
     setSelectedListingId(listing.id);
+    setFullListingModalOpen(false);
     setDetailReturnView(fromView);
     setCheckoutError(null);
     setPanelView("detail");
@@ -244,6 +275,7 @@ export function BuyerWorkspace({
       if (viewMode === "list") {
         setListDrawerMode("checkout");
       } else {
+        setFullListingModalOpen(false);
         setPanelView("checkout");
       }
     } catch (error) {
@@ -1053,7 +1085,19 @@ export function BuyerWorkspace({
                               >
                                 <div className="seller-listing-thumb">
                                   {item.photoDataUrl ? (
-                                    <img alt={`Photo ${item.title}`} src={item.photoDataUrl} />
+                                    <img
+                                      alt={`Photo ${item.title}`}
+                                      src={item.photoDataUrl}
+                                      style={
+                                        thumbnailCropObjectPosition(item.photoThumbnailCrops?.[0])
+                                          ? {
+                                              objectPosition: thumbnailCropObjectPosition(
+                                                item.photoThumbnailCrops?.[0],
+                                              ),
+                                            }
+                                          : undefined
+                                      }
+                                    />
                                   ) : (
                                     <span aria-hidden="true">
                                       <ImageIcon className="seller-inline-icon" /> No photo
@@ -1151,7 +1195,19 @@ export function BuyerWorkspace({
                             >
                               <div className="seller-listing-thumb">
                                 {item.photoDataUrl ? (
-                                  <img alt={`Photo ${item.title}`} src={item.photoDataUrl} />
+                                  <img
+                                    alt={`Photo ${item.title}`}
+                                    src={item.photoDataUrl}
+                                    style={
+                                      thumbnailCropObjectPosition(item.photoThumbnailCrops?.[0])
+                                        ? {
+                                            objectPosition: thumbnailCropObjectPosition(
+                                              item.photoThumbnailCrops?.[0],
+                                            ),
+                                          }
+                                        : undefined
+                                    }
+                                  />
                                 ) : (
                                   <span aria-hidden="true">
                                     <ImageIcon className="seller-inline-icon" /> No photo
@@ -1271,11 +1327,11 @@ export function BuyerWorkspace({
                     </div>
                   </section>
                 )}
-                {selectedListing.specifications && (
+                {selectedListing.specifications.trim() && (
                   <section className="buyer-detail-group">
                     <h2 className="buyer-detail-group-title">Measurements and specifications</h2>
                     <div className="buyer-detail-box">
-                      <p className="buyer-detail-desc">{selectedListing.specifications}</p>
+                      <p className="buyer-detail-desc">{selectedListing.specifications.trim()}</p>
                     </div>
                   </section>
                 )}
@@ -1300,15 +1356,30 @@ export function BuyerWorkspace({
                 }}
               />
               {checkoutError && <p className="seller-feedback-error" role="alert">{checkoutError}</p>}
-              <Button
-                className="w-full"
-                disabled={submittingOrder}
-                onClick={needsOnboarding ? onOpenProfile : () => void startCheckout()}
-                size="lg"
-                type="button"
-              >
-                {needsOnboarding ? "Complete profile to buy" : "Buy now"}
-              </Button>
+              <div className="buyer-map-detail-actions">
+                <Button
+                  className="w-full"
+                  onClick={() => {
+                    setCheckoutError(null);
+                    setFullListingModalOpen(true);
+                  }}
+                  ref={fullListingTriggerRef}
+                  size="lg"
+                  type="button"
+                  variant="outline"
+                >
+                  View Full Listing
+                </Button>
+                <Button
+                  className="w-full"
+                  disabled={submittingOrder}
+                  onClick={needsOnboarding ? onOpenProfile : () => void startCheckout()}
+                  size="lg"
+                  type="button"
+                >
+                  {needsOnboarding ? "Complete profile to buy" : "Buy now"}
+                </Button>
+              </div>
                     </div>
                   </section>
                 ) : null}
@@ -1386,6 +1457,49 @@ export function BuyerWorkspace({
           totalListingsCount={listings.length}
         />
         )}
+
+        {viewMode === "map" && fullListingModalOpen && selectedListing ? (
+          <div className="buyer-full-listing-modal-layer">
+            <div
+              aria-hidden="true"
+              className="buyer-full-listing-backdrop"
+              onClick={closeFullListingModal}
+            />
+            <section
+              aria-label="Full listing details"
+              aria-modal="true"
+              className="buyer-full-listing-modal"
+              role="dialog"
+            >
+              <div className="buyer-full-listing-modal-head">
+                <p className="eyebrow">Full listing</p>
+                <button
+                  aria-label="Close full listing"
+                  className="seller-woodbu-close-btn"
+                  onClick={closeFullListingModal}
+                  title="Close full listing"
+                  type="button"
+                >
+                  <X aria-hidden="true" className="size-4" />
+                </button>
+              </div>
+              <div className="buyer-full-listing-modal-body">
+                <BuyerListingDetailCard
+                  checkoutError={checkoutError}
+                  headingLevel="h2"
+                  listing={selectedListing}
+                  needsOnboarding={needsOnboarding}
+                  onOpenProfile={() => {
+                    setFullListingModalOpen(false);
+                    onOpenProfile();
+                  }}
+                  onStartBuy={(listing) => void startCheckout(listing)}
+                  submittingOrder={submittingOrder}
+                />
+              </div>
+            </section>
+          </div>
+        ) : null}
       </main>
     </div>
   );

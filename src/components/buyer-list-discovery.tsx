@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
-  ArrowRight,
   ImageIcon,
   LocateFixed,
   MapPin,
-  MessageCircle,
   RefreshCw,
   ShieldCheck,
   X,
@@ -15,12 +13,13 @@ import {
   BUYER_DISCOVERY_RADIUS_KM,
   type NearbyListingItem,
 } from "@/buyer-domain";
+import { BuyerListingDetailCard } from "@/components/buyer-listing-detail-card";
 import { ChatPanel } from "@/components/chat-panel";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { DiscoveryCategory } from "@/discovery";
 import { formatRupiah } from "@/format";
 import type { MapPoint } from "@/map-points";
+import { thumbnailCropObjectPosition } from "@/photo-domain";
 import { formatMemberTierLabel } from "@/trust";
 
 export type ListDrawerMode = "details" | "checkout" | "confirmation" | null;
@@ -313,7 +312,20 @@ function ThumbnailRail({ items, selectedId, vertical, onSelect }: ThumbnailRailP
             >
               <span className="buyer-woodbu-rail-thumb">
                 {item.photoDataUrl ? (
-                  <img alt={`Thumbnail ${item.title}`} loading="lazy" src={item.photoDataUrl} />
+                  <img
+                    alt={`Thumbnail ${item.title}`}
+                    loading="lazy"
+                    src={item.photoDataUrl}
+                    style={
+                      thumbnailCropObjectPosition(item.photoThumbnailCrops?.[0])
+                        ? {
+                            objectPosition: thumbnailCropObjectPosition(
+                              item.photoThumbnailCrops?.[0],
+                            ),
+                          }
+                        : undefined
+                    }
+                  />
                 ) : (
                   <span aria-hidden="true" className="buyer-woodbu-rail-thumb-empty">
                     <ImageIcon className="size-4" />
@@ -422,11 +434,6 @@ export function BuyerListDiscovery({
     if (!displayedId) return resolvedSelected;
     return listings.find((item) => item.id === displayedId) ?? resolvedSelected;
   }, [displayedId, listings, resolvedSelected]);
-
-  // Ensure the active listing's photo index stays within bounds.
-  const activePhotos = displayedListing?.photos ?? [];
-  const safePhotoIndex = activePhotos.length > 0 ? Math.min(photoIndex, activePhotos.length - 1) : 0;
-  const heroPhotoSrc = activePhotos[safePhotoIndex] ?? displayedListing?.photoDataUrl ?? null;
 
   // Close drawer on Escape.
   useEffect(() => {
@@ -619,153 +626,19 @@ export function BuyerListDiscovery({
 
           {/* Right large preview stage */}
           <div aria-label="Selected listing preview" className="buyer-woodbu-stage">
-            <div
-              className={
-                swapping
-                  ? "buyer-woodbu-stage-inner is-swapping"
-                  : "buyer-woodbu-stage-inner"
-              }
-            >
-              {/* Top headline & category/condition tags */}
-              <div className="buyer-woodbu-stage-head">
-                <div className="buyer-woodbu-stage-badges">
-                  <Badge>{previewTarget.category}</Badge>
-                  <span className="seller-condition-pill">{previewTarget.condition}</span>
-                  <span className="buyer-distance-pill">
-                    <MapPin aria-hidden="true" className="seller-inline-icon" />{" "}
-                    {previewTarget.distanceBand}
-                  </span>
-                </div>
-                <h1>{previewTarget.title}</h1>
-                <p className="buyer-woodbu-stage-sub">
-                  Sold by <strong>{previewTarget.sellerPublicIdentity}</strong>{" "}
-                  <span className="buyer-tier-pill">
-                    {formatMemberTierLabel(previewTarget.sellerMemberTier)}
-                  </span>
-                </p>
-              </div>
-
-              {/* Center hero photo + callout metadata */}
-              <div className="buyer-woodbu-hero-grid">
-                <div className="buyer-woodbu-photo-wrap">
-                  <div className="buyer-woodbu-photo-frame">
-                    {heroPhotoSrc ? (
-                      <img
-                        alt={`Photo ${safePhotoIndex + 1} · ${previewTarget.title}`}
-                        src={heroPhotoSrc}
-                      />
-                    ) : (
-                      <div className="buyer-detail-photo-empty">
-                        <ImageIcon aria-hidden="true" className="size-7" />
-                        <span>No listing photos</span>
-                      </div>
-                    )}
-                  </div>
-                  <div aria-hidden="true" className="buyer-woodbu-photo-shadow" />
-
-                  {activePhotos.length > 1 ? (
-                    <div aria-label="Listing photos" className="buyer-woodbu-swatches" role="group">
-                      {activePhotos.map((src, idx) => (
-                        <button
-                          aria-label={`View photo ${idx + 1} of ${activePhotos.length}`}
-                          aria-pressed={idx === safePhotoIndex}
-                          className={
-                            idx === safePhotoIndex
-                              ? "buyer-woodbu-swatch is-active"
-                              : "buyer-woodbu-swatch"
-                          }
-                          key={src}
-                          onClick={() => setPhotoIndex(idx)}
-                          type="button"
-                        >
-                          <img alt="" src={src} />
-                        </button>
-                      ))}
-                      <span className="buyer-woodbu-swatch-label">
-                        Photo {safePhotoIndex + 1} of {activePhotos.length}
-                      </span>
-                    </div>
-                  ) : null}
-                </div>
-
-                {/* Editorial callout notes beside the photo */}
-                <div className="buyer-woodbu-callouts">
-                  <div className="buyer-woodbu-callout-item">
-                    <span className="buyer-woodbu-callout-line" aria-hidden="true" />
-                    <div>
-                      <small>Overview</small>
-                      <p>{previewTarget.description}</p>
-                    </div>
-                  </div>
-
-                  {previewTarget.disclosure ? (
-                    <div className="buyer-woodbu-callout-item">
-                      <span className="buyer-woodbu-callout-line" aria-hidden="true" />
-                      <div>
-                        <small>Condition disclosure</small>
-                        <p>{previewTarget.disclosure}</p>
-                      </div>
-                    </div>
-                  ) : null}
-
-                  <div className="buyer-woodbu-callout-item">
-                    <span className="buyer-woodbu-callout-line" aria-hidden="true" />
-                    <div>
-                      <small>Handover privacy</small>
-                      <p>
-                        Approximate area only ({previewTarget.distanceBand}). Exact handover point
-                        is chosen after payment.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Bottom price + single-item Buy now action + Details & Chat */}
-              <div className="buyer-woodbu-stage-footer">
-                <div className="buyer-woodbu-price-block">
-                  <span className="buyer-woodbu-price-label">Price</span>
-                  <strong className="buyer-woodbu-price-value">
-                    {formatRupiah(previewTarget.priceIdr)}
-                  </strong>
-                </div>
-
-                <div className="buyer-woodbu-actions">
-                  <button
-                    className="buyer-list-buy-btn"
-                    disabled={submittingOrder || swapping}
-                    onClick={() =>
-                      needsOnboarding ? onOpenProfile() : onStartBuy(previewTarget)
-                    }
-                    type="button"
-                  >
-                    <span aria-hidden="true" className="jl-woodbu-sweep" />
-                    <span className="buyer-list-buy-label">
-                      {needsOnboarding ? "Complete profile to buy" : "Buy now"}
-                    </span>
-                    <span aria-hidden="true" className="buyer-list-buy-arrow">
-                      <ArrowRight className="size-4" />
-                    </span>
-                  </button>
-
-                  <button
-                    className="buyer-list-details-btn"
-                    disabled={swapping}
-                    onClick={() => onOpenDetails(previewTarget)}
-                    type="button"
-                  >
-                    <MessageCircle aria-hidden="true" className="size-4" />
-                    <span>Details &amp; Chat</span>
-                  </button>
-                </div>
-              </div>
-
-              {checkoutError && !drawerMode ? (
-                <p className="seller-feedback-error" role="alert">
-                  {checkoutError}
-                </p>
-              ) : null}
-            </div>
+            <BuyerListingDetailCard
+              checkoutError={!drawerMode ? checkoutError : null}
+              headingLevel="h1"
+              listing={previewTarget}
+              needsOnboarding={needsOnboarding}
+              onOpenDetails={onOpenDetails}
+              onOpenProfile={onOpenProfile}
+              onPhotoIndexChange={setPhotoIndex}
+              onStartBuy={onStartBuy}
+              photoIndex={photoIndex}
+              submittingOrder={submittingOrder}
+              swapping={swapping}
+            />
           </div>
         </div>
       )}
@@ -851,13 +724,15 @@ export function BuyerListDiscovery({
                         </div>
                       </section>
                     ) : null}
-                    {previewTarget.specifications ? (
+                    {previewTarget.specifications.trim() ? (
                       <section className="buyer-detail-group">
                         <h3 className="buyer-detail-group-title">
                           Measurements and specifications
                         </h3>
                         <div className="buyer-detail-box">
-                          <p className="buyer-detail-desc">{previewTarget.specifications}</p>
+                          <p className="buyer-detail-desc">
+                            {previewTarget.specifications.trim()}
+                          </p>
                         </div>
                       </section>
                     ) : null}

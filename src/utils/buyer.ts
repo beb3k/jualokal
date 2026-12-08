@@ -38,6 +38,7 @@ import { DISCOVERY_CATEGORIES, type DiscoveryCategory } from "@/discovery";
 import type { MapPoint } from "@/map-points";
 import {
   listingPhotos,
+  listingPhotoThumbnailCrops,
   isValidMapPoint,
   type SellerListingCategory,
   type SellerListingCondition,
@@ -222,6 +223,7 @@ export const getNearbyActiveListings = createServerFn({ method: "POST" })
       if (!distanceBand) continue;
 
       const photos = listingPhotos(raw);
+      const photoThumbnailCrops = listingPhotoThumbnailCrops(raw);
       results.push({
         id,
         sellerId: raw.seller_id,
@@ -237,6 +239,7 @@ export const getNearbyActiveListings = createServerFn({ method: "POST" })
         revision: raw.revision ?? 0,
         priceIdr: raw.price_idr,
         photos,
+        photoThumbnailCrops,
         photoDataUrl: photos[0] ?? null,
         publicLocation: { lat: marker.lat, lng: marker.lng },
         distanceBand,

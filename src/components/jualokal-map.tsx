@@ -764,6 +764,9 @@ function SlippyFallbackMap({
   return (
     <div
       className="jl-slippy-stage"
+      data-camera-lat={camera.center.lat.toFixed(5)}
+      data-camera-lng={camera.center.lng.toFixed(5)}
+      data-camera-zoom={camera.zoom.toFixed(2)}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}

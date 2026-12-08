@@ -1,7 +1,10 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import { Camera } from "@/components/ui/animated-icons";
 import { Button } from "@/components/ui/button";
 import {
+  DEFAULT_THUMBNAIL_CROP,
+  isDefaultThumbnailCrop,
   MAX_PHOTOS,
   MAX_PHOTO_BYTES,
   PHOTO_COUNT_ERROR,
@@ -9,14 +12,24 @@ import {
   PHOTO_TYPE_ERROR,
   PHOTO_TYPES,
   photoUrl,
+  thumbnailCropObjectPosition,
   type PhotoPurpose,
+  type PhotoThumbnailCrops,
+  type ThumbnailCrop,
 } from "@/photo-domain";
 
 type Props = {
   purpose: PhotoPurpose;
-  listing?: { id: string; photoIds: string[]; legacyPhoto: string | null } | null;
+  listing?: {
+    id: string;
+    photoIds: string[];
+    photoThumbnailCrops?: PhotoThumbnailCrops;
+    legacyPhoto: string | null;
+  } | null;
   ids: string[];
   onChange: (ids: string[]) => void;
+  thumbnailCrops?: PhotoThumbnailCrops;
+  onThumbnailCropsChange?: (crops: PhotoThumbnailCrops) => void;
   onBusy: (busy: boolean) => void;
   disabled: boolean;
 };
@@ -27,13 +40,174 @@ async function photoRequest(url: string, options?: RequestInit) {
   return response;
 }
 
-export function PhotoUploader({ purpose, listing, ids, onChange, onBusy, disabled }: Props) {
+function clampPercent(value: number): number {
+  return Math.round(Math.max(0, Math.min(100, value)));
+}
+
+type ThumbnailCropEditorProps = {
+  src: string;
+  index: number;
+  crop: ThumbnailCrop;
+  onChange: (next: ThumbnailCrop) => void;
+  onReset: () => void;
+  onClose: () => void;
+};
+
+function ThumbnailCropEditor({
+  src,
+  index,
+  crop,
+  onChange,
+  onReset,
+  onClose,
+}: ThumbnailCropEditorProps) {
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [dragging, setDragging] = useState(false);
+
+  function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 && event.pointerType === "mouse") return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: crop.x,
+      originY: crop.y,
+      width: rect.width,
+      height: rect.height,
+    };
+    setDragging(true);
+  }
+
+  function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const state = dragRef.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    const dxPct = ((event.clientX - state.startX) / state.width) * 100;
+    const dyPct = ((event.clientY - state.startY) / state.height) * 100;
+    onChange({
+      x: clampPercent(state.originX - dxPct),
+      y: clampPercent(state.originY - dyPct),
+    });
+  }
+
+  function handlePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    if (dragRef.current?.pointerId === event.pointerId) {
+      dragRef.current = null;
+      setDragging(false);
+    }
+  }
+
+  const isDefault = isDefaultThumbnailCrop(crop);
+
+  return (
+    <div
+      aria-label={`Thumbnail crop for photo ${index + 1}`}
+      className="photo-crop-editor"
+      role="group"
+    >
+      <div
+        className={dragging ? "photo-crop-stage is-dragging" : "photo-crop-stage"}
+        onPointerCancel={handlePointerUp}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        title="Drag to reposition thumbnail crop"
+      >
+        <img
+          alt={`Thumbnail framing preview for photo ${index + 1}`}
+          draggable={false}
+          src={src}
+          style={{ objectPosition: `${crop.x}% ${crop.y}%` }}
+        />
+        <span
+          aria-hidden="true"
+          className="photo-crop-focal"
+          style={{ left: `${crop.x}%`, top: `${crop.y}%` }}
+        />
+      </div>
+
+      <div className="photo-crop-controls">
+        <p className="seller-helper-text">
+          Drag the thumbnail or use sliders to reposition the crop. The original photo stays
+          unchanged.
+        </p>
+
+        <label className="photo-crop-slider-label">
+          <span>Horizontal position ({Math.round(crop.x)}%)</span>
+          <input
+            aria-label={`Horizontal crop position for photo ${index + 1}`}
+            max={100}
+            min={0}
+            onChange={(event) =>
+              onChange({ x: clampPercent(Number(event.target.value)), y: crop.y })
+            }
+            step={1}
+            type="range"
+            value={Math.round(crop.x)}
+          />
+        </label>
+
+        <label className="photo-crop-slider-label">
+          <span>Vertical position ({Math.round(crop.y)}%)</span>
+          <input
+            aria-label={`Vertical crop position for photo ${index + 1}`}
+            max={100}
+            min={0}
+            onChange={(event) =>
+              onChange({ x: crop.x, y: clampPercent(Number(event.target.value)) })
+            }
+            step={1}
+            type="range"
+            value={Math.round(crop.y)}
+          />
+        </label>
+
+        <div className="photo-crop-buttons">
+          <Button
+            disabled={isDefault}
+            onClick={onReset}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            Reset framing
+          </Button>
+          <Button onClick={onClose} size="sm" type="button" variant="outline">
+            Done
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function PhotoUploader({
+  purpose,
+  listing,
+  ids,
+  onChange,
+  thumbnailCrops,
+  onThumbnailCropsChange,
+  onBusy,
+  disabled,
+}: Props) {
   const endpoint = `/api/photos?purpose=${purpose}` + (listing ? `&listing=${encodeURIComponent(listing.id)}` : "");
   const inputId = useId();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [croppingId, setCroppingId] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
     onBusy(true);
@@ -56,6 +230,17 @@ export function PhotoUploader({ purpose, listing, ids, onChange, onBusy, disable
       active = false;
     };
   }, [attempt, onChange, onBusy, endpoint, listing]);
+
+  function updateCrop(photoId: string, nextCrop: ThumbnailCrop | null) {
+    if (!onThumbnailCropsChange) return;
+    const next: PhotoThumbnailCrops = { ...(thumbnailCrops ?? {}) };
+    if (!nextCrop || isDefaultThumbnailCrop(nextCrop)) {
+      delete next[photoId];
+    } else {
+      next[photoId] = nextCrop;
+    }
+    onThumbnailCropsChange(next);
+  }
 
   async function changePhotos(action: () => Promise<void>) {
     setError("");
@@ -135,47 +320,90 @@ export function PhotoUploader({ purpose, listing, ids, onChange, onBusy, disable
           Retry
         </Button>
       )}
-      {ids.map((id, i) => (
-        <div className="seller-photo-field" key={id}>
-          <div className="seller-photo-preview">
-            <img src={id === "legacy" ? listing?.legacyPhoto ?? undefined : photoUrl(id)} alt={`Photo ${i + 1}`} />
-          </div>
-          <div className="seller-photo-actions">
-            {purpose === "listing" ? (
-              i === 0 ? (
-                <span>Cover photo</span>
-              ) : (
+      {ids.map((id, i) => {
+        const src = id === "legacy" ? listing?.legacyPhoto ?? undefined : photoUrl(id);
+        const savedCrop = thumbnailCrops?.[id] ?? null;
+        const activeCrop = savedCrop ?? DEFAULT_THUMBNAIL_CROP;
+        const hasCustomCrop = Boolean(savedCrop && !isDefaultThumbnailCrop(savedCrop));
+        const isCropping = purpose === "listing" && croppingId === id && Boolean(src);
+        const objectPosition = thumbnailCropObjectPosition(savedCrop);
+
+        return (
+          <div className="seller-photo-item" key={id}>
+            <div className="seller-photo-field">
+              <div className="seller-photo-preview">
+                <img
+                  alt={`Photo ${i + 1}`}
+                  src={src}
+                  style={objectPosition ? { objectPosition } : undefined}
+                />
+              </div>
+              <div className="seller-photo-actions">
+                {purpose === "listing" ? (
+                  i === 0 ? (
+                    <span>
+                      Cover photo{hasCustomCrop ? " · Custom thumbnail framing" : ""}
+                    </span>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() =>
+                        void changePhotos(async () => {
+                          if (!listing) await photoRequest(photoUrl(id), { method: "PATCH" });
+                          onChange([id, ...ids.filter((other) => other !== id)]);
+                        })
+                      }
+                    >
+                      Make photo {i + 1} the cover
+                    </Button>
+                  )
+                ) : (
+                  <span>Evidence photo {i + 1}</span>
+                )}
+                {purpose === "listing" && onThumbnailCropsChange && src ? (
+                  <Button
+                    aria-expanded={isCropping}
+                    onClick={() => setCroppingId(isCropping ? null : id)}
+                    type="button"
+                    variant="outline"
+                  >
+                    {isCropping
+                      ? `Close thumbnail crop for photo ${i + 1}`
+                      : hasCustomCrop
+                        ? `Edit thumbnail crop for photo ${i + 1}`
+                        : `Adjust thumbnail for photo ${i + 1}`}
+                  </Button>
+                ) : null}
                 <Button
                   type="button"
                   variant="outline"
                   onClick={() =>
                     void changePhotos(async () => {
-                      if (!listing) await photoRequest(photoUrl(id), { method: "PATCH" });
-                      onChange([id, ...ids.filter((other) => other !== id)]);
+                      if (!listing?.photoIds.includes(id)) await photoRequest(photoUrl(id), { method: "DELETE" });
+                      if (croppingId === id) setCroppingId(null);
+                      updateCrop(id, null);
+                      onChange(ids.filter((other) => other !== id));
                     })
                   }
                 >
-                  Make photo {i + 1} the cover
+                  Remove photo {i + 1}
                 </Button>
-              )
-            ) : (
-              <span>Evidence photo {i + 1}</span>
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() =>
-                void changePhotos(async () => {
-                  if (!listing?.photoIds.includes(id)) await photoRequest(photoUrl(id), { method: "DELETE" });
-                  onChange(ids.filter((other) => other !== id));
-                })
-              }
-            >
-              Remove photo {i + 1}
-            </Button>
+              </div>
+            </div>
+            {isCropping && src ? (
+              <ThumbnailCropEditor
+                crop={activeCrop}
+                index={i}
+                onChange={(next) => updateCrop(id, next)}
+                onClose={() => setCroppingId(null)}
+                onReset={() => updateCrop(id, null)}
+                src={src}
+              />
+            ) : null}
           </div>
-        </div>
-      ))}
+        );
+      })}
     </fieldset>
   );
 }

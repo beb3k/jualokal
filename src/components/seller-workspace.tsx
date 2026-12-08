@@ -22,7 +22,11 @@ import { Input } from "@/components/ui/input";
 import { RupiahPriceInput } from "@/components/ui/rupiah-price-input";
 import { Label } from "@/components/ui/label";
 import { formatRupiah } from "@/format";
-import { MAX_PHOTOS } from "@/photo-domain";
+import {
+  MAX_PHOTOS,
+  thumbnailCropObjectPosition,
+  type PhotoThumbnailCrops,
+} from "@/photo-domain";
 import type { MapPoint } from "@/map-points";
 import {
   formatQuotaFullMessage,
@@ -171,6 +175,7 @@ export function SellerWorkspace({
   const [description, setDescription] = useState("");
   const [priceInput, setPriceInput] = useState("");
   const [photoIds, setPhotoIds] = useState<string[]>([]);
+  const [photoThumbnailCrops, setPhotoThumbnailCrops] = useState<PhotoThumbnailCrops>({});
   const [photoProcessing, setPhotoProcessing] = useState(false);
   const [submittingListing, setSubmittingListing] = useState(false);
   const [listingMessage, setListingMessage] = useState<{
@@ -396,6 +401,7 @@ export function SellerWorkspace({
     setSpecifications(item?.specifications ?? "");
     setPriceInput(item ? String(item.priceIdr) : "");
     setPhotoIds(item?.photoIds ?? []);
+    setPhotoThumbnailCrops(item?.photoThumbnailCrops ?? {});
     setListingMessage(null);
     setCreateFormOpen(true);
   }
@@ -446,7 +452,17 @@ export function SellerWorkspace({
     event.preventDefault();
     setListingMessage(null);
     setSubmittingListing(true);
-    const fields = { title, category, condition, description, disclosure, specifications, priceIdr: Number(priceInput), photoIds };
+    const fields = {
+      title,
+      category,
+      condition,
+      description,
+      disclosure,
+      specifications,
+      priceIdr: Number(priceInput),
+      photoIds,
+      photoThumbnailCrops,
+    };
     try {
       const result = editing
         ? await editSellerListing({ data: { ...fields, listingId: editing.id, revision: editing.revision } })
@@ -1117,7 +1133,9 @@ export function SellerWorkspace({
                       listing={editing}
                       onBusy={setPhotoProcessing}
                       onChange={setPhotoIds}
+                      onThumbnailCropsChange={setPhotoThumbnailCrops}
                       purpose="listing"
+                      thumbnailCrops={photoThumbnailCrops}
                     />
 
                     <div className="seller-form-actions">
@@ -1159,7 +1177,21 @@ export function SellerWorkspace({
                       <li className="seller-listing-card" key={item.id}>
                         <div className="seller-listing-thumb">
                           {item.photoDataUrl ? (
-                            <img alt={`Photo of ${item.title}`} src={item.photoDataUrl} />
+                            <img
+                              alt={`Photo of ${item.title}`}
+                              src={item.photoDataUrl}
+                              style={
+                                thumbnailCropObjectPosition(
+                                  item.photoThumbnailCrops?.[item.photoIds[0] ?? ""],
+                                )
+                                  ? {
+                                      objectPosition: thumbnailCropObjectPosition(
+                                        item.photoThumbnailCrops?.[item.photoIds[0] ?? ""],
+                                      ),
+                                    }
+                                  : undefined
+                              }
+                            />
                           ) : (
                             <span aria-hidden="true">
                               <ImageIcon className="seller-inline-icon" /> No photo

@@ -27,3 +27,66 @@ export function parsePhotoIds(value: unknown, allowLegacy = false): string[] {
   }
   return value;
 }
+
+export type ThumbnailCrop = {
+  x: number;
+  y: number;
+};
+
+export type PhotoThumbnailCrops = Record<string, ThumbnailCrop>;
+
+export const DEFAULT_THUMBNAIL_CROP: ThumbnailCrop = { x: 50, y: 50 };
+
+function clampCropPercent(value: number): number {
+  return Math.round(Math.max(0, Math.min(100, value)) * 10) / 10;
+}
+
+export function isDefaultThumbnailCrop(crop: ThumbnailCrop | null | undefined): boolean {
+  if (!crop) return true;
+  return crop.x === DEFAULT_THUMBNAIL_CROP.x && crop.y === DEFAULT_THUMBNAIL_CROP.y;
+}
+
+export function normalizeThumbnailCrop(value: unknown): ThumbnailCrop | null {
+  if (typeof value !== "object" || value === null) return null;
+  const candidate = value as Record<string, unknown>;
+  if (
+    typeof candidate.x !== "number" ||
+    typeof candidate.y !== "number" ||
+    !Number.isFinite(candidate.x) ||
+    !Number.isFinite(candidate.y)
+  ) {
+    return null;
+  }
+  return {
+    x: clampCropPercent(candidate.x),
+    y: clampCropPercent(candidate.y),
+  };
+}
+
+export function parsePhotoThumbnailCrops(
+  value: unknown,
+  allowedPhotoIds: readonly string[],
+): PhotoThumbnailCrops {
+  if (value === undefined || value === null) return {};
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Invalid thumbnail crop settings.");
+  }
+  const allowed = new Set(allowedPhotoIds);
+  const parsed: PhotoThumbnailCrops = {};
+  for (const [photoId, rawCrop] of Object.entries(value as Record<string, unknown>)) {
+    if (!allowed.has(photoId)) continue;
+    const crop = normalizeThumbnailCrop(rawCrop);
+    if (!crop) throw new Error("Invalid thumbnail crop coordinates.");
+    if (!isDefaultThumbnailCrop(crop)) {
+      parsed[photoId] = crop;
+    }
+  }
+  return parsed;
+}
+
+export function thumbnailCropObjectPosition(
+  crop: ThumbnailCrop | null | undefined,
+): string | undefined {
+  if (!crop || isDefaultThumbnailCrop(crop)) return undefined;
+  return `${crop.x}% ${crop.y}%`;
+}

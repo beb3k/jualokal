@@ -245,6 +245,7 @@ export type SellerListingDocument = {
   description: string;
   price_idr: number;
   photo_ids?: string[];
+  photo_thumbnail_crops?: import("@/photo-domain").PhotoThumbnailCrops;
   photo_data_url?: string | null;
   public_location: MapPoint;
   status: import("@/seller-domain").ListingStatus;

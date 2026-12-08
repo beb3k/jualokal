@@ -1,4 +1,11 @@
-import { isPhotoId, photoUrl } from "./photo-domain";
+import {
+  isDefaultThumbnailCrop,
+  isPhotoId,
+  normalizeThumbnailCrop,
+  photoUrl,
+  type PhotoThumbnailCrops,
+  type ThumbnailCrop,
+} from "./photo-domain";
 import { APPROVED_DISCOVERY_CATEGORIES, type ApprovedDiscoveryCategory } from "./discovery";
 import { offsetPoint, type MapPoint } from "./map-points";
 import { formatMemberTierLabel, MEMBER_TIER_LIMITS, type MemberTier } from "./trust";
@@ -67,6 +74,7 @@ export type SellerListingItem = {
   disclosure: string;
   specifications: string;
   photoIds: string[];
+  photoThumbnailCrops?: PhotoThumbnailCrops;
   legacyPhoto: string | null;
   revision: number;
   holdUntil: number;
@@ -89,6 +97,23 @@ export function listingPhotos(record: { photo_ids?: string[]; photo_data_url?: s
   const legacy = isValidListingPhotoDataUrl(record.photo_data_url) ? record.photo_data_url : null;
   if (!record.photo_ids?.length) return legacy ? [legacy] : [];
   return record.photo_ids.flatMap(id => id === "legacy" && legacy ? [legacy] : isPhotoId(id) ? [photoUrl(id)] : []);
+}
+
+export function listingPhotoThumbnailCrops(record: {
+  photo_ids?: string[];
+  photo_data_url?: string | null;
+  photo_thumbnail_crops?: Record<string, unknown>;
+}): Array<ThumbnailCrop | null> {
+  const legacy = isValidListingPhotoDataUrl(record.photo_data_url) ? record.photo_data_url : null;
+  const rawCrops = record.photo_thumbnail_crops;
+  const readCrop = (id: string): ThumbnailCrop | null => {
+    const normalized = normalizeThumbnailCrop(rawCrops?.[id]);
+    return normalized && !isDefaultThumbnailCrop(normalized) ? normalized : null;
+  };
+  if (!record.photo_ids?.length) return legacy ? [readCrop("legacy")] : [];
+  return record.photo_ids.flatMap((id) =>
+    (id === "legacy" && legacy) || isPhotoId(id) ? [readCrop(id)] : [],
+  );
 }
 
 export function normalizeSellerTier(value: unknown): MemberTier {

@@ -18,6 +18,7 @@ import type {
   HandoverRepeatProposal,
 } from "./handover-resolution";
 import type { MapPoint } from "./map-points";
+import type { ThumbnailCrop } from "./photo-domain";
 import type { SettlementHistoryEntry } from "./payment-domain";
 import type {
   SellerListingCategory,
@@ -131,6 +132,7 @@ export type NearbyListingItem = {
   specifications: string;
   revision: number;
   photos: string[];
+  photoThumbnailCrops?: Array<ThumbnailCrop | null>;
   photoDataUrl: string | null;
   publicLocation: MapPoint;
   distanceBand: NearbyDistanceBand;

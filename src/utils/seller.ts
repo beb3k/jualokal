@@ -1,4 +1,8 @@
-import { parsePhotoIds } from "@/photo-domain";
+import {
+  parsePhotoIds,
+  parsePhotoThumbnailCrops,
+  type PhotoThumbnailCrops,
+} from "@/photo-domain";
 import { createServerFn } from "@tanstack/react-start";
 import { deleteCookie, getCookie } from "@tanstack/react-start/server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
@@ -105,6 +109,7 @@ type CreateSellerListingInput = {
   description: string;
   priceIdr: number;
   photoIds: string[];
+  photoThumbnailCrops: PhotoThumbnailCrops;
   disclosure: string;
   specifications: string;
 };
@@ -225,13 +230,16 @@ function parseCreateSellerListingInput(input: unknown, allowLegacy = false): Cre
     throw new Error("Enter a whole Rupiah price from Rp 1,000 to Rp 500,000,000.");
   }
 
+  const photoIds = parsePhotoIds(data.photoIds, allowLegacy);
+
   return {
     title,
     category: category as SellerListingCategory,
     condition: condition as SellerListingCondition,
     description,
     priceIdr,
-    photoIds: parsePhotoIds(data.photoIds, allowLegacy),
+    photoIds,
+    photoThumbnailCrops: parsePhotoThumbnailCrops(data.photoThumbnailCrops, photoIds),
     disclosure,
     specifications: specifications.trim(),
   };
@@ -529,11 +537,13 @@ type ListingResult = { ok: true; listing: SellerListingItem } | { ok: false; mes
 
 function toListingItem(id: string, raw: SellerListingDocument): SellerListingItem {
   const photos = listingPhotos(raw);
+  const photoIds = raw.photo_ids ?? (photos.length ? ["legacy"] : []);
+  const photoThumbnailCrops = parsePhotoThumbnailCrops(raw.photo_thumbnail_crops, photoIds);
   return {
     id, sellerId: raw.seller_id, title: raw.title, category: raw.category, condition: raw.condition,
     priceIdr: raw.price_idr, description: raw.description, disclosure: raw.condition_disclosure ?? "",
     specifications: raw.specifications ?? "", publicLocation: raw.public_location, status: raw.status,
-    photoDataUrl: photos[0] ?? null, photoIds: raw.photo_ids ?? (photos.length ? ["legacy"] : []),
+    photoDataUrl: photos[0] ?? null, photoIds, photoThumbnailCrops,
     legacyPhoto: raw.photo_data_url ?? null, revision: raw.revision ?? 0,
     holdUntil: raw.hold_until_ms ?? 0, createdAtMs: raw.created_at.toMillis(),
   };
@@ -609,7 +619,9 @@ async function changeListing(change: ListingChange): Promise<ListingResult> {
         record = { ...previous, ...updates, seller_id: user.id, created_at: previous?.created_at ?? now,
           title: fields.title, category: fields.category, condition: fields.condition, price_idr: fields.priceIdr,
           description: fields.description, condition_disclosure: fields.disclosure, specifications: fields.specifications,
-          photo_ids: fields.photoIds, photo_data_url: fields.photoIds.includes("legacy") ? previous!.photo_data_url : null,
+          photo_ids: fields.photoIds,
+          photo_thumbnail_crops: fields.photoThumbnailCrops,
+          photo_data_url: fields.photoIds.includes("legacy") ? previous!.photo_data_url : null,
         };
       } else {
         record = { ...previous!, ...updates };
