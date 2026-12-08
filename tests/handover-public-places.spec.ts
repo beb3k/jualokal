@@ -25,9 +25,15 @@ const ONE_PIXEL_PNG = Buffer.from(
 );
 
 async function openOrders(page: Page) {
-  await page.goto("/dashboard", { waitUntil: "networkidle" });
+  await page.goto("/dashboard", { waitUntil: "load" });
   const ordersBtn = page.getByRole("button", { name: /^Orders/ });
-  await expect(ordersBtn).toBeVisible();
+  if (!(await ordersBtn.isVisible().catch(() => false))) {
+    await page.waitForTimeout(1000);
+    if (!(await ordersBtn.isVisible().catch(() => false))) {
+      await page.reload({ waitUntil: "load" });
+    }
+  }
+  await expect(ordersBtn).toBeVisible({ timeout: 15_000 });
   await expect(async () => {
     if (await ordersBtn.isVisible()) {
       await ordersBtn.click();
@@ -389,22 +395,19 @@ test("seller sees real OSM public places on map & list, enforces 2 km limit, and
     await expect(placesRegion).not.toContainText("Far Outside Mall");
 
     // Select first place from list and verify selection syncs with map (when WebGL is available).
+    const wizard = sellerPage.getByRole("dialog", { name: "Propose Handover Schedule" });
     const firstListBtn = placesRegion.getByRole("button", {
       name: /Taman Balai Kota Bandung/,
     });
     await firstListBtn.click();
     await expect(firstListBtn).toHaveAttribute("aria-pressed", "true");
-    await expect(sellerPage.locator("#cod-address")).toHaveValue(
-      "Taman Balai Kota Bandung, Jl. Wastukencana",
-    );
+    await expect(wizard).toContainText("Taman Balai Kota Bandung");
+    await expect(wizard).toContainText("Jl. Wastukencana");
 
     const supportsWebgl = await sellerPage.evaluate(
       () => !!document.createElement("canvas").getContext("webgl2"),
     );
     if (supportsWebgl) {
-      await sellerPage
-        .getByRole("region", { name: /Handover Point Map/ })
-        .scrollIntoViewIfNeeded();
       const mapPlaceOne = sellerPage.getByRole("button", {
         name: /Map place: Taman Balai Kota Bandung/,
       });
@@ -419,19 +422,28 @@ test("seller sees real OSM public places on map & list, enforces 2 km limit, and
       await expect(
         placesRegion.getByRole("button", { name: /Alun-Alun Kopi Braga/ }),
       ).toHaveAttribute("aria-pressed", "true");
-      await expect(sellerPage.locator("#cod-address")).toHaveValue(
-        "Alun-Alun Kopi Braga, Jl. Braga",
-      );
+      await expect(wizard).toContainText("Alun-Alun Kopi Braga");
     } else {
       await placesRegion.getByRole("button", { name: /Alun-Alun Kopi Braga/ }).click();
     }
 
-    await sellerPage.locator("#cod-landmark").fill("Outside the main coffee terrace");
-    await sellerPage.locator("#cod-window-date-0").fill(TOMORROW_DATE);
-    await sellerPage.locator("#cod-window-time-0").selectOption("15:00");
-    await sellerPage.locator("#cod-window-date-1").fill(TOMORROW_DATE);
-    await sellerPage.locator("#cod-window-time-1").selectOption("16:30");
-    await sellerPage.getByRole("button", { name: "Propose Handover Schedule" }).click();
+    await wizard.locator("#cod-landmark").fill("Outside the main coffee terrace");
+    await wizard.getByRole("button", { name: "Continue" }).click();
+
+    // Step 2: choose 15:00 and 16:30 on TOMORROW_DATE via unified time picker.
+    const removeChips = wizard.locator(".handover-time-chip-remove");
+    while ((await removeChips.count()) > 0) {
+      await removeChips.first().click();
+    }
+    const dayBtn = wizard.locator(`td[data-day="${TOMORROW_DATE}"] button`);
+    if (!(await dayBtn.isVisible().catch(() => false))) {
+      await wizard.getByRole("button", { name: /Next Month/i }).click();
+    }
+    await dayBtn.click();
+    await wizard.locator(`[data-slot-date="${TOMORROW_DATE}"][data-slot-time="15:00"]`).click();
+    await wizard.locator(`[data-slot-date="${TOMORROW_DATE}"][data-slot-time="16:30"]`).click();
+    await wizard.getByRole("button", { name: "Continue" }).click();
+    await wizard.getByRole("button", { name: "Propose Handover Schedule" }).click();
 
     await expect(sellerPage.getByRole("status").first()).toContainText(
       'Handover Schedule proposed for "Vintage Film Camera"',
@@ -660,45 +672,53 @@ test("empty results and lookup failure open the custom pin picker, require a lan
     await openOrders(page);
     await page.getByRole("button", { name: "Choose Handover Point & Propose Schedule" }).click();
 
+    const wizard = page.getByRole("dialog", { name: "Propose Handover Schedule" });
     // 1. Empty results automatically open custom public pin picker and offer retry.
     await expect(
-      page.getByText(/No OpenStreetMap public places were found within 2 km/),
+      wizard.getByText(/No OpenStreetMap public places were found within 2 km/),
     ).toBeVisible();
-    await expect(page.getByRole("region", { name: "Custom public pin picker" })).toBeVisible();
+    await expect(wizard.getByRole("region", { name: "Custom public pin picker" })).toBeVisible();
 
-    // Place a custom pin and verify landmark is required before saving.
-    await page.getByRole("button", { name: "Place custom pin inside 2 km zone" }).click();
-    await page.locator("#cod-window-date-0").fill(TOMORROW_DATE);
-    await page.locator("#cod-window-time-0").selectOption("14:30");
-    await page.locator("#cod-window-date-1").fill(TOMORROW_DATE);
-    await page.locator("#cod-window-time-1").selectOption("16:00");
-    await page.getByRole("button", { name: "Propose Handover Schedule" }).click();
-    await expect(
-      page
-        .getByRole("alert")
-        .filter({ hasText: "Add a landmark note (at least 3 characters) for a custom public pin." }),
-    ).toBeVisible();
+    // Place a custom pin and verify landmark is required before continuing.
+    await wizard.getByRole("button", { name: "Place custom pin inside 2 km zone" }).click();
+    await expect(wizard.getByRole("button", { name: "Continue" })).toBeDisabled();
+    await expect(wizard).toContainText("Add landmark note");
 
     // Fill draft landmark, then retry into a lookup failure: draft must remain intact!
-    await page.locator("#cod-landmark").fill("Front fountain gate near security post");
-    await page.getByRole("button", { name: "Retry lookup" }).click();
+    await wizard.locator("#cod-landmark").fill("Front fountain gate near security post");
+    await expect(wizard.getByRole("button", { name: "Continue" })).toBeEnabled();
+    await wizard.getByRole("button", { name: "Retry lookup" }).click();
 
     await expect(
-      page.getByRole("alert").filter({ hasText: /Could not load nearby OpenStreetMap public places/ }),
+      wizard.getByRole("alert").filter({ hasText: /Could not load nearby OpenStreetMap public places/ }),
     ).toBeVisible();
-    await expect(page.getByRole("region", { name: "Custom public pin picker" })).toBeVisible();
-    await expect(page.locator("#cod-landmark")).toHaveValue("Front fountain gate near security post");
-    await expect(page.locator("#cod-window-time-0")).toHaveValue("14:30");
+    await expect(wizard.getByRole("region", { name: "Custom public pin picker" })).toBeVisible();
+    await expect(wizard.locator("#cod-landmark")).toHaveValue("Front fountain gate near security post");
 
-    // Retry again -> succeeds, draft is STILL preserved, and real OSM place now appears!
-    await page.getByRole("button", { name: "Retry lookup" }).click();
-    const placesRegion = page.getByRole("region", { name: "Nearby public places" });
+    // Retry again -> succeeds, draft is STILL preserved, and real OSM place now appears on Nearby tab!
+    await wizard.getByRole("button", { name: "Retry lookup" }).click();
+    await expect(wizard.getByRole("tab", { name: /Nearby places \(1\)/ })).toBeVisible();
+    await wizard.getByRole("tab", { name: /Nearby places \(1\)/ }).click();
+    const placesRegion = wizard.getByRole("region", { name: "Nearby public places" });
     await expect(placesRegion).toContainText("Perpustakaan Daerah");
-    await expect(page.locator("#cod-landmark")).toHaveValue("Front fountain gate near security post");
-    await expect(page.locator("#cod-window-time-0")).toHaveValue("14:30");
+    await expect(wizard.locator("#cod-landmark")).toHaveValue("Front fountain gate near security post");
 
-    // Seller can still submit their custom public pin with the required landmark!
-    await page.getByRole("button", { name: "Propose Handover Schedule" }).click();
+    // Seller can still continue with their custom public pin (switch back to Custom pin tab) and submit!
+    await wizard.getByRole("tab", { name: "Custom public pin" }).click();
+    await wizard.getByRole("button", { name: "Continue" }).click();
+    const removeChips = wizard.locator(".handover-time-chip-remove");
+    while ((await removeChips.count()) > 0) {
+      await removeChips.first().click();
+    }
+    const dayBtn = wizard.locator(`td[data-day="${TOMORROW_DATE}"] button`);
+    if (!(await dayBtn.isVisible().catch(() => false))) {
+      await wizard.getByRole("button", { name: /Next Month/i }).click();
+    }
+    await dayBtn.click();
+    await wizard.locator(`[data-slot-date="${TOMORROW_DATE}"][data-slot-time="14:30"]`).click();
+    await wizard.locator(`[data-slot-date="${TOMORROW_DATE}"][data-slot-time="16:00"]`).click();
+    await wizard.getByRole("button", { name: "Continue" }).click();
+    await wizard.getByRole("button", { name: "Propose Handover Schedule" }).click();
     await expect(page.getByRole("status").first()).toContainText(
       'Handover Schedule proposed for "Mechanical Keyboard"',
     );

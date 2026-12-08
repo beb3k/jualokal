@@ -30,6 +30,9 @@ export type InboxThread = {
   timestamp: number;
   unread: boolean;
   lastMessageDirection?: "incoming" | "outgoing" | null;
+  thumbnailUrl?: string | null;
+  orderStatusLabel?: string | null;
+  priceIdr?: number | null;
 };
 export type ChatMessage = {
   id: string;

@@ -80,12 +80,15 @@ import {
 } from "@/handover-resolution";
 import { isPublicHandoverDistance, type HandoverPointSource } from "@/handover-places";
 import {
+  formatWibDate,
   HANDOVER_AGREEMENT_DEADLINE_MS,
   HANDOVER_COMPLETION_ALLOWANCE_MS,
+  HANDOVER_WINDOW_DURATION_MS,
   validateBuyerAdjustmentWindow,
   validateHandoverRescheduleApproval,
   validateHandoverRescheduleRequest,
   validateScheduleProposal,
+  WIB_OFFSET_MS,
   type HandoverPointKind,
   type HandoverWindowInput,
 } from "@/handover-schedule";
@@ -3629,6 +3632,239 @@ export const adminResolveDispute = createServerFn({ method: "POST" })
             error instanceof Error
               ? error.message
               : "Gagal menyimpan keputusan mediasi Admin.",
+        };
+      }
+    },
+  );
+
+function formatWibClockHm(timestampMs: number): string {
+  const shifted = new Date(timestampMs + WIB_OFFSET_MS);
+  const hh = String(shifted.getUTCHours()).padStart(2, "0");
+  const mm = String(shifted.getUTCMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+export const toggleDemoHandoverTime = createServerFn({ method: "POST" })
+  .inputValidator((raw: unknown): { orderId: string; advance: boolean } => {
+    if (typeof raw !== "object" || raw === null) {
+      throw new Error("Invalid demo handover time request.");
+    }
+    const data = raw as Record<string, unknown>;
+    const orderId = typeof data.orderId === "string" ? data.orderId.trim() : "";
+    if (!orderId) {
+      throw new Error("Order ID is required.");
+    }
+    if (typeof data.advance !== "boolean") {
+      throw new Error("Advance flag must be a boolean.");
+    }
+    return { orderId, advance: data.advance };
+  })
+  .handler(
+    async ({
+      data,
+    }): Promise<
+      | { ok: true; order: MarketplaceOrderItem; message: string }
+      | { ok: false; message: string }
+    > => {
+      const user = await getSessionUser();
+      if (!user) {
+        return { ok: false, message: "Sign in to toggle demo handover time." };
+      }
+      if (!isPresenceDemoHelperAllowedOnServer()) {
+        return {
+          ok: false,
+          message: "The local/demo handover time helper is not enabled on this server.",
+        };
+      }
+
+      const orderRef = marketplaceOrdersCollection().doc(data.orderId);
+      try {
+        const outcome = await getAdminFirestore().runTransaction(async (transaction) => {
+          const orderSnap = await transaction.get(orderRef);
+          if (!orderSnap.exists) {
+            throw new Error("Order not found.");
+          }
+          const order = orderSnap.data() as Partial<MarketplaceOrderDocument>;
+          if (
+            !order.listing_snapshot ||
+            typeof order.buyer_id !== "string" ||
+            typeof order.seller_id !== "string"
+          ) {
+            throw new Error("Order data is incomplete.");
+          }
+
+          const actorRole: "buyer" | "seller" | null =
+            order.buyer_id === user.id
+              ? "buyer"
+              : order.seller_id === user.id
+                ? "seller"
+                : null;
+          if (actorRole === null) {
+            throw new Error("Only the buyer or seller of this order can toggle demo handover time.");
+          }
+          if (order.safety_hold_active || order.safety_hold) {
+            throw new Error("This order is under a Safety Hold.");
+          }
+          if (order.escrow_status !== "held") {
+            throw new Error("This order has already been settled.");
+          }
+          if (normalizeOrderStatus(order.status) !== "handover_scheduled") {
+            throw new Error(
+              "Advance to handover time is only available after a handover schedule is agreed.",
+            );
+          }
+          if (
+            typeof order.meeting_closed_at_ms === "number" &&
+            Number.isFinite(order.meeting_closed_at_ms)
+          ) {
+            throw new Error("This handover meeting is already closed.");
+          }
+          if (
+            (typeof order.buyer_handover_confirmed_at_ms === "number" &&
+              Number.isFinite(order.buyer_handover_confirmed_at_ms)) ||
+            (typeof order.seller_handover_confirmed_at_ms === "number" &&
+              Number.isFinite(order.seller_handover_confirmed_at_ms))
+          ) {
+            throw new Error(
+              "Demo handover time is locked once either party submits a handover confirmation.",
+            );
+          }
+
+          const counterpartyId =
+            actorRole === "buyer" ? order.seller_id : order.buyer_id;
+          const counterpartySnap = await transaction.get(memberProfileRef(counterpartyId));
+          const counterparty = counterpartySnap.data() as MemberProfile | undefined;
+
+          const nowMs = Date.now();
+
+          if (data.advance) {
+            const currentWindow =
+              order.agreed_schedule?.window ??
+              (typeof order.handover_start_ms === "number" &&
+              typeof order.handover_end_ms === "number"
+                ? {
+                    id: `${formatWibDate(order.handover_start_ms)}_${order.handover_time ?? formatWibClockHm(order.handover_start_ms)}`,
+                    date: formatWibDate(order.handover_start_ms),
+                    start_time: order.handover_time ?? formatWibClockHm(order.handover_start_ms),
+                    end_time: formatWibClockHm(order.handover_end_ms),
+                    start_ms: order.handover_start_ms,
+                    end_ms: order.handover_end_ms,
+                  }
+                : null);
+
+            if (!currentWindow) {
+              throw new Error("An agreed handover window is required before advancing demo time.");
+            }
+
+            const preservedOriginal =
+              order.demo_original_handover_window ?? currentWindow;
+
+            const shiftedStartMs = nowMs - 2 * 60 * 1000;
+            const shiftedEndMs = shiftedStartMs + HANDOVER_WINDOW_DURATION_MS;
+            const shiftedDate = formatWibDate(shiftedStartMs);
+            const shiftedStartTime = formatWibClockHm(shiftedStartMs);
+            const shiftedEndTime = formatWibClockHm(shiftedEndMs);
+            const shiftedWindow = {
+              id: `${shiftedDate}_${shiftedStartTime}`,
+              date: shiftedDate,
+              start_time: shiftedStartTime,
+              end_time: shiftedEndTime,
+              start_ms: shiftedStartMs,
+              end_ms: shiftedEndMs,
+            };
+
+            const nextAgreedSchedule = order.agreed_schedule
+              ? { ...order.agreed_schedule, window: shiftedWindow }
+              : null;
+
+            transaction.update(orderRef, {
+              agreed_schedule: nextAgreedSchedule,
+              handover_time: shiftedStartTime,
+              handover_start_ms: shiftedStartMs,
+              handover_end_ms: shiftedEndMs,
+              demo_handover_time_advanced: true,
+              demo_original_handover_window: preservedOriginal,
+              updated_at: FieldValue.serverTimestamp(),
+            });
+
+            const updatedOrder = mapOrderDocumentToItem(
+              orderRef.id,
+              {
+                ...order,
+                agreed_schedule: nextAgreedSchedule,
+                handover_time: shiftedStartTime,
+                handover_start_ms: shiftedStartMs,
+                handover_end_ms: shiftedEndMs,
+                demo_handover_time_advanced: true,
+                demo_original_handover_window: preservedOriginal,
+              },
+              actorRole,
+              counterparty,
+            );
+
+            return {
+              order: updatedOrder,
+              message:
+                "Demo handover time active: window shifted to right now so you can verify presence and complete mutual handover.",
+            };
+          }
+
+          // Turning OFF: restore original window and clear demo-window presence records.
+          const original = order.demo_original_handover_window;
+          if (!original) {
+            return {
+              order: mapOrderDocumentToItem(orderRef.id, order, actorRole, counterparty),
+              message: "Handover schedule is already at its original time.",
+            };
+          }
+
+          const restoredAgreedSchedule = order.agreed_schedule
+            ? { ...order.agreed_schedule, window: original }
+            : null;
+
+          transaction.update(orderRef, {
+            agreed_schedule: restoredAgreedSchedule,
+            handover_time: original.start_time,
+            handover_start_ms: original.start_ms,
+            handover_end_ms: original.end_ms,
+            buyer_presence: null,
+            seller_presence: null,
+            demo_handover_time_advanced: false,
+            demo_original_handover_window: null,
+            updated_at: FieldValue.serverTimestamp(),
+          });
+
+          const updatedOrder = mapOrderDocumentToItem(
+            orderRef.id,
+            {
+              ...order,
+              agreed_schedule: restoredAgreedSchedule,
+              handover_time: original.start_time,
+              handover_start_ms: original.start_ms,
+              handover_end_ms: original.end_ms,
+              buyer_presence: null,
+              seller_presence: null,
+              demo_handover_time_advanced: false,
+              demo_original_handover_window: null,
+            },
+            actorRole,
+            counterparty,
+          );
+
+          return {
+            order: updatedOrder,
+            message: "Original handover schedule restored.",
+          };
+        });
+
+        return { ok: true, ...outcome };
+      } catch (error) {
+        return {
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not update demo handover time. Please try again.",
         };
       }
     },

@@ -430,41 +430,6 @@ test("seller proposes 2+ windows (including 21:30-22:00), buyer accepts or adjus
       ...baseOrder("Late Proposal Order"),
       created_at: Timestamp.fromMillis(nowMs - HANDOVER_PROPOSAL_DEADLINE_MS - 60_000),
     }),
-    db.collection("orders").doc(expiredAgreementOrderId).set({
-      ...baseOrder("Late Agreement Order"),
-      status: "schedule_proposed",
-      handover_point: publicPlacePoint,
-      handover_point_kind: "public",
-      handover_point_public_well_lit: true,
-      handover_address: "Alun-Alun Bandung",
-      handover_landmark: "North bench",
-      schedule_proposal: {
-        point_kind: "public",
-        public_and_well_lit: true,
-        front_gate_opt_in: false,
-        windows: [
-          {
-            id: `${tomorrow}_10:00`,
-            date: tomorrow,
-            start_time: "10:00",
-            end_time: "10:30",
-            start_ms: Date.parse(`${tomorrow}T10:00:00+07:00`),
-            end_ms: Date.parse(`${tomorrow}T10:30:00+07:00`),
-          },
-          {
-            id: `${tomorrow}_15:00`,
-            date: tomorrow,
-            start_time: "15:00",
-            end_time: "15:30",
-            start_ms: Date.parse(`${tomorrow}T15:00:00+07:00`),
-            end_ms: Date.parse(`${tomorrow}T15:30:00+07:00`),
-          },
-        ],
-        proposed_at_ms: nowMs - HANDOVER_AGREEMENT_DEADLINE_MS + 60_000,
-        proposed_by: seller.uid,
-      },
-      created_at: Timestamp.fromMillis(nowMs - HANDOVER_AGREEMENT_DEADLINE_MS - 60_000),
-    }),
     // Legacy seller-entered appointment (no schedule_proposal, no agreed_schedule)
     db.collection("orders").doc(legacyOrderId).set({
       ...baseOrder("Legacy Espresso Tamper"),
@@ -550,26 +515,42 @@ test("seller proposes 2+ windows (including 21:30-22:00), buyer accepts or adjus
       .getByRole("button", { name: "Choose Handover Point & Propose Schedule" })
       .click();
 
+    const wizard = sellerPage.getByRole("dialog", { name: "Propose Handover Schedule" });
+    await expect(wizard).toBeVisible();
+
     // Front gate checkbox is available for Trusted buyer, but MUST start unchecked.
-    await expect(sellerPage.locator("#cod-front-gate-opt-in")).not.toBeChecked();
+    await expect(wizard.locator("#cod-front-gate-opt-in")).not.toBeChecked();
 
-    await sellerPage.getByRole("button", { name: /Kopi Terang Braga/ }).click();
-    await sellerPage.locator("#cod-landmark").fill("Bright front terrace table");
-    await sellerPage.locator("#cod-window-date-0").fill(tomorrow);
-    await sellerPage.locator("#cod-window-time-0").selectOption("16:00");
-    await sellerPage.locator("#cod-window-date-1").fill(tomorrow);
-    await sellerPage.locator("#cod-window-time-1").selectOption("21:30");
+    await wizard
+      .getByRole("region", { name: "Nearby public places" })
+      .getByRole("button", { name: /Kopi Terang Braga/ })
+      .click();
+    await wizard.locator("#cod-landmark").fill("Bright front terrace table");
+    await wizard.getByRole("button", { name: "Continue" }).click();
 
-    // Submitting 21:30-22:00 without well-lit confirmation is rejected.
-    await sellerPage.getByRole("button", { name: "Propose Handover Schedule" }).click();
-    await expect(
-      sellerPage
-        .getByRole("alert")
-        .filter({ hasText: /public, well-lit Handover Point/i }),
-    ).toBeVisible();
+    // Step 2: replace default slots with 16:00 and final 21:30-22:00 slot via unified time picker.
+    const removeChips = wizard.locator(".handover-time-chip-remove");
+    while ((await removeChips.count()) > 0) {
+      await removeChips.first().click();
+    }
+    const dayCellTomorrow = wizard.locator(`td[data-day="${tomorrow}"] button`);
+    if (!(await dayCellTomorrow.isVisible().catch(() => false))) {
+      await wizard.getByRole("button", { name: /Next Month/i }).click();
+    }
+    await dayCellTomorrow.click();
+    await wizard.locator(`[data-slot-date="${tomorrow}"][data-slot-time="16:00"]`).click();
+    await wizard.locator(`[data-slot-date="${tomorrow}"][data-slot-time="21:30"]`).click();
 
-    await sellerPage.locator("#cod-public-well-lit").check();
-    await sellerPage.getByRole("button", { name: "Propose Handover Schedule" }).click();
+    // Continuing with 21:30-22:00 without well-lit confirmation is blocked until checked.
+    await expect(wizard.getByRole("button", { name: "Continue" })).toBeDisabled();
+    await wizard.locator("#cod-public-well-lit").check();
+    await expect(wizard.getByRole("button", { name: "Continue" })).toBeEnabled();
+    await wizard.getByRole("button", { name: "Continue" }).click();
+
+    // Step 3: Review & Propose.
+    await expect(wizard).toContainText("Review & send proposal");
+    await expect(wizard).toContainText("21:30–22:00 WIB");
+    await wizard.getByRole("button", { name: "Propose Handover Schedule" }).click();
 
     await expect(sellerPage.getByRole("status").first()).toContainText(
       'Handover Schedule proposed for "Bluetooth Speaker"',
@@ -657,7 +638,7 @@ test("seller proposes 2+ windows (including 21:30-22:00), buyer accepts or adjus
     await expect(buyerSpeakerCard).toContainText("21:30–22:00 WIB");
 
     const buyerRepeatAndDeadline = await buyerPage.evaluate(
-      async ({ directId, expAgrId, date }) => {
+      async ({ directId, date }) => {
         const ordersMod = "/src/utils/orders.ts";
         const { acceptProposedHandoverWindow } = await import(
           /* @vite-ignore */ ordersMod
@@ -668,37 +649,48 @@ test("seller proposes 2+ windows (including 21:30-22:00), buyer accepts or adjus
         const switchOther = await acceptProposedHandoverWindow({
           data: { orderId: directId, windowId: `${date}_16:00` },
         });
-        const expiredAccept = await acceptProposedHandoverWindow({
-          data: { orderId: expAgrId, windowId: `${date}_10:00` },
-        });
-        return { repeatSame, switchOther, expiredAccept };
+        return { repeatSame, switchOther };
       },
-      { directId: directAcceptOrderId, expAgrId: expiredAgreementOrderId, date: tomorrow },
+      { directId: directAcceptOrderId, date: tomorrow },
     );
     expect(buyerRepeatAndDeadline.repeatSame.ok).toBe(true);
     expect(buyerRepeatAndDeadline.switchOther.ok).toBe(false);
-    expect(buyerRepeatAndDeadline.expiredAccept.ok).toBe(false);
 
     // 5. Front gate opt-in + Buyer adjustment -> Seller approval flow on adjustOrderId.
     const lampCard = sellerPage.locator("li.order-full-card", { hasText: "Desk Lamp" });
     await lampCard
       .getByRole("button", { name: "Choose Handover Point & Propose Schedule" })
       .click();
-    await sellerPage.locator("#cod-front-gate-opt-in").check();
-    await sellerPage.locator("#cod-landmark").fill("Outside the dark green front gate");
-    await sellerPage.locator("#cod-window-date-0").fill(tomorrow);
-    await sellerPage.locator("#cod-window-time-0").selectOption("10:00");
-    await sellerPage.locator("#cod-window-date-1").fill(tomorrow);
-    await sellerPage.locator("#cod-window-time-1").selectOption("17:30");
-    await sellerPage.getByRole("button", { name: "Propose Handover Schedule" }).click();
+    const lampWizard = sellerPage.getByRole("dialog", { name: "Propose Handover Schedule" });
+    await lampWizard.locator("#cod-front-gate-opt-in").check();
+    await lampWizard.locator("#cod-landmark").fill("Outside the dark green front gate");
+    await lampWizard.getByRole("button", { name: "Continue" }).click();
+
+    const lampRemoveChips = lampWizard.locator(".handover-time-chip-remove");
+    while ((await lampRemoveChips.count()) > 0) {
+      await lampRemoveChips.first().click();
+    }
+    const lampTomorrowBtn = lampWizard.locator(`td[data-day="${tomorrow}"] button`);
+    if (!(await lampTomorrowBtn.isVisible().catch(() => false))) {
+      await lampWizard.getByRole("button", { name: /Next Month/i }).click();
+    }
+    await lampTomorrowBtn.click();
+    await lampWizard.locator(`[data-slot-date="${tomorrow}"][data-slot-time="10:00"]`).click();
+    await lampWizard.locator(`[data-slot-date="${tomorrow}"][data-slot-time="17:30"]`).click();
+    await lampWizard.getByRole("button", { name: "Continue" }).click();
+    await lampWizard.getByRole("button", { name: "Propose Handover Schedule" }).click();
     await expect(lampCard).toContainText("Schedule Proposed");
 
     // Buyer requests a pre-18:00 adjustment on dayAfter; cannot self-approve.
     await buyerPage.getByRole("button", { name: "Refresh" }).click();
     const buyerLampCard = buyerPage.locator("li.order-full-card", { hasText: "Desk Lamp" });
     await buyerLampCard.getByRole("button", { name: "Request a different time" }).click();
-    await buyerLampCard.locator(`#adjust-date-${adjustOrderId}`).fill(dayAfter);
-    await buyerLampCard.locator(`#adjust-time-${adjustOrderId}`).selectOption("14:00");
+    const adjustDayBtn = buyerLampCard.locator(`td[data-day="${dayAfter}"] button`);
+    if (!(await adjustDayBtn.isVisible().catch(() => false))) {
+      await buyerLampCard.getByRole("button", { name: /Next Month/i }).click();
+    }
+    await adjustDayBtn.click();
+    await buyerLampCard.locator(`[data-slot-date="${dayAfter}"][data-slot-time="14:00"]`).click();
     await buyerLampCard.getByRole("button", { name: "Request Adjustment" }).click();
     await expect(buyerLampCard).toContainText("Pending buyer adjustment request");
     await expect(buyerLampCard).toContainText("14:00–14:30 WIB");
@@ -722,6 +714,56 @@ test("seller proposes 2+ windows (including 21:30-22:00), buyer accepts or adjus
     await expect(lampCard).toContainText("Handover Scheduled");
     await expect(lampCard).toContainText("14:00–14:30 WIB");
     await expect(lampCard).toContainText("Seller approved the buyer's requested time adjustment");
+
+    // 6. Expired 24-hour agreement deadline is rejected on server.
+    await db.collection("orders").doc(expiredAgreementOrderId).set({
+      ...baseOrder("Late Agreement Order"),
+      status: "schedule_proposed",
+      handover_point: publicPlacePoint,
+      handover_point_kind: "public",
+      handover_point_public_well_lit: true,
+      handover_address: "Alun-Alun Bandung",
+      handover_landmark: "North bench",
+      schedule_proposal: {
+        point_kind: "public",
+        public_and_well_lit: true,
+        front_gate_opt_in: false,
+        windows: [
+          {
+            id: `${tomorrow}_10:00`,
+            date: tomorrow,
+            start_time: "10:00",
+            end_time: "10:30",
+            start_ms: Date.parse(`${tomorrow}T10:00:00+07:00`),
+            end_ms: Date.parse(`${tomorrow}T10:30:00+07:00`),
+          },
+          {
+            id: `${tomorrow}_15:00`,
+            date: tomorrow,
+            start_time: "15:00",
+            end_time: "15:30",
+            start_ms: Date.parse(`${tomorrow}T15:00:00+07:00`),
+            end_ms: Date.parse(`${tomorrow}T15:30:00+07:00`),
+          },
+        ],
+        proposed_at_ms: nowMs - HANDOVER_AGREEMENT_DEADLINE_MS + 60_000,
+        proposed_by: seller.uid,
+      },
+      created_at: Timestamp.fromMillis(nowMs - HANDOVER_AGREEMENT_DEADLINE_MS - 60_000),
+    });
+    const expiredAccept = await buyerPage.evaluate(
+      async ({ expAgrId, date }) => {
+        const ordersMod = "/src/utils/orders.ts";
+        const { acceptProposedHandoverWindow } = await import(
+          /* @vite-ignore */ ordersMod
+        );
+        return acceptProposedHandoverWindow({
+          data: { orderId: expAgrId, windowId: `${date}_10:00` },
+        });
+      },
+      { expAgrId: expiredAgreementOrderId, date: tomorrow },
+    );
+    expect(expiredAccept.ok).toBe(false);
   } finally {
     await Promise.all([
       sellerContext.close(),

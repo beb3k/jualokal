@@ -576,6 +576,9 @@ export function mapOrderDocumentToItem(
           ? order.dispute_opened_by
           : null,
     presenceDemoHelperEnabled: isPresenceDemoHelperAllowedOnServer(),
+    demoHandoverTimeAdvanced: Boolean(
+      order.demo_handover_time_advanced && isPresenceDemoHelperAllowedOnServer(),
+    ),
     cancelledByBuyerBlock: order.cancellation_reason === "buyer_contact_block",
     cancellationReason,
     cancelledBy:

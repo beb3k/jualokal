@@ -337,6 +337,15 @@ export type MarketplaceOrderDocument = {
     buyer_agreed_at_ms: number;
     seller_approved_at_ms: number | null;
   } | null;
+  demo_handover_time_advanced?: boolean;
+  demo_original_handover_window?: {
+    id: string;
+    date: string;
+    start_time: string;
+    end_time: string;
+    start_ms: number;
+    end_ms: number;
+  } | null;
   reschedule_request?: {
     window: {
       id: string;

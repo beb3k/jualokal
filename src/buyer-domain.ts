@@ -210,6 +210,7 @@ export type MarketplaceOrderItem = {
   disputeCaseType?: "incomplete_handover" | null;
   disputeOpenedBy?: OrderParty | null;
   presenceDemoHelperEnabled?: boolean;
+  demoHandoverTimeAdvanced?: boolean;
   cancelledByBuyerBlock?: boolean;
   cancellationReason?: OrderTerminationReason | null;
   cancelledBy?: OrderParty | "system" | null;

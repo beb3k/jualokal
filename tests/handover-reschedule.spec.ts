@@ -517,8 +517,14 @@ test("buyer reschedules once (>12h), chat alone cannot change appointment, selle
 
     // 3. Buyer requests reschedule on Ceramic Kettle (>12h); original stays active while pending.
     await buyerApproveCard.getByRole("button", { name: /Request Reschedule/ }).click();
-    await buyerApproveCard.locator(`#reschedule-date-${approveOrderId}`).fill(inThreeDays);
-    await buyerApproveCard.locator(`#reschedule-time-${approveOrderId}`).selectOption("21:30");
+    const approveDayBtn = buyerApproveCard.locator(`td[data-day="${inThreeDays}"] button`);
+    if (!(await approveDayBtn.isVisible().catch(() => false))) {
+      await buyerApproveCard.getByRole("button", { name: /Next Month/i }).click();
+    }
+    await approveDayBtn.click();
+    await buyerApproveCard
+      .locator(`[data-slot-date="${inThreeDays}"][data-slot-time="21:30"]`)
+      .click();
     await buyerApproveCard.getByRole("button", { name: "Submit Reschedule Request" }).click();
 
     await expect(buyerApproveCard).toContainText("Pending handover reschedule request");
@@ -564,8 +570,14 @@ test("buyer reschedules once (>12h), chat alone cannot change appointment, selle
       hasText: "Camping Lantern",
     });
     await buyerDeclineCard.getByRole("button", { name: /Request Reschedule/ }).click();
-    await buyerDeclineCard.locator(`#reschedule-date-${declineOrderId}`).fill(inThreeDays);
-    await buyerDeclineCard.locator(`#reschedule-time-${declineOrderId}`).selectOption("16:00");
+    const declineDayBtn = buyerDeclineCard.locator(`td[data-day="${inThreeDays}"] button`);
+    if (!(await declineDayBtn.isVisible().catch(() => false))) {
+      await buyerDeclineCard.getByRole("button", { name: /Next Month/i }).click();
+    }
+    await declineDayBtn.click();
+    await buyerDeclineCard
+      .locator(`[data-slot-date="${inThreeDays}"][data-slot-time="16:00"]`)
+      .click();
     await buyerDeclineCard.getByRole("button", { name: "Submit Reschedule Request" }).click();
 
     await sellerPage.getByRole("button", { name: "Refresh" }).click();

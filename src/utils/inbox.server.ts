@@ -1,6 +1,12 @@
 import type { DocumentSnapshot, QueryDocumentSnapshot } from "firebase-admin/firestore";
 import type { ChatTarget, InboxThread } from "@/chat";
-import { getBuyerTierLabel, isActiveOrderStatus } from "@/buyer-domain";
+import {
+  formatOrderStatusLabel,
+  getBuyerTierLabel,
+  isActiveOrderStatus,
+  normalizeOrderStatus,
+} from "@/buyer-domain";
+import { photoUrl } from "@/photo-domain";
 import { getSellerTierLabel, normalizeSellerTier } from "@/seller-domain";
 import {
   getAdminFirestore,
@@ -18,8 +24,21 @@ type Subject = {
   buyerId: string;
   sellerId: string;
   createdAt: number;
+  thumbnailUrl: string | null;
+  orderStatusLabel: string | null;
+  priceIdr: number | null;
   thread?: QueryDocumentSnapshot;
 };
+
+function resolveFirstPhotoUrl(photoIds: unknown, fallbackDataUrl: unknown): string | null {
+  if (Array.isArray(photoIds) && typeof photoIds[0] === "string" && photoIds[0].trim()) {
+    return photoUrl(photoIds[0]);
+  }
+  if (typeof fallbackDataUrl === "string" && fallbackDataUrl.trim()) {
+    return fallbackDataUrl;
+  }
+  return null;
+}
 
 async function activeInbox() {
   const user = await getSessionUser();
@@ -36,12 +55,30 @@ async function activeInbox() {
     orders
       .where("buyer_id", "==", user.id)
       .where("escrow_status", "==", "held")
-      .select("buyer_id", "seller_id", "status", "listing_snapshot.title", "created_at")
+      .select(
+        "buyer_id",
+        "seller_id",
+        "status",
+        "listing_snapshot.title",
+        "listing_snapshot.photo_ids",
+        "listing_snapshot.photo_data_url",
+        "listing_snapshot.price_idr",
+        "created_at",
+      )
       .get(),
     orders
       .where("seller_id", "==", user.id)
       .where("escrow_status", "==", "held")
-      .select("buyer_id", "seller_id", "status", "listing_snapshot.title", "created_at")
+      .select(
+        "buyer_id",
+        "seller_id",
+        "status",
+        "listing_snapshot.title",
+        "listing_snapshot.photo_ids",
+        "listing_snapshot.photo_data_url",
+        "listing_snapshot.price_idr",
+        "created_at",
+      )
       .get(),
   ]);
 
@@ -50,7 +87,15 @@ async function activeInbox() {
   const listingIds = new Set<string>(listingThreads.map((doc) => doc.get("subject_id")));
   const listings = listingIds.size
     ? await db.getAll(...Array.from(listingIds, (id) => sellerListingsCollection().doc(id)), {
-        fieldMask: ["seller_id", "status", "title", "created_at"],
+        fieldMask: [
+          "seller_id",
+          "status",
+          "title",
+          "photo_ids",
+          "photo_data_url",
+          "price_idr",
+          "created_at",
+        ],
       })
     : [];
   const byListing = new Map(listings.map((doc) => [doc.id, doc]));
@@ -60,6 +105,7 @@ async function activeInbox() {
     if (listing?.get("status") !== "active" || listing.get("seller_id") !== thread.get("seller_id"))
       continue;
     const buyerId: string = thread.get("buyer_id");
+    const rawPrice = listing.get("price_idr");
     subjects.push({
       thread,
       title: listing.get("title"),
@@ -67,6 +113,12 @@ async function activeInbox() {
       sellerId: thread.get("seller_id"),
       target: { kind: "listing", id: listing.id, buyerId },
       createdAt: listing.get("created_at")?.toMillis() ?? 0,
+      thumbnailUrl: resolveFirstPhotoUrl(
+        listing.get("photo_ids"),
+        listing.get("photo_data_url"),
+      ),
+      orderStatusLabel: null,
+      priceIdr: typeof rawPrice === "number" && Number.isFinite(rawPrice) ? rawPrice : null,
     });
   }
   // Paid orders created before chat_threads existed still have a private conversation.
@@ -76,6 +128,7 @@ async function activeInbox() {
     const buyerId: string = order.get("buyer_id");
     const sellerId: string = order.get("seller_id");
     if (thread && (thread.get("buyer_id") !== buyerId || thread.get("seller_id") !== sellerId)) continue;
+    const rawPrice = order.get("listing_snapshot.price_idr");
     subjects.push({
       thread,
       target: { kind: "order", id: order.id },
@@ -83,6 +136,12 @@ async function activeInbox() {
       sellerId,
       title: order.get("listing_snapshot.title"),
       createdAt: order.get("created_at")?.toMillis() ?? 0,
+      thumbnailUrl: resolveFirstPhotoUrl(
+        order.get("listing_snapshot.photo_ids"),
+        order.get("listing_snapshot.photo_data_url"),
+      ),
+      orderStatusLabel: formatOrderStatusLabel(normalizeOrderStatus(order.get("status"))),
+      priceIdr: typeof rawPrice === "number" && Number.isFinite(rawPrice) ? rawPrice : null,
     });
   }
 
@@ -168,6 +227,9 @@ export async function loadInbox(): Promise<InboxThread[]> {
         timestamp,
         unread,
         lastMessageDirection,
+        thumbnailUrl: subject.thumbnailUrl,
+        orderStatusLabel: subject.orderStatusLabel,
+        priceIdr: subject.priceIdr,
       };
     }),
   );

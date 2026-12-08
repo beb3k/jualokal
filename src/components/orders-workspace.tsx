@@ -12,7 +12,6 @@ import {
   Home,
   ImageIcon,
   MapPin,
-  Plus,
   RefreshCw,
   RotateCcw,
   Scale,
@@ -60,10 +59,12 @@ import {
   MAX_HANDOVER_MEETINGS,
 } from "@/handover-resolution";
 import { HandoverLocationMap } from "@/components/handover-location-map";
+import { HandoverProposalWizard } from "@/components/handover-proposal-wizard";
 import { ChatPanel } from "@/components/chat-panel";
 import { PhotoUploader } from "@/components/photo-uploader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { HandoverTimePicker } from "@/components/ui/handover-time-picker";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatRupiah } from "@/format";
@@ -115,6 +116,7 @@ import {
   reviewHandoverReschedule,
   reviewHandoverScheduleAdjustment,
   submitMaterialMismatch,
+  toggleDemoHandoverTime,
 } from "@/utils/orders";
 import { getMyPaymentSessions } from "@/utils/payments";
 import { fileSafetyReport } from "@/utils/safety";
@@ -136,11 +138,6 @@ function getOrderStepNumber(status: OrderStatus): number {
   }
   if (status === "completed" || status === "refunded") return 4;
   return 1;
-}
-
-function formatSlotRangeLabel(startTime: string): string {
-  const endTime = computeWindowEndTime(startTime);
-  return endTime ? `${startTime}–${endTime} WIB` : `${startTime} WIB`;
 }
 
 function formatCoordsFallback(point: MapPoint) {
@@ -307,6 +304,7 @@ export function OrdersWorkspace({
 
   // Handover presence verification state
   const [checkingPresenceOrderId, setCheckingPresenceOrderId] = useState<string | null>(null);
+  const [togglingDemoTimeOrderId, setTogglingDemoTimeOrderId] = useState<string | null>(null);
   const [demoPresencePresetByOrder, setDemoPresencePresetByOrder] = useState<
     Record<string, DemoPresenceHelperPreset>
   >({});
@@ -559,6 +557,19 @@ export function OrdersWorkspace({
     setAcceptError(null);
   }
 
+  function handleSelectNearbyTab() {
+    setCustomPickerOpen(false);
+    setFrontGateOptIn(false);
+    if (pinSource === "custom_pin" && !customPoint) {
+      setPinSource("osm_directory");
+    } else if (selectedPlaceId) {
+      setPinSource("osm_directory");
+    } else {
+      setPinSource("osm_directory");
+    }
+    setAcceptError(null);
+  }
+
   function handleToggleFrontGateOptIn(checked: boolean) {
     setFrontGateOptIn(checked);
     setAcceptError(null);
@@ -574,35 +585,6 @@ export function OrdersWorkspace({
     } else {
       setPinSource(selectedPlaceId ? "osm_directory" : "custom_pin");
     }
-  }
-
-  function handleUpdateWindow(index: number, field: "date" | "startTime", value: string) {
-    setProposedWindows((current) =>
-      current.map((entry, idx) => (idx === index ? { ...entry, [field]: value } : entry)),
-    );
-    setAcceptError(null);
-  }
-
-  function handleAddWindow() {
-    setProposedWindows((current) => {
-      if (current.length >= HANDOVER_MAX_PROPOSED_WINDOWS) return current;
-      const last = current[current.length - 1];
-      const baseDate = last?.date || formatWibDate(Date.now() + 24 * 60 * 60 * 1000);
-      const usedKeys = new Set(current.map((item) => `${item.date}_${item.startTime}`));
-      const nextSlot =
-        HANDOVER_WINDOW_START_SLOTS.find((slot) => !usedKeys.has(`${baseDate}_${slot}`)) ??
-        "17:00";
-      return [...current, { date: baseDate, startTime: nextSlot }];
-    });
-    setAcceptError(null);
-  }
-
-  function handleRemoveWindow(index: number) {
-    setProposedWindows((current) => {
-      if (current.length <= HANDOVER_MIN_PROPOSED_WINDOWS) return current;
-      return current.filter((_, idx) => idx !== index);
-    });
-    setAcceptError(null);
   }
 
   async function handlePickCodPoint(point: MapPoint) {
@@ -1230,6 +1212,39 @@ export function OrdersWorkspace({
     }
   }
 
+  async function handleToggleDemoHandoverTime(
+    order: MarketplaceOrderItem,
+    advance: boolean,
+  ) {
+    setOrderNotice(null);
+    setTogglingDemoTimeOrderId(order.id);
+    try {
+      const result = await toggleDemoHandoverTime({
+        data: { orderId: order.id, advance },
+      });
+      if (!result.ok) {
+        setOrderNotice({ kind: "error", text: result.message });
+        return;
+      }
+      onOrdersChange(
+        orders.map((item) => (item.id === result.order.id ? result.order : item)),
+      );
+      setClockNowMs(Date.now());
+      window.dispatchEvent(new Event("jualokal-orders-changed"));
+      setOrderNotice({
+        kind: "success",
+        text: result.message,
+      });
+    } catch {
+      setOrderNotice({
+        kind: "error",
+        text: "Could not update demo handover time. Please try again.",
+      });
+    } finally {
+      setTogglingDemoTimeOrderId(null);
+    }
+  }
+
   async function handleConfirmHandoverDeclaration(order: MarketplaceOrderItem) {
     setOrderNotice(null);
     setConfirmingOrderId(order.id);
@@ -1640,500 +1655,55 @@ export function OrdersWorkspace({
       </header>
 
       {acceptingOrder ? (
-        <main
-          aria-label={`Choose Handover Point within ${COD_HANDOVER_MAX_RADIUS_KM} km`}
-          className="seller-workspace-main"
-        >
-          <section
-            aria-label={`Handover Point Map (${COD_HANDOVER_MAX_RADIUS_KM} km Seller Convenience Zone)`}
-            className="seller-map-section"
-          >
-            {seller.homeAnchor ? (
-              <HandoverLocationMap
-                handoverPoint={isFrontGateSelected ? null : codPoint}
-                homeAnchor={seller.homeAnchor}
-                mode="seller-picker"
-                onPickPoint={(point) => void handlePickCodPoint(point)}
-                onSearchSelect={handleCodSearchSelect}
-                onSelectPublicPlace={handleSelectPublicPlace}
-                outOfBounds={codOutOfBounds}
-                publicPlaces={publicPlaces}
-                selectedPlaceId={selectedPlaceId}
-              />
-            ) : (
-              <div className="handover-missing-anchor">
-                <p>
-                  Your private Home Anchor is not saved yet. Set your Home Anchor in Seller Mode
-                  first.
-                </p>
-                {onOpenSellerMode ? (
-                  <Button onClick={onOpenSellerMode} type="button">
-                    Open Seller Mode
-                  </Button>
-                ) : null}
-              </div>
-            )}
-          </section>
+        <HandoverProposalWizard
+          codAddress={codAddress}
+          codDistanceKm={codDistanceKm}
+          codLandmark={codLandmark}
+          codOutOfBounds={codOutOfBounds}
+          codPoint={codPoint}
+          copiedId={copiedId}
+          customPickerOpen={customPickerOpen}
+          error={acceptError}
+          frontGateOptIn={frontGateOptIn}
+          geocodeFallbackNotice={geocodeFallbackNotice}
+          geocoding={geocoding}
+          isFrontGateSelected={isFrontGateSelected}
+          onClearError={() => setAcceptError(null)}
+          onClose={closeAcceptCod}
+          onCodAddressChange={setCodAddress}
+          onCodLandmarkChange={setCodLandmark}
+          onCodSearchSelect={handleCodSearchSelect}
+          onCopyCoordinates={(id, text) => void copyText(id, text)}
+          onDropCustomPinNearZone={handleDropCustomPinNearZone}
+          onOpenCustomPicker={handleOpenCustomPicker}
+          onOpenSellerMode={onOpenSellerMode}
+          onPickCodPoint={(point) => void handlePickCodPoint(point)}
+          onProposedWindowsChange={setProposedWindows}
+          onPublicAndWellLitChange={setPublicAndWellLit}
+          onReloadPublicPlaces={() => {
+            if (seller.homeAnchor) void loadNearbyPublicPlaces(seller.homeAnchor);
+          }}
+          onSelectNearbyTab={handleSelectNearbyTab}
+          onSelectPublicPlace={handleSelectPublicPlace}
+          onSubmit={handleSubmitAcceptCod}
+          onToggleFrontGateOptIn={handleToggleFrontGateOptIn}
+          order={acceptingOrder}
+          pinSource={pinSource}
+          placesNotice={placesNotice}
+          placesStatus={placesStatus}
+          proposalHasEveningWindow={proposalHasEveningWindow}
+          proposedWindows={proposedWindows}
+          publicAndWellLit={publicAndWellLit}
+          publicCoordinates={publicCoordinates}
+          publicPlaces={publicPlaces}
+          selectedPlace={selectedPlace}
+          selectedPlaceId={selectedPlaceId}
+          seller={seller}
+          submitting={submittingAccept}
+        />
+      ) : null}
 
-          <div className="seller-workspace-panel">
-            <section className="seller-panel-card">
-              <button className="buyer-back-btn" onClick={closeAcceptCod} type="button">
-                <ArrowLeft aria-hidden="true" className="size-4" />
-                Back to Orders
-              </button>
-
-              <div>
-                <p className="eyebrow">
-                  Propose Handover Schedule · {COD_HANDOVER_MAX_RADIUS_KM} km Seller Convenience
-                  Zone
-                </p>
-                <h1>{acceptingOrder.listingSnapshot.title}</h1>
-                <p className="seller-helper-text">
-                  Buyer: <strong>{acceptingOrder.counterpartyName}</strong>
-                  {acceptingOrder.buyerMemberTier ? (
-                    <> ({formatMemberTierLabel(acceptingOrder.buyerMemberTier)})</>
-                  ) : null}{" "}
-                  · <strong>{formatRupiah(acceptingOrder.listingSnapshot.priceIdr)}</strong>
-                </p>
-              </div>
-
-              <OrderStepper status={acceptingOrder.status} />
-
-              <div className="schedule-deadlines-bar" role="note">
-                <span>
-                  <Clock aria-hidden="true" className="seller-inline-icon" />{" "}
-                  <strong>Propose by (4h):</strong>{" "}
-                  {formatWibDateTime(acceptingOrder.proposalDeadlineMs)}
-                </span>
-                <span>
-                  <Calendar aria-hidden="true" className="seller-inline-icon" />{" "}
-                  <strong>Agree by (24h):</strong>{" "}
-                  {formatWibDateTime(acceptingOrder.agreementDeadlineMs)}
-                </span>
-                <span>
-                  <strong>Handover allowance (7d):</strong>{" "}
-                  {formatWibDateTime(acceptingOrder.completionDeadlineMs)}
-                </span>
-              </div>
-
-              {seller.homeAnchor ? (
-                <section aria-label="Nearby public places" className="handover-places-section">
-                  <div className="handover-places-header">
-                    <div>
-                      <p className="handover-places-title">Nearby public places (OpenStreetMap)</p>
-                      <p className="seller-helper-text">
-                        Select a public place from the map or list inside your{" "}
-                        {COD_HANDOVER_MAX_RADIUS_KM} km Seller Convenience Zone, or switch to a
-                        custom public pin. Your Home Anchor stays private.
-                      </p>
-                    </div>
-                    <div className="handover-places-actions">
-                      <button
-                        className="seller-copy-btn"
-                        disabled={placesStatus === "loading"}
-                        onClick={() =>
-                          seller.homeAnchor && void loadNearbyPublicPlaces(seller.homeAnchor)
-                        }
-                        type="button"
-                      >
-                        <RefreshCw aria-hidden="true" className="seller-inline-icon" />
-                        {placesStatus === "loading"
-                          ? "Loading…"
-                          : placesStatus === "error" || placesStatus === "empty"
-                            ? "Retry place lookup"
-                            : "Refresh places"}
-                      </button>
-                      <button
-                        aria-pressed={customPickerOpen || pinSource === "custom_pin"}
-                        className={
-                          customPickerOpen || pinSource === "custom_pin"
-                            ? "seller-copy-btn is-active"
-                            : "seller-copy-btn"
-                        }
-                        onClick={handleOpenCustomPicker}
-                        type="button"
-                      >
-                        <MapPin aria-hidden="true" className="seller-inline-icon" />
-                        Use custom public pin
-                      </button>
-                    </div>
-                  </div>
-
-                  {placesStatus === "loading" ? (
-                    <p className="seller-helper-text" role="status">
-                      Loading nearby OpenStreetMap public places within{" "}
-                      {COD_HANDOVER_MAX_RADIUS_KM} km…
-                    </p>
-                  ) : null}
-
-                  {placesNotice ? (
-                    <div
-                      className={
-                        placesStatus === "error"
-                          ? "handover-places-notice is-error"
-                          : "handover-places-notice"
-                      }
-                      role={placesStatus === "error" ? "alert" : "status"}
-                    >
-                      <p>{placesNotice}</p>
-                      <Button
-                        disabled={placesStatus === "loading"}
-                        onClick={() =>
-                          seller.homeAnchor && void loadNearbyPublicPlaces(seller.homeAnchor)
-                        }
-                        size="sm"
-                        type="button"
-                        variant="outline"
-                      >
-                        <RefreshCw aria-hidden="true" className="size-3.5" />
-                        Retry lookup
-                      </Button>
-                    </div>
-                  ) : null}
-
-                  {publicPlaces.length > 0 ? (
-                    <ul className="handover-places-list">
-                      {publicPlaces.map((place) => {
-                        const isSelected = selectedPlaceId === place.id;
-                        return (
-                          <li key={place.id}>
-                            <button
-                              aria-pressed={isSelected}
-                              className={
-                                isSelected
-                                  ? "handover-place-option is-selected"
-                                  : "handover-place-option"
-                              }
-                              onClick={() => handleSelectPublicPlace(place)}
-                              type="button"
-                            >
-                              <div className="handover-place-option-top">
-                                <strong>{place.name}</strong>
-                                <span className="handover-place-distance">
-                                  {formatDistanceKm(place.distanceKm)}
-                                </span>
-                              </div>
-                              <span className="handover-place-meta">
-                                {place.categoryLabel} · {place.address}
-                              </span>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  ) : null}
-
-                  {customPickerOpen || pinSource === "custom_pin" ? (
-                    <div
-                      aria-label="Custom public pin picker"
-                      className="handover-custom-picker-box"
-                      role="region"
-                    >
-                      <p className="handover-custom-picker-title">Custom public pin</p>
-                      <p className="seller-helper-text">
-                        Click the map inside your {COD_HANDOVER_MAX_RADIUS_KM} km zone, use the map
-                        search bar, or drop a starting pin below. A landmark note is required so the
-                        buyer knows where to meet.
-                      </p>
-                      <div className="handover-custom-picker-actions">
-                        <Button
-                          onClick={handleDropCustomPinNearZone}
-                          size="sm"
-                          type="button"
-                          variant="outline"
-                        >
-                          <MapPin aria-hidden="true" className="size-3.5" />
-                          Place custom pin inside 2 km zone
-                        </Button>
-                      </div>
-                    </div>
-                  ) : null}
-                </section>
-              ) : null}
-
-              {codDistanceKm !== null ? (
-                <div
-                  className={
-                    codOutOfBounds
-                      ? "cod-distance-indicator is-invalid"
-                      : "cod-distance-indicator is-valid"
-                  }
-                  role="status"
-                >
-                  {isFrontGateSelected ? (
-                    <Home aria-hidden="true" className="size-4" />
-                  ) : (
-                    <MapPin aria-hidden="true" className="size-4" />
-                  )}
-                  <span>
-                    {isFrontGateSelected
-                      ? "Seller front gate opted in for this transaction · Eligible only when all windows finish by 18:00 WIB"
-                      : codOutOfBounds
-                        ? `${formatDistanceKm(codDistanceKm)} from your Home Anchor · Outside the ${COD_HANDOVER_MAX_RADIUS_KM} km limit`
-                        : selectedPlace
-                          ? `${selectedPlace.name} · ${formatDistanceKm(codDistanceKm)} from your Home Anchor · Within ${COD_HANDOVER_MAX_RADIUS_KM} km`
-                          : `Custom public pin · ${formatDistanceKm(codDistanceKm)} from your Home Anchor · Within ${COD_HANDOVER_MAX_RADIUS_KM} km`}
-                  </span>
-                </div>
-              ) : (
-                <p className="seller-helper-text">
-                  Choose a nearby public place above or drop a custom public pin inside your{" "}
-                  {COD_HANDOVER_MAX_RADIUS_KM} km Seller Convenience Zone.
-                </p>
-              )}
-
-              <form className="seller-location-form" noValidate onSubmit={handleSubmitAcceptCod}>
-                {acceptingOrder.buyerMemberTier === "trusted" ? (
-                  <fieldset className="schedule-optin-fieldset">
-                    <legend className="schedule-fieldset-legend">
-                      Optional front gate (Trusted Member only)
-                    </legend>
-                    <label className="schedule-checkbox-row" htmlFor="cod-front-gate-opt-in">
-                      <input
-                        checked={frontGateOptIn}
-                        id="cod-front-gate-opt-in"
-                        name="frontGateOptIn"
-                        onChange={(event) => handleToggleFrontGateOptIn(event.target.checked)}
-                        type="checkbox"
-                      />
-                      <span>
-                        <strong>Opt in to offer my front gate for this transaction only</strong>
-                        <small>
-                          Off by default — member tier alone never discloses your front gate.
-                          Requires every offered 30-minute window to finish by 18:00 WIB.
-                        </small>
-                      </span>
-                    </label>
-                  </fieldset>
-                ) : (
-                  <p className="seller-helper-text">
-                    This transaction uses a public Handover Point. Front gate opt-in is available
-                    only for Trusted Members on pre-18:00 WIB windows.
-                  </p>
-                )}
-
-                {!isFrontGateSelected ? (
-                  <div className="seller-field-group">
-                    <div className="seller-field-header">
-                      <Label htmlFor="cod-address">Public Handover Point label</Label>
-                      <button
-                        className="seller-copy-btn"
-                        disabled={!publicCoordinates}
-                        onClick={() => {
-                          if (publicCoordinates) void copyText(`cod-draft-${publicCoordinates}`, publicCoordinates);
-                        }}
-                        type="button"
-                      >
-                        {publicCoordinates && copiedId === `cod-draft-${publicCoordinates}` ? (
-                          <>
-                            <Check aria-hidden="true" className="seller-inline-icon" /> Copied
-                          </>
-                        ) : (
-                          <>
-                            <Copy aria-hidden="true" className="seller-inline-icon" /> Copy coordinates
-                          </>
-                        )}
-                      </button>
-                    </div>
-                    <textarea
-                      className="seller-textarea"
-                      id="cod-address"
-                      onChange={(event) => setCodAddress(event.target.value)}
-                      placeholder={
-                        geocoding
-                          ? "Resolving public location label from OpenStreetMap…"
-                          : "Filled automatically when you select a public place or drop a pin"
-                      }
-                      rows={2}
-                      value={codAddress}
-                    />
-                    {geocodeFallbackNotice ? (
-                      <p className="seller-warning-text" role="status">
-                        {geocodeFallbackNotice}
-                      </p>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                <div className="seller-field-group">
-                  <Label htmlFor="cod-landmark">
-                    {isFrontGateSelected
-                      ? "Front-gate landmark note (required)"
-                      : pinSource === "custom_pin"
-                        ? "Landmark note (required for custom pin)"
-                        : "Landmark note (optional)"}
-                  </Label>
-                  <Input
-                    aria-required={isFrontGateSelected || pinSource === "custom_pin"}
-                    id="cod-landmark"
-                    maxLength={200}
-                    onChange={(event) => setCodLandmark(event.target.value)}
-                    placeholder={
-                      isFrontGateSelected
-                        ? "e.g. Outside the dark green front gate near the mailbox"
-                        : "e.g. Main park gate near the fountain"
-                    }
-                    required={isFrontGateSelected || pinSource === "custom_pin"}
-                    value={codLandmark}
-                  />
-                </div>
-
-                <fieldset className="schedule-windows-fieldset">
-                  <legend className="schedule-fieldset-legend">
-                    Proposed 30-minute WIB windows (at least {HANDOVER_MIN_PROPOSED_WINDOWS})
-                  </legend>
-                  <p className="seller-helper-text">
-                    Offer at least {HANDOVER_MIN_PROPOSED_WINDOWS} distinct future 30-minute windows
-                    within 07:00–22:00 WIB (final slot 21:30–22:00 WIB) and inside the 7-day
-                    handover allowance. The buyer chooses one window or requests an adjustment.
-                  </p>
-                  <div className="schedule-window-rows">
-                    {proposedWindows.map((win, index) => (
-                      <div className="schedule-window-row" key={index}>
-                        <div className="schedule-window-field">
-                          <Label htmlFor={`cod-window-date-${index}`}>
-                            Window {index + 1} date (WIB)
-                          </Label>
-                          <Input
-                            id={`cod-window-date-${index}`}
-                            max={formatWibDate(acceptingOrder.completionDeadlineMs)}
-                            min={formatWibDate(Date.now())}
-                            name={`windowDate_${index}`}
-                            onChange={(event) =>
-                              handleUpdateWindow(index, "date", event.target.value)
-                            }
-                            required
-                            type="date"
-                            value={win.date}
-                          />
-                        </div>
-                        <div className="schedule-window-field">
-                          <Label htmlFor={`cod-window-time-${index}`}>
-                            Window {index + 1} time (WIB)
-                          </Label>
-                          <select
-                            className="seller-select"
-                            id={`cod-window-time-${index}`}
-                            name={`windowStartTime_${index}`}
-                            onChange={(event) =>
-                              handleUpdateWindow(index, "startTime", event.target.value)
-                            }
-                            value={win.startTime}
-                          >
-                            {HANDOVER_WINDOW_START_SLOTS.map((slot) => (
-                              <option key={slot} value={slot}>
-                                {formatSlotRangeLabel(slot)}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        {proposedWindows.length > HANDOVER_MIN_PROPOSED_WINDOWS ? (
-                          <button
-                            aria-label={`Remove window ${index + 1}`}
-                            className="schedule-window-remove-btn"
-                            onClick={() => handleRemoveWindow(index)}
-                            title={`Remove window ${index + 1}`}
-                            type="button"
-                          >
-                            <Trash2 aria-hidden="true" className="size-4" />
-                          </button>
-                        ) : null}
-                      </div>
-                    ))}
-                  </div>
-                  {proposedWindows.length < HANDOVER_MAX_PROPOSED_WINDOWS ? (
-                    <Button
-                      onClick={handleAddWindow}
-                      size="sm"
-                      type="button"
-                      variant="outline"
-                    >
-                      <Plus aria-hidden="true" className="size-3.5" />
-                      Add another 30-minute window
-                    </Button>
-                  ) : null}
-                </fieldset>
-
-                {!isFrontGateSelected ? (
-                  <fieldset
-                    className={
-                      proposalHasEveningWindow
-                        ? "schedule-optin-fieldset is-highlighted"
-                        : "schedule-optin-fieldset"
-                    }
-                  >
-                    <legend className="schedule-fieldset-legend">
-                      {proposalHasEveningWindow
-                        ? "Evening safety confirmation (required from 18:00 WIB)"
-                        : "Public & well-lit point confirmation"}
-                    </legend>
-                    <label className="schedule-checkbox-row" htmlFor="cod-public-well-lit">
-                      <input
-                        checked={publicAndWellLit}
-                        id="cod-public-well-lit"
-                        name="publicAndWellLit"
-                        onChange={(event) => {
-                          setPublicAndWellLit(event.target.checked);
-                          setAcceptError(null);
-                        }}
-                        required={proposalHasEveningWindow}
-                        type="checkbox"
-                      />
-                      <span>
-                        <strong>
-                          Confirm this Handover Point is a public, well-lit location
-                        </strong>
-                        <small>
-                          Required whenever any offered window starts at or extends past 18:00 WIB
-                          (including 21:30–22:00 WIB).
-                        </small>
-                      </span>
-                    </label>
-                  </fieldset>
-                ) : null}
-
-                <div className="seller-privacy-banner">
-                  <ShieldCheck aria-hidden="true" className="seller-inline-icon" />
-                  <p>
-                    {isFrontGateSelected
-                      ? "Because you explicitly opted in for this Trusted Member transaction, only this buyer receives your front-gate pin and landmark note. Your 2 km convenience zone and home address stay private."
-                      : "The buyer receives only the chosen Handover Point, landmark, and proposed windows. Your Home Anchor, 2 km convenience zone, and nearby directory are never shared."}
-                  </p>
-                </div>
-
-                {acceptError ? (
-                  <p className="seller-feedback-error" role="alert">
-                    {acceptError}
-                  </p>
-                ) : null}
-
-                <div className="buyer-checkout-actions">
-                  <Button
-                    className="w-full"
-                    disabled={!seller.homeAnchor || submittingAccept}
-                    size="lg"
-                    type="submit"
-                  >
-                    {submittingAccept
-                      ? "Sending Handover Proposal…"
-                      : "Propose Handover Schedule"}
-                  </Button>
-                  <Button
-                    className="w-full"
-                    disabled={submittingAccept}
-                    onClick={closeAcceptCod}
-                    type="button"
-                    variant="outline"
-                  >
-                    Cancel
-                  </Button>
-                </div>
-              </form>
-            </section>
-          </div>
-        </main>
-      ) : (
-        <main aria-label="Orders" className="orders-page-main">
+      <main aria-label="Orders" className="orders-page-main">
           <div className="orders-page-header">
             <div>
               <p className="eyebrow">Transactions, Chat & Handover</p>
@@ -2582,41 +2152,30 @@ export function OrdersWorkspace({
                                   inside the 7-day allowance. The seller must approve it before the
                                   schedule is agreed.
                                 </p>
-                                <div className="schedule-window-row">
-                                  <div className="schedule-window-field">
-                                    <Label htmlFor={`adjust-date-${order.id}`}>
-                                      Preferred date (WIB)
-                                    </Label>
-                                    <Input
-                                      id={`adjust-date-${order.id}`}
-                                      max={formatWibDate(order.completionDeadlineMs)}
-                                      min={formatWibDate(Date.now())}
-                                      name="adjustmentDate"
-                                      onChange={(event) => setAdjustmentDate(event.target.value)}
-                                      required
-                                      type="date"
-                                      value={adjustmentDate}
-                                    />
-                                  </div>
-                                  <div className="schedule-window-field">
-                                    <Label htmlFor={`adjust-time-${order.id}`}>
-                                      Preferred 30-minute window (WIB)
-                                    </Label>
-                                    <select
-                                      className="seller-select"
-                                      id={`adjust-time-${order.id}`}
-                                      name="adjustmentTime"
-                                      onChange={(event) => setAdjustmentTime(event.target.value)}
-                                      value={adjustmentTime}
-                                    >
-                                      {HANDOVER_WINDOW_START_SLOTS.map((slot) => (
-                                        <option key={slot} value={slot}>
-                                          {formatSlotRangeLabel(slot)}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  </div>
-                                </div>
+                                <HandoverTimePicker
+                                  ariaLabel="Preferred adjustment date and time"
+                                  checkoutMs={order.createdAtMs}
+                                  disabledWindowIds={
+                                    new Set(
+                                      order.scheduleProposal?.windows.map((w) => w.id) ?? [],
+                                    )
+                                  }
+                                  forbidEvening={
+                                    order.scheduleProposal?.pointKind === "front_gate" ||
+                                    !order.scheduleProposal?.publicAndWellLit
+                                  }
+                                  maxDeadlineMs={order.completionDeadlineMs}
+                                  mode="single"
+                                  onChange={(next) => {
+                                    setAdjustmentDate(next.date);
+                                    setAdjustmentTime(next.startTime);
+                                  }}
+                                  value={
+                                    adjustmentDate && adjustmentTime
+                                      ? { date: adjustmentDate, startTime: adjustmentTime }
+                                      : null
+                                  }
+                                />
                                 <Button
                                   disabled={submittingAdjustment}
                                   size="sm"
@@ -2867,45 +2426,30 @@ export function OrdersWorkspace({
                                           ). Your original appointment stays active until the seller
                                           approves.
                                         </p>
-                                        <div className="schedule-window-row">
-                                          <div className="schedule-window-field">
-                                            <Label htmlFor={`reschedule-date-${order.id}`}>
-                                              New date (WIB)
-                                            </Label>
-                                            <Input
-                                              id={`reschedule-date-${order.id}`}
-                                              max={formatWibDate(order.completionDeadlineMs)}
-                                              min={formatWibDate(Date.now())}
-                                              name="rescheduleDate"
-                                              onChange={(event) =>
-                                                setRescheduleDate(event.target.value)
-                                              }
-                                              required
-                                              type="date"
-                                              value={rescheduleDate}
-                                            />
-                                          </div>
-                                          <div className="schedule-window-field">
-                                            <Label htmlFor={`reschedule-time-${order.id}`}>
-                                              New 30-minute window (WIB)
-                                            </Label>
-                                            <select
-                                              className="seller-select"
-                                              id={`reschedule-time-${order.id}`}
-                                              name="rescheduleTime"
-                                              onChange={(event) =>
-                                                setRescheduleTime(event.target.value)
-                                              }
-                                              value={rescheduleTime}
-                                            >
-                                              {HANDOVER_WINDOW_START_SLOTS.map((slot) => (
-                                                <option key={slot} value={slot}>
-                                                  {formatSlotRangeLabel(slot)}
-                                                </option>
-                                              ))}
-                                            </select>
-                                          </div>
-                                        </div>
+                                        <HandoverTimePicker
+                                          ariaLabel="New reschedule date and time"
+                                          checkoutMs={order.createdAtMs}
+                                          disabledWindowIds={
+                                            order.agreedSchedule?.window.id
+                                              ? new Set([order.agreedSchedule.window.id])
+                                              : undefined
+                                          }
+                                          forbidEvening={
+                                            order.handoverPointKind === "front_gate" ||
+                                            !order.handoverPointPublicWellLit
+                                          }
+                                          maxDeadlineMs={order.completionDeadlineMs}
+                                          mode="single"
+                                          onChange={(next) => {
+                                            setRescheduleDate(next.date);
+                                            setRescheduleTime(next.startTime);
+                                          }}
+                                          value={
+                                            rescheduleDate && rescheduleTime
+                                              ? { date: rescheduleDate, startTime: rescheduleTime }
+                                              : null
+                                          }
+                                        />
                                         <Button
                                           disabled={submittingReschedule}
                                           size="sm"
@@ -3125,10 +2669,57 @@ export function OrdersWorkspace({
                                         role="region"
                                         aria-label="Local / Demo Classroom Presence Helper"
                                       >
-                                        <p className="schedule-adjustment-title">
-                                          Local / Demo Classroom Presence Helper (Server-enforced,
-                                          dev/demo only)
-                                        </p>
+                                        <div className="order-demo-helper-head">
+                                          <p className="schedule-adjustment-title">
+                                            Local / Demo Classroom Helper (Server-enforced,
+                                            dev/demo only)
+                                          </p>
+                                          {order.demoHandoverTimeAdvanced ? (
+                                            <span className="order-demo-time-badge">
+                                              Demo time active
+                                            </span>
+                                          ) : null}
+                                        </div>
+
+                                        <div className="order-demo-time-toggle-row">
+                                          <div className="order-demo-time-toggle-copy">
+                                            <span
+                                              className="order-demo-time-toggle-label"
+                                              id={`demo-advance-label-${order.id}`}
+                                            >
+                                              Advance to handover time
+                                            </span>
+                                            <small>
+                                              {myConfirmed || otherConfirmed
+                                                ? "Locked after handover confirmation is recorded."
+                                                : order.demoHandoverTimeAdvanced
+                                                  ? "Window shifted to right now. Turn off to restore the original schedule."
+                                                  : "Shift this order's agreed window to right now so both sides can test presence and handover."}
+                                            </small>
+                                          </div>
+                                          <button
+                                            aria-checked={Boolean(order.demoHandoverTimeAdvanced)}
+                                            aria-labelledby={`demo-advance-label-${order.id}`}
+                                            className={`order-demo-switch${order.demoHandoverTimeAdvanced ? " is-on" : ""}`}
+                                            disabled={
+                                              togglingDemoTimeOrderId === order.id ||
+                                              meetingClosed ||
+                                              myConfirmed ||
+                                              otherConfirmed
+                                            }
+                                            onClick={() =>
+                                              void handleToggleDemoHandoverTime(
+                                                order,
+                                                !order.demoHandoverTimeAdvanced,
+                                              )
+                                            }
+                                            role="switch"
+                                            type="button"
+                                          >
+                                            <span className="order-demo-switch-thumb" />
+                                          </button>
+                                        </div>
+
                                         <div className="order-buyer-actions-row">
                                           <select
                                             aria-label="Classroom presence reading"
@@ -3485,73 +3076,23 @@ export function OrdersWorkspace({
                                                   and requires fresh presence and matching
                                                   declarations at Meeting #2.
                                                 </p>
-                                                {repeatWindows.map((win, idx) => (
-                                                  <div
-                                                    className="schedule-window-row"
-                                                    key={`repeat-win-${idx}`}
-                                                  >
-                                                    <div className="schedule-window-field">
-                                                      <Label
-                                                        htmlFor={`repeat-date-${order.id}-${idx}`}
-                                                      >
-                                                        Repeat window {idx + 1} date (WIB)
-                                                      </Label>
-                                                      <Input
-                                                        id={`repeat-date-${order.id}-${idx}`}
-                                                        max={formatWibDate(
-                                                          order.effectiveCompletionDeadlineMs ??
-                                                            order.completionDeadlineMs,
-                                                        )}
-                                                        min={formatWibDate(Date.now())}
-                                                        onChange={(event) =>
-                                                          setRepeatWindows((prev) =>
-                                                            prev.map((item, itemIdx) =>
-                                                              itemIdx === idx
-                                                                ? {
-                                                                    ...item,
-                                                                    date: event.target.value,
-                                                                  }
-                                                                : item,
-                                                            ),
-                                                          )
-                                                        }
-                                                        required
-                                                        type="date"
-                                                        value={win.date}
-                                                      />
-                                                    </div>
-                                                    <div className="schedule-window-field">
-                                                      <Label
-                                                        htmlFor={`repeat-time-${order.id}-${idx}`}
-                                                      >
-                                                        30-minute window (WIB)
-                                                      </Label>
-                                                      <select
-                                                        className="seller-select"
-                                                        id={`repeat-time-${order.id}-${idx}`}
-                                                        onChange={(event) =>
-                                                          setRepeatWindows((prev) =>
-                                                            prev.map((item, itemIdx) =>
-                                                              itemIdx === idx
-                                                                ? {
-                                                                    ...item,
-                                                                    startTime: event.target.value,
-                                                                  }
-                                                                : item,
-                                                            ),
-                                                          )
-                                                        }
-                                                        value={win.startTime}
-                                                      >
-                                                        {HANDOVER_WINDOW_START_SLOTS.map((slot) => (
-                                                          <option key={slot} value={slot}>
-                                                            {formatSlotRangeLabel(slot)}
-                                                          </option>
-                                                        ))}
-                                                      </select>
-                                                    </div>
-                                                  </div>
-                                                ))}
+                                                <HandoverTimePicker
+                                                  ariaLabel="Repeat meeting handover windows"
+                                                  checkoutMs={order.createdAtMs}
+                                                  forbidEvening={
+                                                    order.handoverPointKind === "front_gate" ||
+                                                    !order.handoverPointPublicWellLit
+                                                  }
+                                                  maxDeadlineMs={
+                                                    order.effectiveCompletionDeadlineMs ??
+                                                    order.completionDeadlineMs
+                                                  }
+                                                  maxWindows={HANDOVER_MAX_PROPOSED_WINDOWS}
+                                                  minWindows={HANDOVER_MIN_PROPOSED_WINDOWS}
+                                                  mode="multiple"
+                                                  onChange={setRepeatWindows}
+                                                  values={repeatWindows}
+                                                />
                                                 <Button
                                                   disabled={submittingRepeatProposal}
                                                   size="sm"
@@ -4059,7 +3600,6 @@ export function OrdersWorkspace({
             </section>
           )}
         </main>
-      )}
     </div>
   );
 }

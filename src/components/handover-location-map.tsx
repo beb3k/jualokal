@@ -1,5 +1,6 @@
 import { MapPin, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 
 import { COD_HANDOVER_MAX_RADIUS_KM, formatDistanceKm, haversineDistanceKm } from "@/buyer-domain";
 import { JualokalMap, type JualokalMapMarker } from "@/components/jualokal-map";
@@ -61,8 +62,10 @@ type HandoverLocationMapProps =
       publicPlaces?: PublicHandoverPlace[];
       selectedPlaceId?: string | null;
       onSelectPublicPlace?: (place: PublicHandoverPlace) => void;
+      onCenterChange?: (point: MapPoint) => void;
       onPickPoint: (point: MapPoint) => void;
       onSearchSelect: (point: MapPoint, address: string) => void;
+      overlay?: ReactNode;
     }
   | {
       mode: "buyer-view";
@@ -83,6 +86,8 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
 
   const onSelectPublicPlaceRef = useRef(isPicker ? props.onSelectPublicPlace : undefined);
   onSelectPublicPlaceRef.current = isPicker ? props.onSelectPublicPlace : undefined;
+  const onCenterChange = isPicker ? props.onCenterChange : undefined;
+  const overlay = isPicker ? props.overlay : undefined;
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
@@ -233,6 +238,7 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
         center={initialCenter}
         flyToTarget={flyToTarget}
         markers={markers}
+        onCenterChange={onCenterChange}
         onMapClick={
           isPicker
             ? (point) => {
@@ -306,6 +312,8 @@ export function HandoverLocationMap(props: HandoverLocationMapProps) {
           </span>
         ) : null}
       </JualokalMap>
+
+      {overlay ? <div className="seller-anchor-overlay-layer">{overlay}</div> : null}
     </div>
   );
 }
