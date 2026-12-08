@@ -244,7 +244,9 @@ export function DashboardShell({
             {signOutError}
           </p>
         ) : null}
-        {children}
+        <div className="jl-dash-view-stage" key={activeSection}>
+          {children}
+        </div>
       </div>
 
       {/* Mobile fixed bottom frosted glass pill tab bar (shown <= 620px) */}

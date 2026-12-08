@@ -14994,3 +14994,1226 @@ textarea:focus-visible,
     transition-duration: 120ms !important;
   }
 }
+
+/* ==========================================================================
+   Buyer Discovery Map/List Toggle, Woodbu List View & Site-Wide Woodbu Motion
+   ========================================================================== */
+
+:root {
+  --jl-motion-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --jl-motion-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --jl-motion-fast: 180ms;
+  --jl-motion-ui: 240ms;
+}
+
+/* --------------------------------------------------------------------------
+   A. Buyer Discovery Header Map / List Toggle
+   -------------------------------------------------------------------------- */
+
+.buyer-view-toggle {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid rgba(23, 60, 43, 0.2);
+  background: #edf7e5;
+}
+
+.buyer-view-toggle-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc(50% - 3px);
+  border-radius: 999px;
+  background: #173c2b;
+  box-shadow: 0 4px 12px -4px rgba(23, 60, 43, 0.35);
+  transition: transform var(--jl-motion-ui) var(--jl-motion-ease);
+  pointer-events: none;
+}
+
+.buyer-view-toggle[data-mode="list"] .buyer-view-toggle-thumb {
+  transform: translateX(100%);
+}
+
+.buyer-view-toggle-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 68px;
+  min-height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #365043;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    color var(--jl-motion-fast) ease,
+    transform var(--jl-motion-fast) var(--jl-motion-ease);
+}
+
+.buyer-view-toggle-btn:active {
+  transform: scale(0.96);
+}
+
+.buyer-view-toggle-btn.is-active {
+  color: #fbfef8;
+}
+
+.buyer-view-toggle-btn:focus-visible {
+  outline: 2px solid #173c2b;
+  outline-offset: 2px;
+}
+
+/* --------------------------------------------------------------------------
+   B. Buyer Discovery Full-Width Woodbu List View
+   -------------------------------------------------------------------------- */
+
+.buyer-discovery-main--list {
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: linear-gradient(180deg, #f4fbef 0%, #f1f9eb 52%, #ebf5e3 100%);
+}
+
+.buyer-list-discovery {
+  --jl-ed-surface: #fbfef8;
+  --jl-ed-canvas: #f4fbef;
+  --jl-ed-canvas-soft: #edf7e5;
+  --jl-ed-cream: #f7f1e5;
+  --jl-ed-forest: #173c2b;
+  --jl-ed-ink: #17251e;
+  --jl-ed-muted: #42554b;
+  --jl-ed-lime: #ccfb5e;
+  --jl-ed-lime-soft: #ddf594;
+  --jl-ed-line: rgba(23, 60, 43, 0.16);
+  --jl-ed-line-strong: rgba(23, 60, 43, 0.28);
+  --jl-ed-serif: "EB Garamond", Georgia, "Times New Roman", serif;
+  --jl-ed-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  color: var(--jl-ed-ink);
+}
+
+.buyer-list-topbar {
+  position: relative;
+  z-index: 20;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  padding: 14px clamp(16px, 3vw, 36px);
+  background: rgba(251, 254, 248, 0.92);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--jl-ed-line);
+}
+
+.buyer-list-cat-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+
+.buyer-list-cat-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  padding: 6px 2px;
+  background: transparent;
+  color: var(--jl-ed-muted);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    color var(--jl-motion-fast) ease,
+    transform var(--jl-motion-fast) var(--jl-motion-ease);
+}
+
+.buyer-list-cat-tab:active {
+  transform: scale(0.97);
+}
+
+.buyer-list-cat-tab:hover,
+.buyer-list-cat-tab.is-active {
+  color: var(--jl-ed-forest);
+}
+
+.buyer-list-cat-tab.is-active {
+  font-weight: 600;
+}
+
+.buyer-list-cat-tab.is-active .jl-woodbu-dot {
+  transform: scale(1);
+}
+
+.buyer-list-cat-tab:hover .jl-woodbu-link-text,
+.buyer-list-cat-tab.is-active .jl-woodbu-link-text {
+  background-size: 100% 1px;
+}
+
+.buyer-list-cat-tab:focus-visible {
+  outline: 2px solid var(--jl-ed-forest);
+  outline-offset: 3px;
+}
+
+.buyer-list-cat-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--jl-ed-canvas-soft);
+  border: 1px solid var(--jl-ed-line);
+  color: var(--jl-ed-muted);
+  font-family: var(--jl-ed-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background-color var(--jl-motion-fast) ease,
+    color var(--jl-motion-fast) ease,
+    border-color var(--jl-motion-fast) ease;
+}
+
+.buyer-list-cat-tab.is-active .buyer-list-cat-count {
+  background: var(--jl-ed-lime);
+  border-color: rgba(23, 60, 43, 0.24);
+  color: var(--jl-ed-forest);
+}
+
+.buyer-list-loc-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.buyer-list-loc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--jl-ed-mono);
+  font-size: 0.72rem;
+  color: var(--jl-ed-muted);
+}
+
+.buyer-list-test-location {
+  position: relative;
+  font-size: 0.76rem;
+}
+
+.buyer-list-test-location > summary {
+  cursor: pointer;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--jl-ed-line-strong);
+  background: var(--jl-ed-cream);
+  color: var(--jl-ed-forest);
+  font-weight: 600;
+  list-style: none;
+}
+
+.buyer-list-test-location > form {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 25;
+  width: 230px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--jl-ed-line);
+  background: var(--jl-ed-surface);
+  box-shadow: 0 18px 42px -18px rgba(23, 60, 43, 0.28);
+}
+
+.buyer-list-test-location label {
+  display: grid;
+  gap: 4px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--jl-ed-forest);
+}
+
+.buyer-list-test-location input {
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--jl-ed-line-strong);
+  background: var(--jl-ed-surface);
+  color: var(--jl-ed-ink);
+  font: inherit;
+}
+
+.buyer-list-banner-alert {
+  margin: 12px clamp(16px, 3vw, 36px) 0;
+}
+
+.buyer-list-empty-stage {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 12px;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 40px 24px;
+}
+
+.buyer-list-empty-stage .eyebrow {
+  font-family: var(--jl-ed-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--jl-ed-muted);
+}
+
+.buyer-list-empty-stage h1 {
+  margin: 0;
+  font-family: var(--jl-ed-serif);
+  font-size: clamp(1.85rem, 3.2vw, 2.5rem);
+  font-weight: 500;
+  line-height: 1.08;
+  color: var(--jl-ed-forest);
+}
+
+/* Woodbu two-column editorial split (Left drifting rail + 1px divider + Right hero stage) */
+.buyer-woodbu-layout {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  max-width: 1460px;
+  margin: 0 auto;
+  padding: 0 clamp(16px, 3vw, 40px);
+  display: grid;
+  grid-template-columns: 272px 1px minmax(0, 1fr);
+  gap: 0 clamp(20px, 2.6vw, 36px);
+  align-items: stretch;
+}
+
+.buyer-woodbu-rail-col {
+  min-height: 0;
+  height: 100%;
+  max-height: calc(100dvh - 148px);
+  display: flex;
+  flex-direction: column;
+  padding: 16px 0;
+}
+
+.buyer-woodbu-divider {
+  position: relative;
+  width: 1px;
+  background: var(--jl-ed-line);
+  margin: 18px 0;
+}
+
+.buyer-woodbu-divider::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -14px;
+  width: 29px;
+  height: 1px;
+  background: var(--jl-ed-line-strong);
+}
+
+/* Drifting thumbnail rail */
+.buyer-woodbu-rail {
+  width: 100%;
+  height: 100%;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.buyer-woodbu-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.buyer-woodbu-rail--vertical {
+  overflow-y: auto;
+  overflow-x: hidden;
+  mask-image: linear-gradient(to bottom, transparent 0, #000 9%, #000 91%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 9%, #000 91%, transparent 100%);
+}
+
+.buyer-woodbu-rail--horizontal {
+  overflow-x: auto;
+  overflow-y: hidden;
+  mask-image: linear-gradient(to right, transparent 0, #000 6%, #000 94%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 6%, #000 94%, transparent 100%);
+}
+
+.buyer-woodbu-rail-track {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  padding: 20px 4px;
+}
+
+.buyer-woodbu-rail-track--row {
+  flex-direction: row;
+  width: max-content;
+  align-items: stretch;
+  padding: 8px 16px;
+}
+
+.buyer-woodbu-rail-item {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 12px 10px;
+  border: 1px solid transparent;
+  border-radius: 16px;
+  background: transparent;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background-color 220ms ease,
+    border-color 220ms ease,
+    transform 360ms var(--jl-motion-ease),
+    opacity 320ms ease;
+}
+
+.buyer-woodbu-rail-item:hover {
+  background: rgba(251, 254, 248, 0.78);
+  border-color: var(--jl-ed-line);
+}
+
+.buyer-woodbu-rail-item:active {
+  transform: scale(0.97);
+}
+
+.buyer-woodbu-rail-item:focus-visible {
+  outline: 2px solid var(--jl-ed-forest);
+  outline-offset: 2px;
+}
+
+.buyer-woodbu-rail-item.is-selected {
+  background: var(--jl-ed-surface);
+  border-color: var(--jl-ed-forest);
+  box-shadow: 0 14px 32px -20px rgba(23, 60, 43, 0.32);
+}
+
+.buyer-woodbu-rail-thumb {
+  width: 100%;
+  max-width: 184px;
+  aspect-ratio: 4 / 3;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--jl-ed-line);
+  background: var(--jl-ed-canvas-soft);
+  display: grid;
+  place-items: center;
+}
+
+.buyer-woodbu-rail-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  opacity: 0.86;
+  transition:
+    transform 460ms var(--jl-motion-ease),
+    opacity 320ms ease;
+}
+
+.buyer-woodbu-rail-item:hover .buyer-woodbu-rail-thumb img,
+.buyer-woodbu-rail-item.is-selected .buyer-woodbu-rail-thumb img {
+  transform: scale(1.05);
+  opacity: 1;
+}
+
+.buyer-woodbu-rail-thumb-empty {
+  color: var(--jl-ed-muted);
+}
+
+.buyer-woodbu-rail-meta {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+}
+
+.buyer-woodbu-rail-title {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--jl-ed-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.buyer-woodbu-rail-item.is-selected .buyer-woodbu-rail-title {
+  color: var(--jl-ed-forest);
+}
+
+.buyer-woodbu-rail-sub {
+  font-family: var(--jl-ed-mono);
+  font-size: 0.7rem;
+  color: var(--jl-ed-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Right Hero Preview Stage */
+.buyer-woodbu-stage {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: clamp(20px, 3vw, 36px) 0 clamp(28px, 4vw, 44px);
+}
+
+/* Woodbu exact preview swap choreography: 400ms ease opacity + 500ms cubic-bezier(.2,.7,.2,1) transform */
+.buyer-woodbu-stage-inner {
+  background: var(--jl-ed-surface);
+  border: 1px solid var(--jl-ed-line);
+  border-radius: 24px;
+  padding: clamp(20px, 3vw, 34px);
+  box-shadow: 0 24px 60px -36px rgba(23, 60, 43, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: clamp(18px, 2.4vw, 26px);
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 400ms ease,
+    transform 500ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.buyer-woodbu-stage-inner.is-swapping {
+  opacity: 0;
+  transform: translateY(12px);
+}
+
+.buyer-woodbu-stage-head {
+  display: grid;
+  gap: 8px;
+}
+
+.buyer-woodbu-stage-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.buyer-woodbu-stage-head h1 {
+  margin: 0;
+  font-family: var(--jl-ed-serif);
+  font-size: clamp(1.9rem, 3.4vw, 2.85rem);
+  font-weight: 500;
+  line-height: 1.04;
+  letter-spacing: -0.025em;
+  color: var(--jl-ed-forest);
+}
+
+.buyer-woodbu-stage-sub {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  color: var(--jl-ed-muted);
+}
+
+.buyer-woodbu-stage-sub strong {
+  color: var(--jl-ed-ink);
+  font-weight: 600;
+}
+
+.buyer-woodbu-hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(220px, 0.85fr);
+  gap: clamp(18px, 3vw, 32px);
+  align-items: center;
+}
+
+.buyer-woodbu-photo-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.buyer-woodbu-photo-frame {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  max-height: 380px;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid var(--jl-ed-line);
+  background: var(--jl-ed-canvas);
+  display: grid;
+  place-items: center;
+}
+
+.buyer-woodbu-photo-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.buyer-woodbu-photo-shadow {
+  height: 10px;
+  width: 78%;
+  margin: -6px auto 0;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(23, 60, 43, 0.14), rgba(23, 60, 43, 0) 72%);
+  filter: blur(2px);
+}
+
+.buyer-woodbu-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.buyer-woodbu-swatch {
+  width: 34px;
+  height: 34px;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1.5px solid var(--jl-ed-line-strong);
+  background: var(--jl-ed-surface);
+  overflow: hidden;
+  cursor: pointer;
+  transition:
+    transform var(--jl-motion-fast) var(--jl-motion-ease),
+    border-color var(--jl-motion-fast) ease,
+    box-shadow var(--jl-motion-fast) ease;
+}
+
+.buyer-woodbu-swatch img {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  object-fit: cover;
+  display: block;
+}
+
+.buyer-woodbu-swatch:hover {
+  transform: scale(1.08);
+}
+
+.buyer-woodbu-swatch.is-active {
+  border-color: var(--jl-ed-forest);
+  box-shadow: 0 0 0 2px var(--jl-ed-lime);
+}
+
+.buyer-woodbu-swatch-label {
+  font-family: var(--jl-ed-mono);
+  font-size: 0.72rem;
+  color: var(--jl-ed-muted);
+}
+
+.buyer-woodbu-callouts {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.buyer-woodbu-callout-item {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.buyer-woodbu-callout-line {
+  position: relative;
+  margin-top: 9px;
+  height: 1px;
+  background: var(--jl-ed-line-strong);
+}
+
+.buyer-woodbu-callout-line::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: -2.5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--jl-ed-lime);
+  box-shadow: 0 0 0 1px var(--jl-ed-forest);
+}
+
+.buyer-woodbu-callout-item small {
+  display: block;
+  font-family: var(--jl-ed-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--jl-ed-muted);
+}
+
+.buyer-woodbu-callout-item p {
+  margin: 4px 0 0;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: var(--jl-ed-ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.buyer-woodbu-stage-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--jl-ed-line);
+}
+
+.buyer-woodbu-price-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.buyer-woodbu-price-label {
+  font-family: var(--jl-ed-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--jl-ed-muted);
+}
+
+.buyer-woodbu-price-value {
+  font-size: clamp(1.45rem, 2.2vw, 1.85rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  color: var(--jl-ed-forest);
+}
+
+.buyer-woodbu-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Signature Woodbu fill-sweep + rotating arrow button (List view Buy now) */
+.buyer-list-buy-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 48px;
+  padding: 6px 6px 6px 22px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--jl-ed-forest);
+  color: var(--jl-ed-surface);
+  font: inherit;
+  font-size: 0.92rem;
+  font-weight: 600;
+  overflow: hidden;
+  cursor: pointer;
+  transition:
+    transform var(--jl-motion-ui) var(--jl-motion-ease),
+    box-shadow var(--jl-motion-ui) var(--jl-motion-ease);
+}
+
+.buyer-list-buy-btn .jl-woodbu-sweep {
+  background: #102b1f;
+}
+
+.buyer-list-buy-label {
+  position: relative;
+  z-index: 1;
+}
+
+.buyer-list-buy-arrow {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--jl-ed-lime);
+  color: var(--jl-ed-forest);
+  transition:
+    transform 380ms var(--jl-motion-out),
+    background-color 240ms ease;
+}
+
+.buyer-list-buy-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.buyer-list-buy-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.buyer-list-buy-btn:focus-visible,
+.buyer-list-details-btn:focus-visible {
+  outline: 2px solid var(--jl-ed-forest);
+  outline-offset: 3px;
+}
+
+.buyer-list-details-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 1px solid var(--jl-ed-line-strong);
+  background: var(--jl-ed-surface);
+  color: var(--jl-ed-forest);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--jl-motion-fast) ease,
+    border-color var(--jl-motion-fast) ease,
+    transform var(--jl-motion-fast) var(--jl-motion-ease);
+}
+
+.buyer-list-details-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.buyer-list-drawer-layer {
+  position: fixed;
+  z-index: 60;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .buyer-list-buy-btn:hover:not(:disabled) {
+    transform: translateY(-2px);
+    box-shadow: 0 14px 30px -14px rgba(23, 60, 43, 0.55);
+  }
+
+  .buyer-list-buy-btn:hover:not(:disabled) .jl-woodbu-sweep {
+    transform: scaleX(1);
+  }
+
+  .buyer-list-buy-btn:hover:not(:disabled) .buyer-list-buy-arrow {
+    transform: rotate(-45deg);
+    background: #fbfef8;
+  }
+
+  .buyer-list-details-btn:hover:not(:disabled) {
+    border-color: var(--jl-ed-forest);
+    background: var(--jl-ed-lime-soft);
+  }
+}
+
+@media (max-width: 980px) {
+  .buyer-woodbu-hero-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 768px) {
+  .buyer-list-discovery {
+    flex: 1 0 auto;
+    min-height: auto;
+  }
+
+  .buyer-woodbu-layout {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px 14px 104px;
+  }
+
+  .buyer-woodbu-divider {
+    display: none;
+  }
+
+  .buyer-woodbu-rail-col {
+    order: 1;
+    flex: 0 0 auto;
+    width: 100%;
+    min-width: 0;
+    max-height: none;
+    height: auto;
+    padding: 2px 0;
+    overflow: hidden;
+  }
+
+  .buyer-woodbu-rail--horizontal {
+    height: auto;
+  }
+
+  .buyer-woodbu-stage {
+    order: 2;
+    flex: 0 0 auto;
+    padding: 0;
+  }
+
+  .buyer-woodbu-rail-item {
+    width: 152px;
+    padding: 8px;
+  }
+
+  .buyer-woodbu-rail-thumb {
+    max-width: 136px;
+  }
+
+  .buyer-woodbu-stage-inner {
+    padding: 16px;
+    border-radius: 18px;
+  }
+
+  .buyer-list-topbar {
+    padding: 10px 14px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   C. Reusable Woodbu-Inspired Motion Across Jualokal Controls
+   -------------------------------------------------------------------------- */
+
+/* Shared sweep fill layer for Woodbu primary buttons */
+.jl-woodbu-sweep {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 420ms var(--jl-motion-out);
+  pointer-events: none;
+}
+
+/* Dashboard view stage: crisp fade + 6px rise on sidebar/mobile tab switches */
+@keyframes jl-view-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.jl-dash-view-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  animation: jl-view-enter 200ms var(--jl-motion-ease);
+}
+
+/* Sidebar left rail & mobile bottom bar animated active indicator */
+.jl-rail-btn {
+  isolation: isolate;
+  transition:
+    color var(--jl-motion-fast) ease,
+    transform var(--jl-motion-fast) var(--jl-motion-ease);
+}
+
+.jl-rail-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--jl-dash-forest);
+  box-shadow: 0 8px 20px rgba(23, 60, 43, 0.28);
+  opacity: 0;
+  transform: scale(0.76);
+  transition:
+    opacity 200ms ease,
+    transform 260ms var(--jl-motion-ease);
+}
+
+.jl-rail-btn.is-active {
+  background: transparent;
+  box-shadow: none;
+  color: #fffdf8;
+}
+
+.jl-rail-btn.is-active::before {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.jl-rail-btn:hover:not(.is-active):not(:disabled) {
+  background: rgba(23, 60, 43, 0.08);
+  color: var(--jl-dash-forest);
+}
+
+/* Handover Progress (All / Buy / Sell) smooth sliding active pill */
+.jl-mode-toggles {
+  position: relative;
+}
+
+.jl-mode-toggle-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 6px 16px -4px rgba(10, 27, 19, 0.26);
+  transition: transform var(--jl-motion-ui) var(--jl-motion-ease);
+  pointer-events: none;
+}
+
+.jl-mode-toggles[data-active-index="0"] .jl-mode-toggle-thumb {
+  transform: translateX(0);
+}
+
+.jl-mode-toggles[data-active-index="1"] .jl-mode-toggle-thumb {
+  transform: translateX(56px);
+}
+
+.jl-mode-toggles[data-active-index="2"] .jl-mode-toggle-thumb {
+  transform: translateX(112px);
+}
+
+.jl-mode-toggles .jl-dash-mode-toggle {
+  position: relative;
+  z-index: 1;
+}
+
+.jl-mode-toggles .jl-dash-mode-toggle[aria-pressed="true"] {
+  background: transparent;
+  color: var(--jl-dash-ink);
+}
+
+.jl-giant-metric {
+  animation: jl-metric-swap 200ms var(--jl-motion-ease);
+}
+
+@keyframes jl-metric-swap {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Trust Summary & Messages Paged Card — stable card height + smooth directional slide */
+.jl-card-b1 .jl-slide-stage {
+  min-height: 214px;
+}
+
+.jl-slide-stage--next {
+  animation: jl-slide-in-next 260ms var(--jl-motion-ease);
+}
+
+.jl-slide-stage--prev {
+  animation: jl-slide-in-prev 260ms var(--jl-motion-ease);
+}
+
+@keyframes jl-slide-in-next {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes jl-slide-in-prev {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.jl-dash-pager-btn {
+  transition:
+    background-color var(--jl-motion-fast) ease,
+    border-color var(--jl-motion-fast) ease,
+    color var(--jl-motion-fast) ease,
+    transform var(--jl-motion-fast) var(--jl-motion-ease);
+}
+
+.jl-dash-pager-btn:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+/* Dashboard Hero Primary CTA ("Browse nearby listings (10 km)") — Woodbu fill sweep + -45deg arrow */
+.jl-hero-primary-cta {
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform var(--jl-motion-ui) var(--jl-motion-ease),
+    box-shadow var(--jl-motion-ui) var(--jl-motion-ease);
+}
+
+.jl-hero-primary-cta .jl-woodbu-sweep {
+  background: #173c2b;
+}
+
+.jl-hero-cta-label,
+.jl-hero-cta-arrow {
+  position: relative;
+  z-index: 1;
+}
+
+.jl-hero-cta-arrow {
+  transition:
+    transform 380ms var(--jl-motion-out),
+    background-color 220ms ease,
+    color 220ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .jl-hero-primary-cta:hover:not(:disabled) {
+    transform: translateY(-2px);
+    box-shadow: 0 14px 30px -14px rgba(10, 27, 19, 0.52);
+  }
+
+  .jl-hero-primary-cta:hover:not(:disabled) .jl-woodbu-sweep {
+    transform: scaleX(1);
+  }
+
+  .jl-hero-primary-cta:hover:not(:disabled) .jl-hero-cta-arrow {
+    transform: rotate(-45deg);
+  }
+
+  .jl-b3-orders-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+
+  .jl-b3-orders-btn:hover:not(:disabled) svg {
+    transform: translateX(3px);
+  }
+
+  .jl-hero-secondary-cta:hover:not(:disabled),
+  .jl-verify-strip-btn:hover:not(:disabled),
+  .jl-dash-pager-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+}
+
+/* Everyday button & link hover, focus, and touch press feedback */
+.jl-b3-orders-btn,
+.jl-hero-secondary-cta,
+.jl-verify-strip-btn,
+.jl-msg-open-link,
+.button {
+  transition:
+    background-color var(--jl-motion-fast) ease,
+    border-color var(--jl-motion-fast) ease,
+    color var(--jl-motion-fast) ease,
+    box-shadow var(--jl-motion-fast) ease,
+    transform var(--jl-motion-fast) var(--jl-motion-ease);
+}
+
+.jl-b3-orders-btn svg {
+  transition: transform 220ms var(--jl-motion-ease);
+}
+
+.jl-b3-orders-btn:active:not(:disabled),
+.jl-hero-secondary-cta:active:not(:disabled),
+.jl-verify-strip-btn:active:not(:disabled),
+.button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.jl-msg-open-link:focus-visible,
+.jl-msg-row:focus-visible,
+.jl-b3-orders-btn:focus-visible,
+.jl-verify-strip-btn:focus-visible {
+  outline: 2px solid var(--jl-dash-forest);
+  outline-offset: 2px;
+}
+
+/* Reduced motion: disable nonessential movement while preserving clear state changes */
+@media (prefers-reduced-motion: reduce) {
+  .jl-dash-view-stage,
+  .jl-giant-metric,
+  .jl-slide-stage--next,
+  .jl-slide-stage--prev {
+    animation: none !important;
+  }
+
+  .buyer-woodbu-stage-inner {
+    transition: opacity 120ms ease !important;
+  }
+
+  .buyer-woodbu-stage-inner.is-swapping {
+    transform: none !important;
+  }
+
+  .buyer-view-toggle-thumb,
+  .jl-mode-toggle-thumb,
+  .jl-woodbu-sweep,
+  .jl-rail-btn::before,
+  .jl-hero-cta-arrow,
+  .buyer-list-buy-arrow,
+  .buyer-woodbu-rail-item,
+  .buyer-woodbu-rail-thumb img {
+    transition-duration: 0ms !important;
+  }
+
+  .jl-hero-primary-cta:hover,
+  .jl-hero-primary-cta:active,
+  .buyer-list-buy-btn:hover,
+  .buyer-list-buy-btn:active,
+  .jl-b3-orders-btn:hover,
+  .jl-b3-orders-btn:active,
+  .jl-b3-orders-btn:hover svg,
+  .jl-hero-secondary-cta:hover,
+  .jl-hero-secondary-cta:active,
+  .jl-verify-strip-btn:hover,
+  .jl-verify-strip-btn:active,
+  .jl-dash-pager-btn:hover,
+  .jl-dash-pager-btn:active,
+  .jl-rail-btn:active,
+  .buyer-view-toggle-btn:active,
+  .button:active {
+    transform: none !important;
+  }
+
+  .jl-hero-primary-cta:hover .jl-hero-cta-arrow,
+  .buyer-list-buy-btn:hover .buyer-list-buy-arrow {
+    transform: none !important;
+  }
+}

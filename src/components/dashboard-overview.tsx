@@ -530,7 +530,8 @@ export function DashboardOverview({
                   onClick={onOpenBuyer}
                   type="button"
                 >
-                  <span>Browse nearby listings (10 km)</span>
+                  <span aria-hidden="true" className="jl-woodbu-sweep" />
+                  <span className="jl-hero-cta-label">Browse nearby listings (10 km)</span>
                   <span aria-hidden="true" className="jl-hero-cta-arrow">
                     <ArrowRight className="size-5" />
                   </span>
@@ -581,7 +582,15 @@ export function DashboardOverview({
             </div>
 
             <div className="jl-featured-bottom">
-              <div aria-label="Filter handover count" className="jl-mode-toggles" role="group">
+              <div
+                aria-label="Filter handover count"
+                className="jl-mode-toggles"
+                data-active-index={
+                  handoverFilter === "all" ? 0 : handoverFilter === "buy" ? 1 : 2
+                }
+                role="group"
+              >
+                <span aria-hidden="true" className="jl-mode-toggle-thumb" />
                 {(
                   [
                     { id: "all", label: "All" },
