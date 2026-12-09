@@ -83,7 +83,7 @@ export function DashboardShell({
 
   return (
     <div className="jl-dash-shell">
-      {/* Desktop fixed left icon rail */}
+      {/* Desktop navigation rail */}
       <aside aria-label="Primary dashboard navigation" className="jl-dash-rail">
         <div className="jl-dash-rail-top">
           <button
@@ -106,6 +106,7 @@ export function DashboardShell({
               type="button"
             >
               <Home aria-hidden="true" className="size-5" />
+              <span aria-hidden="true" className="jl-nav-label">Overview</span>
             </button>
 
             <button
@@ -117,6 +118,7 @@ export function DashboardShell({
               type="button"
             >
               <Compass aria-hidden="true" className="size-5" />
+              <span aria-hidden="true" className="jl-nav-label">Buy</span>
             </button>
 
             <button
@@ -128,6 +130,7 @@ export function DashboardShell({
               type="button"
             >
               <Package aria-hidden="true" className="size-5" />
+              <span aria-hidden="true" className="jl-nav-label">Orders</span>
               {activeOrderCount > 0 ? (
                 <span aria-hidden="true" className="jl-rail-badge">
                   {activeOrderCount}
@@ -144,6 +147,7 @@ export function DashboardShell({
               to="/dashboard"
             >
               <MessageCircle aria-hidden="true" className="size-5" />
+              <span aria-hidden="true" className="jl-nav-label">Messages</span>
               {unreadCount ? (
                 <span aria-hidden="true" className="jl-rail-badge">
                   {unreadCount}
@@ -162,6 +166,7 @@ export function DashboardShell({
               type="button"
             >
               <Store aria-hidden="true" className="size-5" />
+              <span aria-hidden="true" className="jl-nav-label">Sell</span>
             </button>
 
             {isAdmin && activeSection !== "overview" ? (
@@ -172,6 +177,7 @@ export function DashboardShell({
                 title="Admin Console"
               >
                 <Shield aria-hidden="true" className="size-5" />
+                <span aria-hidden="true" className="jl-nav-label">Admin</span>
               </a>
             ) : null}
           </nav>
@@ -201,7 +207,7 @@ export function DashboardShell({
         </div>
       </aside>
 
-      {/* Mobile sticky frosted top bar (shown <= 620px) */}
+      {/* Mobile top bar (shown <= 620px) */}
       <header className="jl-dash-mobile-top">
         <button
           aria-label="Jualokal overview"
@@ -246,7 +252,7 @@ export function DashboardShell({
         </div>
       </div>
 
-      {/* Mobile fixed bottom frosted glass pill tab bar (shown <= 620px) */}
+      {/* Mobile navigation strip (shown <= 620px) */}
       <nav aria-label="Mobile dashboard navigation" className="jl-dash-mobile-bar">
         <button
           aria-current={activeSection === "overview" ? "page" : undefined}
@@ -259,6 +265,7 @@ export function DashboardShell({
           type="button"
         >
           <Home aria-hidden="true" className="size-5" />
+          <span aria-hidden="true" className="jl-nav-label">Overview</span>
         </button>
 
         <button
@@ -272,6 +279,7 @@ export function DashboardShell({
           type="button"
         >
           <Compass aria-hidden="true" className="size-5" />
+          <span aria-hidden="true" className="jl-nav-label">Buy</span>
         </button>
 
         <button
@@ -285,6 +293,7 @@ export function DashboardShell({
           type="button"
         >
           <Package aria-hidden="true" className="size-5" />
+          <span aria-hidden="true" className="jl-nav-label">Orders</span>
           {activeOrderCount > 0 ? (
             <span aria-hidden="true" className="jl-rail-badge">
               {activeOrderCount}
@@ -301,6 +310,7 @@ export function DashboardShell({
           to="/dashboard"
         >
           <MessageCircle aria-hidden="true" className="size-5" />
+          <span aria-hidden="true" className="jl-nav-label">Messages</span>
           {unreadCount ? (
             <span aria-hidden="true" className="jl-rail-badge">
               {unreadCount}
@@ -311,11 +321,12 @@ export function DashboardShell({
         <button
           aria-expanded={drawerOpen}
           aria-label={drawerOpen ? "Close more menu" : "Open more menu"}
-          className={`jl-rail-btn${drawerOpen ? " is-active" : ""}`}
+          className={`jl-rail-btn${drawerOpen || activeSection === "seller" ? " is-active" : ""}`}
           onClick={() => setDrawerOpen((current) => !current)}
           type="button"
         >
           <MenuToggleIcon aria-hidden="true" className="size-5" open={drawerOpen} />
+          <span aria-hidden="true" className="jl-nav-label">More</span>
         </button>
       </nav>
 

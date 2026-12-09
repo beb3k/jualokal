@@ -430,8 +430,8 @@ export function DashboardOverview({
         {/* Top bar */}
         <header className="jl-dash-topbar">
           <div className="jl-dash-greeting">
+            <p>Your neighborhood noticeboard</p>
             <h1>Hi, {publicIdentity}!</h1>
-            <p>Here is your nearby marketplace overview.</p>
           </div>
 
           <div className="jl-dash-topbar-actions">
@@ -489,6 +489,10 @@ export function DashboardOverview({
                     ? "Your account and Seller workspace are active. Manage listings, coordinate public handovers, and track escrow safely."
                     : "Your account is verified. Browse nearby listings with escrow protection or complete one-time Seller Activation to list items."}
               </p>
+            </div>
+
+            <div aria-hidden="true" className="jl-board-photo">
+              <img alt="" src="/landing/principles/6-nearby-cafe.webp" />
             </div>
 
             <div className="jl-hero-footer">
