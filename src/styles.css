@@ -17915,9 +17915,280 @@ html:has(.jl-dash-shell)::-webkit-scrollbar {
   }
 }
 
-.buyer-map-detail-actions {
-  display: grid;
+.buyer-discovery-map-stage--detail-open {
+  --jl-detail-panel-width: clamp(340px, 34vw, 460px);
+}
+
+.buyer-map-overlay-layer.buyer-map-overlay-layer--full-height {
+  top: 14px;
+  right: 14px;
+  bottom: 14px;
+  left: auto;
+  width: min(var(--jl-detail-panel-width, 430px), calc(100% - 28px));
+  align-items: stretch;
+}
+
+.buyer-map-overlay-layer--full-height .seller-panel-card.buyer-overlay-card.buyer-overlay-card--detail {
+  width: 100%;
+  height: 100%;
+  margin-top: 0;
+  max-height: 100%;
+  padding: 12px 16px 14px;
   gap: 10px;
+  background: var(--jl-ed-surface, #fbfef8);
+}
+
+.buyer-map-overlay-layer--full-height .buyer-overlay-card--detail .buyer-overlay-subhead {
+  padding-bottom: 8px;
+}
+
+.buyer-map-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(10px, 1.4vh, 16px);
+  padding-right: 2px;
+}
+
+/* Adaptive photo gallery: expands vertically to use extra desktop height without leaving a blank gap above actions */
+.buyer-map-detail-media {
+  flex: 1 1 auto;
+  min-height: 185px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.buyer-map-overlay-layer .buyer-detail-photo.buyer-map-detail-hero,
+.buyer-map-detail-hero {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 136px;
+  height: 100%;
+  aspect-ratio: auto;
+  margin: 0;
+  padding: 0;
+  border-radius: 14px;
+  border: 1px solid var(--jl-ed-line);
+  background: var(--jl-ed-canvas-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.buyer-map-detail-hero img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 0;
+  display: block;
+}
+
+.buyer-map-detail-photo-badge {
+  position: absolute;
+  right: 9px;
+  bottom: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(23, 60, 43, 0.84);
+  color: #fffdf8;
+  font-family: var(--jl-ed-mono);
+  font-size: 0.66rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.buyer-map-detail-thumbs {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.buyer-map-detail-thumb {
+  width: 38px;
+  height: 38px;
+  padding: 2px;
+  border-radius: 9px;
+  border: 1.5px solid var(--jl-ed-line);
+  background: var(--jl-ed-surface);
+  overflow: hidden;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 150ms ease, transform 140ms ease;
+}
+
+.buyer-map-detail-thumb.is-active {
+  border-color: var(--jl-ed-forest);
+  box-shadow: 0 0 0 2px rgba(23, 60, 43, 0.16);
+}
+
+.buyer-map-detail-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 6px;
+  display: block;
+}
+
+.buyer-map-detail-photo-count {
+  margin-left: auto;
+  font-family: var(--jl-ed-mono);
+  font-size: 0.7rem;
+  color: var(--jl-ed-muted);
+}
+
+.buyer-map-detail-sections {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 1.1vh, 13px);
+}
+
+.buyer-map-detail-header {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.buyer-map-detail-header .seller-listing-topline {
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.buyer-map-detail-header h1 {
+  margin: 2px 0 0;
+  font-size: clamp(1.2rem, 1.6vw, 1.42rem);
+  line-height: 1.15;
+}
+
+.buyer-map-detail-header .buyer-detail-price {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.buyer-map-detail-seller-compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 11px;
+}
+
+.buyer-map-detail-seller-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.buyer-map-detail-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.buyer-map-detail-secondary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 7px;
+}
+
+.buyer-map-detail-meta .buyer-detail-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.buyer-map-detail-meta .buyer-detail-box {
+  padding: 7px 10px;
+}
+
+.buyer-map-detail-meta .buyer-detail-desc {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.buyer-map-detail-privacy {
+  margin: 0;
+  padding: 7px 10px;
+  font-size: 0.74rem;
+}
+
+.buyer-map-detail-privacy p {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.35;
+}
+
+.buyer-map-detail-body .order-chat-toggle-btn {
+  padding: 7px 11px;
+  font-size: 0.8rem;
+}
+
+.buyer-map-detail-actions {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--jl-ed-line);
+}
+
+/* Keep bottom-right zoom, recenter, and attribution controls clear of the full-height right panel */
+@media (min-width: 640px) {
+  .buyer-discovery-map-stage--detail-open .jl-map-controls-br {
+    right: calc(min(var(--jl-detail-panel-width, 430px), calc(100% - 28px)) + 26px);
+  }
+
+  .buyer-discovery-map-stage--detail-open .jl-map-root .maplibregl-ctrl-bottom-right {
+    right: calc(min(var(--jl-detail-panel-width, 430px), calc(100% - 28px)) + 26px);
+  }
+
+  .buyer-discovery-map-stage--detail-open .jl-map-root .maplibregl-ctrl-attrib {
+    white-space: nowrap;
+  }
+
+  .buyer-discovery-map-stage--detail-open .jl-slippy-attribution {
+    right: calc(min(var(--jl-detail-panel-width, 430px), calc(100% - 28px)) + 72px);
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 639px) {
+  .buyer-map-overlay-layer.buyer-map-overlay-layer--full-height {
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    width: auto;
+  }
+
+  .buyer-map-overlay-layer--full-height .seller-panel-card.buyer-overlay-card.buyer-overlay-card--detail {
+    margin-top: 0;
+    max-height: 100%;
+    padding: 12px 14px;
+    gap: 10px;
+  }
+
+  .buyer-map-detail-media {
+    flex: 0 0 auto;
+    min-height: 0;
+  }
+
+  .buyer-map-overlay-layer .buyer-detail-photo.buyer-map-detail-hero,
+  .buyer-map-detail-hero {
+    flex: 0 0 auto;
+    height: 185px;
+    min-height: 160px;
+  }
 }
 
 .buyer-full-listing-modal-layer {

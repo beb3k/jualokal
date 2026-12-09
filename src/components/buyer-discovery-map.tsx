@@ -19,6 +19,7 @@ type BuyerDiscoveryMapProps = {
   onRequestLocation?: () => void;
   onSelectSeller: (sellerId: string) => void;
   overlay?: ReactNode;
+  overlayFullHeight?: boolean;
 };
 
 function getInitials(name: string): string {
@@ -43,6 +44,7 @@ export function BuyerDiscoveryMap({
   onRequestLocation,
   onSelectSeller,
   overlay,
+  overlayFullHeight = false,
 }: BuyerDiscoveryMapProps) {
   const onSelectSellerRef = useRef(onSelectSeller);
   onSelectSellerRef.current = onSelectSeller;
@@ -101,7 +103,13 @@ export function BuyerDiscoveryMap({
       aria-label="Nearby sellers map"
       className="seller-map-section buyer-discovery-map-section"
     >
-      <div className="seller-map-stage buyer-discovery-map-stage">
+      <div
+        className={
+          overlayFullHeight
+            ? "seller-map-stage buyer-discovery-map-stage buyer-discovery-map-stage--detail-open"
+            : "seller-map-stage buyer-discovery-map-stage"
+        }
+      >
         <JualokalMap
           center={mapCenter}
           flyToTarget={flyToTarget}
@@ -147,7 +155,17 @@ export function BuyerDiscoveryMap({
           )}
         </JualokalMap>
 
-        {overlay ? <div className="buyer-map-overlay-layer">{overlay}</div> : null}
+        {overlay ? (
+          <div
+            className={
+              overlayFullHeight
+                ? "buyer-map-overlay-layer buyer-map-overlay-layer--full-height"
+                : "buyer-map-overlay-layer"
+            }
+          >
+            {overlay}
+          </div>
+        ) : null}
       </div>
     </section>
   );
