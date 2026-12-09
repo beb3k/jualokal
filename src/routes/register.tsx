@@ -1,5 +1,6 @@
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 
+import { JualokalLogo } from "@/components/jualokal-logo";
 import { RegisterForm, type RegistrationMode } from "@/components/register-form";
 import { getCurrentMember } from "@/utils/auth";
 
@@ -23,9 +24,8 @@ function RegisterPage() {
   return (
     <main className="grid min-h-svh bg-background lg:grid-cols-2">
       <section className="flex flex-col p-6 sm:p-10">
-        <Link className="brand" to="/">
-          <span aria-hidden="true" className="brand-mark">J</span>
-          jualokal
+        <Link aria-label="Jualokal home" className="brand" to="/">
+          <JualokalLogo decorative />
         </Link>
         <div className="mx-auto flex w-full max-w-sm flex-1 items-center py-12">
           <RegisterForm mode={mode} />

@@ -1,4 +1,5 @@
 import { MessagesLink } from "./messages-link";
+import { JualokalLogo } from "@/components/jualokal-logo";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
@@ -1590,10 +1591,7 @@ export function OrdersWorkspace({
         <div className="seller-ws-header-start">
           {embeddedInShell ? null : (
             <div className="brand">
-              <span className="brand-mark" aria-hidden="true">
-                J
-              </span>
-              <span>jualokal</span>
+              <JualokalLogo />
             </div>
           )}
           <span className="seller-ws-badge">Orders & Handover</span>

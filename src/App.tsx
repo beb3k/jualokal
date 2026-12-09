@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState } from "react";
+import { JualokalLogo } from "./components/jualokal-logo";
 import { LandingCoverflow } from "./components/landing-coverflow";
 import { MarketplacePaths } from "./components/marketplace-paths";
 import { MarketplacePrinciples } from "./components/marketplace-principles";
@@ -38,10 +39,7 @@ function App() {
     <div className="public-shell">
       <header className="site-header">
         <a aria-label="Jualokal home" className="brand" href="#top">
-          <span className="brand-mark" aria-hidden="true">
-            J
-          </span>
-          <span>jualokal</span>
+          <JualokalLogo decorative />
         </a>
         <a className="button button-compact button-outline" href="/login">
           Log in
@@ -134,11 +132,8 @@ function App() {
             src="/landing/pond/linen-accent.png"
           />
         </div>
-        <a className="brand brand-footer" href="#top">
-          <span className="brand-mark" aria-hidden="true">
-            J
-          </span>
-          <span>jualokal</span>
+        <a aria-label="Jualokal home" className="brand brand-footer" href="#top">
+          <JualokalLogo decorative />
         </a>
         <p className="pond-footer-tagline">
           <span className="pond-footer-block pond-footer-block-forest">

@@ -23,6 +23,7 @@ import {
   type MarketplaceOrderItem,
 } from "@/buyer-domain";
 import { HandoverLocationMap } from "@/components/handover-location-map";
+import { JualokalLogo } from "@/components/jualokal-logo";
 import { Button } from "@/components/ui/button";
 import { HandoverTimePicker } from "@/components/ui/handover-time-picker";
 import { Input } from "@/components/ui/input";
@@ -664,7 +665,7 @@ export function HandoverProposalWizard({
           <div className="seller-wizard-header-inner">
             <div className="seller-wizard-brand-group">
               <span aria-hidden="true" className="brand-mark seller-wizard-brand-mark">
-                J
+                <JualokalLogo decorative variant="mark" />
               </span>
               <div className="seller-wizard-title-row">
                 <h1 id="handover-proposal-wizard-title">Propose Handover Schedule</h1>

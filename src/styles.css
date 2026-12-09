@@ -148,9 +148,33 @@ footer,
   place-items: center;
   border-radius: 11px 11px 3px 11px;
   color: #f7f1e5;
-  background: #173c2b;
+  background: #0f372c;
   font-family: Georgia, serif;
   font-size: 1.25rem;
+  overflow: hidden;
+  padding: 0;
+}
+
+.jl-brand-wordmark {
+  display: block;
+  height: 28px;
+  width: auto;
+  object-fit: contain;
+}
+
+.brand-footer .jl-brand-wordmark {
+  height: 32px;
+}
+
+.jl-dash-mobile-brand .jl-brand-wordmark {
+  height: 25px;
+}
+
+.jl-brand-mark-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .button {
@@ -10415,13 +10439,11 @@ html:has(.jl-dash-shell)::-webkit-scrollbar {
   place-items: center;
   width: 48px;
   height: 48px;
+  padding: 0;
   border: 0;
   border-radius: 16px 16px 5px 16px;
-  background: var(--jl-dash-forest);
-  color: #f7f1e5;
-  font-weight: 800;
-  font-size: 1.35rem;
-  letter-spacing: -0.04em;
+  background: #0f372c;
+  overflow: hidden;
   box-shadow: 0 8px 20px rgba(23, 60, 43, 0.22);
   transition: transform 150ms var(--jl-ease-out), background-color 150ms ease;
 }
@@ -14069,6 +14091,7 @@ html:has(.jl-dash-shell)::-webkit-scrollbar {
 
 .orders-workspace-shell,
 .buyer-map-overlay-layer,
+.buyer-full-listing-modal-layer,
 .seller-workspace-shell--full {
   --jl-ed-surface: #fbfef8;
   --jl-ed-canvas: #f4fbef;
@@ -17923,8 +17946,8 @@ html:has(.jl-dash-shell)::-webkit-scrollbar {
   flex-direction: column;
   overflow: hidden;
   border-radius: 26px;
-  border: 1px solid var(--jl-ed-line);
-  background: var(--jl-ed-canvas);
+  border: 1px solid var(--jl-ed-line, rgba(23, 60, 43, 0.16));
+  background: var(--jl-ed-canvas, #f4fbef);
   box-shadow: 0 32px 80px -24px rgba(15, 31, 23, 0.44);
 }
 
@@ -17934,8 +17957,8 @@ html:has(.jl-dash-shell)::-webkit-scrollbar {
   justify-content: space-between;
   gap: 12px;
   padding: 14px 20px;
-  border-bottom: 1px solid var(--jl-ed-line);
-  background: var(--jl-ed-surface);
+  border-bottom: 1px solid var(--jl-ed-line, rgba(23, 60, 43, 0.16));
+  background: var(--jl-ed-surface, #fbfef8);
   flex-shrink: 0;
 }
 
@@ -17946,9 +17969,11 @@ html:has(.jl-dash-shell)::-webkit-scrollbar {
 .buyer-full-listing-modal-body {
   overflow-y: auto;
   padding: clamp(14px, 2.4vw, 24px);
+  background: var(--jl-ed-canvas, #f4fbef);
 }
 
 .buyer-full-listing-modal-body .buyer-woodbu-stage-inner {
+  background: var(--jl-ed-surface, #fbfef8);
   box-shadow: none;
 }
 

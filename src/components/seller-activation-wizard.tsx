@@ -14,6 +14,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 import { SellerAnchorMap } from "@/components/seller-anchor-map";
+import { JualokalLogo } from "@/components/jualokal-logo";
 import {
   PayoutProviderDropdown,
   PayoutProviderLogo,
@@ -349,7 +350,7 @@ export function SellerActivationWizard({
           <div className="seller-wizard-header-inner">
             <div className="seller-wizard-brand-group">
               <span aria-hidden="true" className="brand-mark seller-wizard-brand-mark">
-                J
+                <JualokalLogo decorative variant="mark" />
               </span>
               <div className="seller-wizard-title-row">
                 <h1 id="seller-activation-title">Seller Activation</h1>

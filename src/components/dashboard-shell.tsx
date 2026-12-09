@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { JualokalLogo } from "@/components/jualokal-logo";
 import {
   Compass,
   Home,
@@ -92,7 +93,7 @@ export function DashboardShell({
             title="Jualokal Overview"
             type="button"
           >
-            J
+            <JualokalLogo decorative variant="mark" />
           </button>
 
           <nav aria-label="Marketplace sections" className="jl-dash-nav">
@@ -208,10 +209,7 @@ export function DashboardShell({
           onClick={onOpenOverview}
           type="button"
         >
-          <span aria-hidden="true" className="jl-dash-mobile-brand-mark">
-            J
-          </span>
-          <span>jualokal</span>
+          <JualokalLogo decorative />
         </button>
 
         <div className="jl-dash-mobile-top-actions">

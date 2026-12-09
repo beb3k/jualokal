@@ -11,6 +11,7 @@ import {
   type DemoListingSeed,
 } from "./demo-data";
 import { RupiahPriceInput } from "./components/ui/rupiah-price-input";
+import { JualokalLogo } from "./components/jualokal-logo";
 import DiscoveryMap, {
   type DiscoveryMapHandle,
   type DiscoverySellerGroupMarker,
@@ -3266,10 +3267,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
         ref={headerRef}
       >
         <div className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            J
-          </span>
-          <span>jualokal</span>
+          <JualokalLogo />
         </div>
         <div className="demo-header-actions">
           <span

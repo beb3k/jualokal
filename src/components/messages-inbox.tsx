@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { JualokalLogo } from "@/components/jualokal-logo";
 import { MessageCircle, Search, X } from "@/components/ui/animated-icons";
 import { useMemo, useState } from "react";
 
@@ -83,10 +84,7 @@ export function MessagesInbox({
       {!embeddedInShell ? (
         <header className="member-header">
           <div className="brand">
-            <span className="brand-mark" aria-hidden="true">
-              J
-            </span>
-            <span>jualokal</span>
+            <JualokalLogo />
           </div>
           <Link
             to="/dashboard"

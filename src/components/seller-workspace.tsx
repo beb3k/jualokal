@@ -15,6 +15,7 @@ import {
 
 import { ListingQuestions } from "@/components/chat-panel";
 import { PhotoUploader } from "@/components/photo-uploader";
+import { JualokalLogo } from "@/components/jualokal-logo";
 import { SellerAnchorMap } from "@/components/seller-anchor-map";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -504,10 +505,7 @@ export function SellerWorkspace({
         <div className="seller-ws-header-start">
           {embeddedInShell ? null : (
             <div className="brand">
-              <span className="brand-mark" aria-hidden="true">
-                J
-              </span>
-              <span>jualokal</span>
+              <JualokalLogo />
             </div>
           )}
           <span className="seller-ws-badge">Seller Workspace</span>
