@@ -18210,17 +18210,21 @@ html:has(.jl-dash-shell)::-webkit-scrollbar {
   }
 }
 
-/* Member noticeboard: paper navigation and the signed-in overview. */
-.jl-dash-shell {
+/* Both signed-in and standalone screens use the same noticeboard stock and ink. */
+body:not(:has(.public-shell)) {
   --board-ink: #173c2b;
   --board-paper: #fffef5;
   --board-lime: #d9f36c;
   --board-line: #79927c;
   --board-serif: "EB Garamond", Georgia, serif;
   --board-mono: "JetBrains Mono", ui-monospace, monospace;
-  background: repeating-linear-gradient(90deg, transparent 0 3px, #42644008 3px 4px),
+  --board-rule: #bcc9b7;
+  --board-shadow: 3px 4px 0 #36523a2b;
+  --board-peach: #ffcab3;
+  --board-cloth: repeating-linear-gradient(90deg, transparent 0 3px, #42644008 3px 4px),
     repeating-linear-gradient(0deg, transparent 0 4px, #42644008 4px 5px),
     linear-gradient(#f4fbef, #eaf3e2);
+  background: var(--board-cloth);
 }
 
 .jl-dash-rail {
@@ -18429,9 +18433,7 @@ html:has(.jl-dash-shell)::-webkit-scrollbar {
 
 /* Signed-in marketplace workspaces */
 .jl-dash-shell {
-  --board-rule: #bcc9b7;
-  --board-shadow: 3px 4px 0 #36523a2b;
-  --board-peach: #ffcab3;
+  background: var(--board-cloth);
 
   .jl-dash-workspace-host :is(.buyer-workspace-shell, .seller-workspace-shell--full,
     .orders-workspace-shell, .messages-page-shell, .buyer-list-discovery) {
@@ -18683,4 +18685,178 @@ html:has(.jl-dash-shell)::-webkit-scrollbar {
   from { transform: translateY(-3px) rotate(-1deg); }
   65% { transform: translateY(1px); }
   to { transform: none; }
+}
+
+/* Non-landing surfaces share one treatment, including dialogs outside the dashboard shell. */
+body:not(:has(.public-shell)) {
+  --board-corner: 3px;
+  --board-panel-edge: 1px solid var(--board-ink);
+  --board-panel-shadow: 4px 5px 0 #173c2b32;
+  --board-tab: linear-gradient(90deg, var(--board-lime) 0 52px, var(--board-ink) 52px) top / 100% 4px no-repeat;
+
+  /* Controls keep their role colors and hit areas. Only their corner shape is shared. */
+  :is(.button, [data-slot="button"], [data-slot="badge"], .icon-button, button.rounded-full,
+    [class*="-pill"], .promise-label, .member-status, .fictional-label, .fictional-image-label,
+    .read-only-badge, .checkout-availability-badge, .inventory-facts span, .map-status,
+    .map-detail-toggle, .demo-header-simulation, .demo-controls-counts span, .skip-map-link,
+    .discovery-refresh-toast, .seller-ws-badge, .seller-map-hint, .buyer-category-select,
+    .buyer-order-badge, .handover-place-distance, .photo-uploader-count,
+    .order-chat-toggle-btn, .order-chat-empty, .order-chat-quick-btn, .order-chat-send-btn,
+    .order-chat-archive-note, .jl-rail-badge, .jl-tag-count, .jl-map-granularity,
+    .jl-map-granularity-btn, .jl-map-ctrl-btn, .jl-map-hint-top, .jl-map-prompt-btn,
+    .jl-pin-caption, .jl-pin-me-label, .jl-pin-place-label, .jl-pin-seller-count,
+    .jl-slippy-attribution, .jl-map-root .maplibregl-ctrl-attrib,
+    .buyer-overlay-chip, .buyer-overlay-chip-count, .buyer-overlay-refresh-btn,
+    .buyer-overlay-collapse-btn, .buyer-overlay-row-cue, .seller-wizard-stepper,
+    .seller-wizard-stepper-num, .seller-wizard-overlay-chip, .seller-wizard-collapse-btn,
+    .seller-wizard-pin-badge, .seller-wizard-center-btn, .seller-wizard-primary-btn,
+    .seller-wizard-secondary-btn, .seller-wizard-exit-btn, .orders-filter-count,
+    .buyer-list-cat-count, .buyer-list-test-location > summary, .handover-summary-badge,
+    .handover-summary-window-list li, .handover-time-picker-count, .handover-time-chip,
+    .order-demo-time-badge, .messages-ios-search-clear, .ios-chat-back-btn,
+    .ios-chat-icon-btn, .ios-chat-day-divider span, .ios-chat-send-circle,
+    .seller-anchor-picking-banner, .seller-anchor-picking-cancel, .seller-anchor-toast,
+    .buyer-map-photo-controls button, .buyer-map-photo-controls span, .buyer-map-detail-actions button) {
+    /* Some panels set the same control radius with a longer selector. */
+    border-radius: var(--board-corner) !important;
+  }
+
+  /* Paper side panes, compact menus, and dialog cards. The backdrop is a separate layer. */
+  .buyer-map-overlay-layer .seller-panel-card.buyer-overlay-card,
+  :is(.seller-woodbu-drawer, .seller-wizard-overlay-card, .handover-wizard-overlay-card,
+    .buyer-full-listing-modal, .seller-wizard-card, .jl-dash-mobile-drawer,
+    .discovery-panel, .demo-controls-drawer, .dialog-backdrop .registration-panel,
+    .ios-chat-menu, .ios-chat-report-sheet, .maplibregl-popup-content,
+    .jl-map-location-prompt, .jl-provider-menu, .seller-map-search-results, .demo-shell [role=listbox]) {
+    border: var(--board-panel-edge);
+    border-radius: 4px;
+    background: var(--board-tab), var(--board-paper);
+    color: var(--board-ink);
+    box-shadow: var(--board-panel-shadow);
+    backdrop-filter: none;
+  }
+
+  .buyer-overlay-card .buyer-overlay-head,
+  :is(.seller-woodbu-drawer-head, .buyer-full-listing-modal-head, .seller-wizard-overlay-head,
+    .discovery-panel-heading, .demo-controls-heading) {
+    border-bottom: 1px dashed var(--board-line);
+    color: var(--board-ink);
+  }
+  :is(.seller-woodbu-drawer-head, .buyer-full-listing-modal-head, .seller-wizard-overlay-head,
+    .discovery-panel-heading, .demo-controls-heading) {
+    border-top: 0;
+    background: var(--board-tab), #f0f5e6;
+  }
+
+  :is(.seller-woodbu-drawer, .buyer-map-overlay-layer, .seller-wizard-card,
+    .seller-wizard-overlay-card, .dialog-backdrop .registration-panel,
+    .buyer-full-listing-modal-head, .demo-controls-drawer) .eyebrow {
+    display: inline-block;
+    width: fit-content;
+    max-width: 100%;
+    padding: 2px 6px;
+    background: #e3edcd;
+    color: var(--board-ink);
+    font: 600 .69rem/1.45 var(--board-mono);
+    letter-spacing: .06em;
+  }
+  .buyer-map-overlay-layer .buyer-overlay-card h1,
+  :is(.seller-woodbu-drawer-heading, .dialog-backdrop .registration-panel, .demo-controls-drawer,
+    .seller-wizard-overlay-head, .seller-wizard-card) :is(h1, h2), .discovery-panel-title {
+    font-family: var(--board-serif);
+    font-weight: 600;
+    letter-spacing: -.025em;
+    color: var(--board-ink);
+  }
+  :is(.seller-map-search, .jl-provider-trigger, .jl-provider-option, .jl-dash-rail-footer .jl-rail-btn,
+    .buyer-woodbu-swatch, .buyer-woodbu-swatch img, .seller-marker-count) {
+    border-radius: var(--board-corner);
+  }
+  .jl-provider-menu .jl-provider-option.is-selected {
+    background: var(--board-lime);
+    color: var(--board-ink);
+  }
+
+  :is(.seller-woodbu-drawer, .buyer-overlay-card, .seller-wizard-card, .handover-wizard-subpanel,
+    .dialog-backdrop, .discovery-panel, .demo-controls-drawer, .ios-chat-report-sheet)
+    :is(textarea, select, input:not([type=checkbox], [type=radio], [type=range], [type=file])) {
+    border: 1px solid var(--board-line);
+    border-radius: var(--board-corner);
+    background-color: #fffef9;
+    color: var(--board-ink);
+  }
+  .seller-woodbu-drawer :is(.seller-privacy-banner, .seller-detail-box),
+  :is(.seller-wizard-pin-card, .seller-wizard-privacy-note, .registration-note, .photo-crop-editor,
+    .handover-wizard-subpanel, .handover-time-picker-frame, .buyer-overlay-test-location) {
+    border: 1px solid var(--board-rule);
+    border-radius: var(--board-corner);
+    background-color: #f0f5e7;
+  }
+
+  .dialog-backdrop { background-color: #122a2080; }
+  .dialog-backdrop .registration-panel {
+    padding: clamp(22px, 4vw, 38px);
+    max-height: calc(100dvh - 32px);
+  }
+  .registration-panel[role=dialog] > .eyebrow { max-width: calc(100% - 50px); }
+  .registration-panel[role=dialog] h2 {
+    padding-right: 34px;
+    font-size: clamp(1.95rem, 5vw, 2.65rem);
+    line-height: 1.05;
+  }
+  :is(.registration-panel[role=dialog] .icon-button, .seller-woodbu-close-btn, .ios-chat-report-close) {
+    border: var(--board-panel-edge);
+    background: var(--board-paper);
+    color: var(--board-ink);
+    border-radius: var(--board-corner);
+    box-shadow: 1px 2px 0 var(--board-rule);
+  }
+  :is(.dialog-backdrop, .demo-shell, .discovery-panel) .button-primary {
+    color: var(--board-ink);
+    background: var(--board-lime);
+    border: var(--board-panel-edge);
+    box-shadow: 2px 2px 0 var(--board-ink);
+  }
+
+  /* Account entry, onboarding, unavailable accounts and the admin console. */
+  main.min-h-svh {
+    background: var(--board-cloth);
+    --background: var(--board-paper);
+    --primary: var(--board-ink);
+    --card: var(--board-paper);
+    --border: var(--board-rule);
+  }
+  main.min-h-svh [data-slot=card] {
+    border: var(--board-panel-edge);
+    border-radius: 4px;
+    background: var(--board-tab), var(--board-paper);
+    box-shadow: var(--board-panel-shadow);
+  }
+  main.min-h-svh :is(h1, [data-slot=card-title]) { font-family: var(--board-serif); }
+  main.min-h-svh :is(input:not([type=checkbox], [type=radio]), textarea, select) {
+    border-color: var(--board-line);
+    border-radius: var(--board-corner);
+  }
+  main.min-h-svh > aside.bg-primary {
+    background: linear-gradient(0deg, #102a21ed, #102a21b3),
+      url("/landing/principles/7-nearby-street.webp") center / cover;
+  }
+
+  .demo-shell { background: var(--board-cloth); }
+  .demo-shell :is(.demo-header, .demo-screen-bar) {
+    background: var(--board-paper);
+    border-bottom: var(--board-panel-edge);
+  }
+  .demo-shell :is(.registration-panel, .checkout-panel, .listing-card, .order-card, .selected-account-card) {
+    border-color: var(--board-rule);
+    border-radius: 4px;
+    background-color: var(--board-paper);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :is(.discovery-panel, .seller-woodbu-drawer, .registration-panel[role=dialog],
+      .demo-controls-drawer, .buyer-full-listing-modal, .jl-dash-mobile-drawer, .ios-chat-menu) {
+      animation-duration: 0s;
+      transition-duration: 0s;
+    }
+  }
 }
