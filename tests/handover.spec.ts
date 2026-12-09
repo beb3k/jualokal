@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 async function openDemo(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "Explore Demo Mode" }).click();
+  await page.getByRole("button", { name: "Open the demo" }).click();
   await page.getByRole("button", { name: /Open List panel:/ }).click();
 }
 
@@ -141,7 +141,7 @@ test("buyer and seller complete the location-supported handover in order", async
     .getByRole("combobox", { name: "Buyer simulated handover location" })
     .selectOption("boundary");
   await panel.getByRole("button", { name: "Record buyer Presence Check" }).click();
-  await expect(panel).toContainText("Buyer eligible at the 100 m boundary");
+  await expect(panel).toContainText("Buyer eligible at the 10 m boundary");
 
   await switchAccount(page, "seller-dimas");
   panel = page.getByRole("region", {
@@ -441,14 +441,14 @@ test("presence and accepted-window controls enforce their exact inclusive bounda
     .getByRole("combobox", { name: "Buyer simulated handover location" })
     .selectOption("boundary");
   await panel.getByRole("button", { name: "Record buyer Presence Check" }).click();
-  await expect(panel).toContainText("Buyer eligible at the 100 m boundary");
+  await expect(panel).toContainText("Buyer eligible at the 10 m boundary");
   await switchAccount(page, "seller-dimas");
   panel = basketHandover(page);
   await panel
     .getByRole("combobox", { name: "Seller simulated handover location" })
     .selectOption("outside");
   await panel.getByRole("button", { name: "Record seller Presence Check" }).click();
-  await expect(panel).toContainText("Seller not eligible: outside the 100 m area");
+  await expect(panel).toContainText("Seller not eligible: outside the 10 m area");
   await panel
     .getByRole("combobox", { name: "Seller simulated handover location" })
     .selectOption("inside");
@@ -736,15 +736,15 @@ test("deadline controls expose exact boundaries and scheduling expiry outcome", 
   await purchaseBasket(page);
   const panel = basketHandover(page);
   const deadlines = panel.getByRole("region", { name: "Transaction deadlines" });
-  await expect(deadlines).toContainText("Seller proposal (2 hours)");
-  await expect(deadlines).toContainText("Accepted schedule (6 hours)");
-  await expect(deadlines).toContainText("Latest handover start (48 hours)");
+  await expect(deadlines).toContainText("Seller proposal (4 hours)");
+  await expect(deadlines).toContainText("Accepted schedule (24 hours)");
+  await expect(deadlines).toContainText("Handover completion limit (7 days)");
   await deadlines.getByRole("combobox", { name: "Demo time boundary" }).selectOption("agreement-exact");
   await deadlines.getByRole("button", { name: "Set demo boundary time" }).click();
-  await expect(deadlines).toContainText("Accepted schedule (6 hours): 0h 0m remaining");
+  await expect(deadlines).toContainText("Accepted schedule (24 hours): 0h 0m remaining");
   await deadlines.getByRole("combobox", { name: "Demo time boundary" }).selectOption("handover-exact");
   await deadlines.getByRole("button", { name: "Set demo boundary time" }).click();
-  await expect(deadlines).toContainText("Latest handover start (48 hours): 0h 0m remaining");
+  await expect(deadlines).toContainText("Handover completion limit (7 days): 0h 0m remaining");
   await deadlines.getByRole("combobox", { name: "Demo time boundary" }).selectOption("proposal-exact");
   await deadlines.getByRole("button", { name: "Set demo boundary time" }).click();
   await panel.getByRole("button", { name: "Expire: seller response overdue" }).click();
@@ -769,7 +769,7 @@ test("buyer cancellation ends with a full refund and private late strike", async
   await expect(panel).toContainText("Your private Reliability Strike: late cancellation");
 });
 
-test("seller cancellation ends without a strike more than two hours before", async ({ page }) => {
+test("seller cancellation ends without a strike more than four hours before", async ({ page }) => {
   await openDemo(page);
   await purchaseBasket(page);
   await arrangeHandover(page);
@@ -832,7 +832,7 @@ test("seller unavailability removes the listing while hiding the reason from buy
   await expect(commitment).toContainText("Simulated payout: Not paid");
 });
 
-test("buyer overdue expiry strikes only the buyer after the six-hour boundary", async ({ page }) => {
+test("buyer overdue expiry strikes only the buyer after the 24-hour boundary", async ({ page }) => {
   await openDemo(page);
   await purchaseBasket(page);
   await switchAccount(page, "seller-dimas");
@@ -857,7 +857,7 @@ test("incompatible availability ends neutrally with the listing for sale", async
   await panel.getByRole("button", { name: "Propose two handover windows" }).click();
   await switchAccount(page, "buyer-ayu");
   panel = basketHandover(page);
-  await panel.getByRole("button", { name: "Demo both responded: no compatible time within 48 hours" }).click();
+  await panel.getByRole("button", { name: "Demo both responded: no compatible time within 7 days" }).click();
   const outcome = panel.getByRole("region", { name: "Ended transaction outcome" });
   await expect(outcome).toContainText("Scheduling Expiry");
   await expect(outcome).toContainText("Listing status: For Sale");

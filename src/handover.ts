@@ -1,14 +1,18 @@
-export const SELLER_PROPOSAL_DEADLINE_MS = 2 * 60 * 60 * 1000;
-export const SCHEDULE_AGREEMENT_DEADLINE_MS = 6 * 60 * 60 * 1000;
-export const HANDOVER_START_DEADLINE_MS = 48 * 60 * 60 * 1000;
+import type { MemberTierLabel } from "./trust";
+
+export const SELLER_PROPOSAL_DEADLINE_MS = 4 * 60 * 60 * 1000;
+export const SCHEDULE_AGREEMENT_DEADLINE_MS = 24 * 60 * 60 * 1000;
+export const HANDOVER_START_DEADLINE_MS = 7 * 24 * 60 * 60 * 1000;
+export const HANDOVER_COMPLETION_DEADLINE_MS = HANDOVER_START_DEADLINE_MS;
+export const LATE_CANCELLATION_CUTOFF_MS = 4 * 60 * 60 * 1000;
 export const NO_SHOW_GRACE_MS = 15 * 60 * 1000;
+export const PRESENCE_RADIUS_METERS = 10;
+export const MAX_USABLE_ACCURACY_METERS = 25;
 
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
 const HANDOVER_START_MINUTE = 7 * 60;
 const EVENING_START_MINUTE = 18 * 60;
 const HANDOVER_END_MINUTE = 22 * 60;
-
-export type BuyerTier = "Verified Buyer" | "Reliable Buyer" | "Trusted Buyer";
 
 export type HandoverPoint = Readonly<{
   id: string;
@@ -127,7 +131,7 @@ export type HandoverState = Readonly<{
   sellerId: string;
   listingId: string;
   committedAtMs: number;
-  buyerTier: BuyerTier;
+  buyerTier: MemberTierLabel;
   proposal: HandoverProposal | null;
   schedule: HandoverSchedule | null;
   pendingAdjustment: HandoverWindow | null;
@@ -234,7 +238,7 @@ function windowRejection(
 
   if (
     point.kind === "front-gate" &&
-    (state.buyerTier !== "Trusted Buyer" ||
+    (state.buyerTier !== "Trusted Member" ||
       !point.sellerFrontGateConsent ||
       reachesEvening)
   ) {
@@ -497,9 +501,11 @@ export function recordHandoverPresence(
     input.locationAvailable &&
     input.accuracyState === "usable" &&
     input.accuracyM !== null &&
+    input.accuracyM > 0 &&
+    input.accuracyM <= MAX_USABLE_ACCURACY_METERS &&
     input.distanceFromPointM !== null &&
     input.distanceFromPointM >= 0 &&
-    input.distanceFromPointM <= 100;
+    input.distanceFromPointM <= PRESENCE_RADIUS_METERS;
   const evidence = Object.freeze({
     eligible,
     timestampMs: input.timestampMs,
@@ -948,7 +954,7 @@ export function cancelHandover(
 
   const isLate =
     input.cancelledAtMs >=
-    state.schedule.window.startsAtMs - SELLER_PROPOSAL_DEADLINE_MS;
+    state.schedule.window.startsAtMs - LATE_CANCELLATION_CUTOFF_MS;
   return endHandover(state, {
     reason: input.party === "buyer" ? "Buyer Cancellation" : "Seller Cancellation",
     listingStatus: "For Sale",

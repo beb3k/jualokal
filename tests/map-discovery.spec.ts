@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 async function openDemo(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "Explore Demo Mode" }).click();
+  await page.getByRole("button", { name: "Open the demo" }).click();
 }
 
 async function openDemoControls(page: Page) {
@@ -181,7 +181,7 @@ test("Map and List use one filtered result while only explicit view preference p
 
   drawer = await openDemoControls(page);
   await drawer.getByRole("button", { name: /Exit demo/ }).click();
-  await page.getByRole("button", { name: "Explore Demo Mode" }).click();
+  await page.getByRole("button", { name: "Open the demo" }).click();
   await expect(page.getByRole("region", { name: "Demo marketplace listings" })).toBeVisible();
   await expect(page.getByLabel("Category Filter")).toHaveValue("All");
   drawer = await openDemoControls(page);
@@ -360,7 +360,7 @@ test("refresh replaces only the snapshot while preserving view and category", as
   await expect(listings.getByText("1-2 km", { exact: true }).first()).toBeVisible();
 });
 
-test("returning from the background marks the Browsing Location stale without requesting location", async ({
+test("returning from the background silently refreshes nearby listings without blocking the map or requesting location", async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -394,10 +394,10 @@ test("returning from the background marks the Browsing Location stale without re
 
   await expect(
     page.getByRole("heading", { name: "Browsing Location needs refresh" }),
-  ).toBeVisible();
-  await expect(map.getByRole("img", { name: "Your location" })).toHaveCount(0);
-  await expect(map.locator(".seller-discovery-marker")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /Open List panel:/ })).toHaveCount(0);
+  ).toHaveCount(0);
+  await expect(map.getByRole("img", { name: "Your location" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Open List panel:/ })).toBeVisible();
+  await expect(page.getByText("Nearby listings refreshed")).toBeVisible();
   await expect(
     page.evaluate(
       () => (window as typeof window & { __locationRequests: number }).__locationRequests,
@@ -415,14 +415,9 @@ test("stale resume, location errors, service failure, and empty states stay dist
   await drawer.getByRole("button", { name: "Simulate stale resumed session" }).click();
   await expect(
     page.getByRole("heading", { name: "Browsing Location needs refresh" }),
-  ).toBeVisible();
-  await expect(map.locator(".seller-discovery-marker")).toHaveCount(0);
-
-  await page
-    .getByRole("region", { name: "Nearby discovery status" })
-    .getByRole("button", { name: "Refresh nearby listings" })
-    .click();
+  ).toHaveCount(0);
   await expect(map.getByRole("img", { name: "Your location" })).toBeVisible();
+  await expect(page.getByText("Nearby listings refreshed")).toBeVisible();
 
   drawer = await openDemoControls(page);
   await drawer.getByLabel("Simulated Browsing Location").selectOption("denied");
@@ -494,4 +489,71 @@ test("Map Fallback preserves results and saved preference until retry recovers",
   await expect(fallback).toHaveCount(0);
   await expect(page.getByRole("img", { name: "Your location" })).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "Map rendering recovered" })).toBeVisible();
+});
+
+test("Map detail toggle defaults to Clean, persists Detailed across reload, and resets cleanly", async ({
+  page,
+}, testInfo) => {
+  await openDemo(page);
+
+  const map = page.getByRole("region", { name: "Seller discovery map" });
+  const detailGroup = map.getByRole("group", { name: "Map detail" });
+  const cleanButton = detailGroup.getByRole("button", { name: "Clean" });
+  const detailedButton = detailGroup.getByRole("button", { name: "Detailed" });
+
+  await expect(cleanButton).toHaveAttribute("aria-pressed", "true", { timeout: 15_000 });
+  await expect(detailedButton).toHaveAttribute("aria-pressed", "false");
+  await expect(map.getByRole("img", { name: "Your location" })).toBeVisible();
+  await expect(map.getByRole("button", { name: "Seller marker, DP, 5 Listings" })).toBeVisible();
+  await expect(map).toContainText("OpenFreeMap");
+
+  const viewport = page.viewportSize();
+  const cleanBox = await cleanButton.boundingBox();
+  const detailedBox = await detailedButton.boundingBox();
+  const recenterBox = await map.getByRole("button", { name: "Recenter map" }).boundingBox();
+  const resultPillBox = await page
+    .getByRole("button", { name: "Open List panel: 3 seller areas, 25 listings" })
+    .boundingBox();
+  expect(viewport && cleanBox && detailedBox && recenterBox && resultPillBox).toBeTruthy();
+  expect(cleanBox!.x + cleanBox!.width).toBeLessThanOrEqual(viewport!.width);
+  expect(detailedBox!.x + detailedBox!.width).toBeLessThanOrEqual(viewport!.width);
+  if (testInfo.project.name === "phone") {
+    expect(cleanBox!.y + cleanBox!.height).toBeLessThanOrEqual(resultPillBox!.y);
+  } else {
+    expect(detailedBox!.x + detailedBox!.width).toBeLessThanOrEqual(resultPillBox!.x);
+  }
+
+  await detailedButton.focus();
+  await page.keyboard.press("Enter");
+  await expect(detailedButton).toHaveAttribute("aria-pressed", "true");
+  await expect(cleanButton).toHaveAttribute("aria-pressed", "false");
+  await expect(map.getByRole("status")).toContainText("Detailed street map selected");
+  await expect(map.getByRole("button", { name: "Seller marker, DP, 5 Listings" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Open List panel: 3 seller areas, 25 listings" }),
+  ).toBeVisible();
+
+  await page.reload();
+  await expect(detailedButton).toHaveAttribute("aria-pressed", "true", { timeout: 15_000 });
+  await expect(cleanButton).toHaveAttribute("aria-pressed", "false");
+
+  const drawer = await openDemoControls(page);
+  await drawer.getByRole("button", { name: "Reset Demo" }).click();
+  await page
+    .getByRole("dialog", { name: "Reset Demo" })
+    .getByRole("button", { name: "Reset this simulated session" })
+    .click();
+
+  await expect(cleanButton).toHaveAttribute("aria-pressed", "true", { timeout: 15_000 });
+  await expect(detailedButton).toHaveAttribute("aria-pressed", "false");
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem("jualokal.map-detail")))
+    .toBeNull();
+
+  await page.evaluate(() => {
+    localStorage.setItem("jualokal.map-detail", "unexpected-value");
+  });
+  await page.reload();
+  await expect(cleanButton).toHaveAttribute("aria-pressed", "true", { timeout: 15_000 });
+  await expect(detailedButton).toHaveAttribute("aria-pressed", "false");
 });

@@ -15,36 +15,38 @@ test("public visitors understand Jualokal and reach real registration without se
   await page.goto("/");
 
   await expect(
-    page.getByRole("heading", { name: /secondhand goods, handed over nearby/i }),
+    page.getByRole("heading", { name: "Buy and sell secondhand items near you." }),
   ).toBeVisible();
-  await expect(page.getByText(/private, hyperlocal marketplace/i)).toBeVisible();
-  await expect(page.getByText("Portable goods", { exact: true })).toBeVisible();
-  await expect(page.getByText("Nearby handover", { exact: true })).toBeVisible();
-  await expect(page.getByText("Protected location", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Jualokal is a marketplace for secondhand items\./)).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: /^Secondhand items$/ })).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: /^Nearby handover$/ })).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: /^Private address$/ })).toBeVisible();
 
   const marketplacePaths = page.getByRole("region", { name: "Marketplace paths" });
   await expect(marketplacePaths.getByRole("heading", { name: "Buy nearby" })).toBeVisible();
-  await expect(marketplacePaths.getByRole("heading", { name: "Sell nearby" })).toBeVisible();
   await expect(
     marketplacePaths.getByRole("link", { name: "Join Jualokal to buy" }),
   ).toBeVisible();
+  const sellStage = marketplacePaths.getByRole("button", { name: "Sell", exact: true });
+  if (await sellStage.isVisible()) await sellStage.click();
+  await expect(marketplacePaths.getByRole("heading", { name: "Sell nearby" })).toBeVisible();
   await expect(
     marketplacePaths.getByRole("link", { name: "Join Jualokal to sell" }),
   ).toBeVisible();
 
   await expectHorizontallyContained(
     page,
-    page.getByRole("img", { name: "Jualokal privacy promise" }),
+    page.getByRole("region", { name: "Buying and selling nearby" }),
   );
   await expectHorizontallyContained(page, marketplacePaths);
-  for (const pathCard of await marketplacePaths.locator("article").all()) {
+  for (const pathCard of await marketplacePaths.getByRole("article").all()) {
     await expectHorizontallyContained(page, pathCard);
   }
 
   await expect(page.getByRole("region", { name: "Demo Listing" })).toHaveCount(0);
   await expect(page.getByText(/Rp\s?\d/)).toHaveCount(0);
 
-  await page.getByRole("link", { name: "See listing" }).click();
+  await page.getByRole("main").getByRole("link", { name: "Join Jualokal", exact: true }).click();
   await expect(page).toHaveURL(/\/register$/);
   await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
 });
@@ -61,7 +63,7 @@ test("Demo Mode persists in the URL and stays clearly fictional after refresh", 
   page,
 }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Explore Demo Mode" }).click();
+  await page.getByRole("button", { name: "Open the demo" }).click();
 
   await expect(page).toHaveURL(/[?&]demo=1(?:&|$)/);
   const notice = page.getByRole("status", { name: "Demo Mode simulation" });

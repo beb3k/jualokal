@@ -1,9 +1,13 @@
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 
+import { JualokalLogo } from "@/components/jualokal-logo";
 import { LoginForm } from "@/components/login-form";
 import { getCurrentMember } from "@/utils/auth";
 
 export const Route = createFileRoute("/login")({
+  head: () => ({
+    meta: [{ title: "Sign in · Jualokal" }],
+  }),
   beforeLoad: async () => {
     const member = await getCurrentMember();
     if (member !== null) throw redirect({ to: "/dashboard" });
@@ -15,15 +19,14 @@ function LoginPage() {
   return (
     <main className="grid min-h-svh bg-background lg:grid-cols-2">
       <section className="flex flex-col p-6 sm:p-10">
-        <Link className="brand" to="/">
-          <span aria-hidden="true" className="brand-mark">J</span>
-          jualokal
+        <Link aria-label="Jualokal home" className="brand" to="/">
+          <JualokalLogo decorative />
         </Link>
         <div className="mx-auto flex w-full max-w-sm flex-1 items-center py-12">
           <LoginForm />
         </div>
         <p className="text-center text-xs text-muted-foreground">
-          Marketplace access remains private to verified members.
+          Marketplace access remains private to registered members.
         </p>
       </section>
       <aside className="relative hidden overflow-hidden bg-primary p-12 text-primary-foreground lg:flex lg:flex-col lg:justify-between">

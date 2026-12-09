@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 async function openDemo(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "Explore Demo Mode" }).click();
+  await page.getByRole("button", { name: "Open the demo" }).click();
   await page.getByRole("button", { name: /Open List panel:/ }).click();
 }
 
@@ -416,7 +416,7 @@ test("successful simulated payment freezes the terms, holds Escrow, and removes 
   await expect(page.getByRole("button", { name: "Deactivate listing" })).toBeDisabled();
 });
 
-test("Verified, Reliable, and Trusted Buyers are limited to 1, 3, and 5 commitments", async ({
+test("Basic, Verified, and Trusted Members are limited to 1, 3, and 5 commitments", async ({
   page,
 }) => {
   test.slow();
@@ -430,7 +430,7 @@ test("Verified, Reliable, and Trusted Buyers are limited to 1, 3, and 5 commitme
     .getByRole("button", { name: "View item" })
     .click();
   let checkout = page.getByRole("region", { name: "Checkout" });
-  await expect(checkout).toContainText("Verified Buyer limit of 1 active Purchase Commitment reached");
+  await expect(checkout).toContainText("Basic Member limit of 1 active Purchase Commitment reached");
   await expect(checkout.getByRole("button", { name: "Start 5-minute Checkout Hold" })).toBeDisabled();
 
   await switchAccount(page, "buyer-naufal");
@@ -449,7 +449,7 @@ test("Verified, Reliable, and Trusted Buyers are limited to 1, 3, and 5 commitme
     .getByRole("button", { name: "View item" })
     .click();
   checkout = page.getByRole("region", { name: "Checkout" });
-  await expect(checkout).toContainText("Reliable Buyer limit of 3 active Purchase Commitments reached");
+  await expect(checkout).toContainText("Verified Member limit of 3 active Purchase Commitments reached");
   await expect(checkout.getByRole("button", { name: "Start 5-minute Checkout Hold" })).toBeDisabled();
 
   await switchAccount(page, "buyer-lestari");
@@ -470,7 +470,7 @@ test("Verified, Reliable, and Trusted Buyers are limited to 1, 3, and 5 commitme
     .getByRole("button", { name: "View item" })
     .click();
   checkout = page.getByRole("region", { name: "Checkout" });
-  await expect(checkout).toContainText("Trusted Buyer limit of 5 active Purchase Commitments reached");
+  await expect(checkout).toContainText("Trusted Member limit of 5 active Purchase Commitments reached");
   await expect(checkout.getByRole("button", { name: "Start 5-minute Checkout Hold" })).toBeDisabled();
 
   await page.getByRole("button", { name: "Orders" }).click();

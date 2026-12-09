@@ -10,10 +10,13 @@ import {
   demoSellers,
   type DemoListingSeed,
 } from "./demo-data";
+import { RupiahPriceInput } from "./components/ui/rupiah-price-input";
+import { JualokalLogo } from "./components/jualokal-logo";
 import DiscoveryMap, {
   type DiscoveryMapHandle,
   type DiscoverySellerGroupMarker,
   type DiscoverySellerMarker,
+  type MapDetailLevel,
   type MapPhase,
 } from "./DiscoveryMap";
 import DiscoveryPanel, {
@@ -63,6 +66,7 @@ import {
   sellerProposeHandover,
   sellerProposeRepeatHandover,
   HANDOVER_START_DEADLINE_MS,
+  LATE_CANCELLATION_CUTOFF_MS,
   NO_SHOW_GRACE_MS,
   SCHEDULE_AGREEMENT_DEADLINE_MS,
   SELLER_PROPOSAL_DEADLINE_MS,
@@ -91,11 +95,13 @@ import {
   clearOverturnedPermanentTierBlock,
   permanentlyBlockHigherTiers,
   createInitialTrustState,
+  formatMemberTierLabel,
   getCheckoutAllowance,
   getPrivateTierProgress,
   getPublicTrustSummary,
   getTradingAvailability,
   recordSuccessfulHandover,
+  setIdentityVerified,
   type TrustState,
 } from "./trust";
 import {
@@ -139,6 +145,7 @@ const structuredQuestions = [
 
 const prototypeDiscoveryRadiusKm = 2;
 const discoveryViewStorageKey = "jualokal.discovery-view";
+const mapDetailStorageKey = "jualokal.map-detail";
 const mapHomeAnchorVersion = "fictional-anchor-v1";
 const separableGroupZoom = 16.5;
 const defaultIncludedParts = "Item and all parts shown in the fictional photos.";
@@ -176,6 +183,17 @@ function initialDiscoveryView(): DiscoveryView {
   return window.localStorage.getItem(discoveryViewStorageKey) === "list"
     ? "list"
     : "map";
+}
+
+function readStoredMapDetail(): MapDetailLevel {
+  if (typeof window === "undefined") return "clean";
+  try {
+    return window.localStorage.getItem(mapDetailStorageKey) === "detailed"
+      ? "detailed"
+      : "clean";
+  } catch {
+    return "clean";
+  }
 }
 
 function initialPanelStages(): PanelStage[] {
@@ -504,8 +522,8 @@ function createInitialTrustStates(): Record<string, TrustState> {
   const buyerStates = demoBuyers.map((buyer) => [
     buyer.id,
     createInitialTrustState({
-      identityVerified: true,
-      successfulSellerIds: demoSellers
+      identityVerified: buyer.identityVerified,
+      successfulPartnerIds: demoSellers
         .slice(0, buyer.differentPartners)
         .map((seller) => seller.id),
     }),
@@ -516,10 +534,6 @@ function createInitialTrustStates(): Record<string, TrustState> {
   ] as const);
 
   return Object.fromEntries([...buyerStates, ...sellerStates]);
-}
-
-function buyerTierLabel(tier: "Verified" | "Reliable" | "Trusted") {
-  return `${tier} Buyer` as const;
 }
 const initialPublishedListing: PublishedListing = {
   title: demoListing.title,
@@ -624,6 +638,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
   const [discoveryCategory, setDiscoveryCategory] =
     useState<DiscoveryCategory>(initialDiscoveryCategory);
   const [discoveryView, setDiscoveryView] = useState<DiscoveryView>(initialDiscoveryView);
+  const [mapDetail, setMapDetail] = useState<MapDetailLevel>(readStoredMapDetail);
   const [mapPhase, setMapPhase] = useState<MapPhase>("loading");
   const [mapFailureSimulated, setMapFailureSimulated] = useState(false);
   const [discoveryAnnouncement, setDiscoveryAnnouncement] = useState(
@@ -636,6 +651,10 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
   const [mapZoom, setMapZoom] = useState(14);
   const [mapInstanceKey, setMapInstanceKey] = useState(0);
   const [mapStatus, setMapStatus] = useState("Buyer-centered view ready");
+  const [backgroundRefreshNotice, setBackgroundRefreshNotice] = useState<string | null>(null);
+  const backgroundRefreshTimerRef = useRef<number | null>(null);
+  const browsingLocationSnapshotRef = useRef(browsingLocationSnapshot);
+  browsingLocationSnapshotRef.current = browsingLocationSnapshot;
   const shellRef = useRef<HTMLDivElement | null>(null);
   const headerRef = useRef<HTMLElement | null>(null);
   const panelReturnFocusRef = useRef<PanelTrigger | null>(null);
@@ -810,24 +829,25 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
 
   useEffect(() => {
     let pageWasHidden = document.visibilityState === "hidden";
-    const markPersistedResumeStale = (event: PageTransitionEvent) => {
-      if (event.persisted) markBrowsingLocationStale();
+    const refreshPersistedResume = (event: PageTransitionEvent) => {
+      if (event.persisted) silentRefreshNearbyListings();
     };
-    const markBackgroundResumeStale = () => {
+    const refreshBackgroundResume = () => {
       if (document.visibilityState === "hidden") {
         pageWasHidden = true;
       } else if (pageWasHidden) {
         pageWasHidden = false;
-        markBrowsingLocationStale();
+        silentRefreshNearbyListings();
       }
     };
-    window.addEventListener("pagehide", markBrowsingLocationStale);
-    window.addEventListener("pageshow", markPersistedResumeStale);
-    document.addEventListener("visibilitychange", markBackgroundResumeStale);
+    window.addEventListener("pageshow", refreshPersistedResume);
+    document.addEventListener("visibilitychange", refreshBackgroundResume);
     return () => {
-      window.removeEventListener("pagehide", markBrowsingLocationStale);
-      window.removeEventListener("pageshow", markPersistedResumeStale);
-      document.removeEventListener("visibilitychange", markBackgroundResumeStale);
+      window.removeEventListener("pageshow", refreshPersistedResume);
+      document.removeEventListener("visibilitychange", refreshBackgroundResume);
+      if (backgroundRefreshTimerRef.current !== null) {
+        window.clearTimeout(backgroundRefreshTimerRef.current);
+      }
     };
   }, []);
 
@@ -938,7 +958,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
     ? getPrivateTierProgress(visibleBuyerTrustState, clockNowMs).tier
     : undefined;
   const visibleHandoverState = storedVisibleHandoverState && visibleBuyerTier
-    ? Object.freeze({ ...storedVisibleHandoverState, buyerTier: buyerTierLabel(visibleBuyerTier) })
+    ? Object.freeze({ ...storedVisibleHandoverState, buyerTier: formatMemberTierLabel(visibleBuyerTier) })
     : storedVisibleHandoverState;
   const visibleSafetyState = visibleHandoverCommitment
     ? safetyStates[visibleHandoverCommitment.id]
@@ -1018,7 +1038,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
   const selectedAccountName =
     (selectedBuyer ?? selectedSeller)?.publicName ?? "No simulated account";
   const selectedBuyerTierLabel = selectedBuyer
-    ? buyerTierLabel(selectedTierProgress?.tier ?? "Verified")
+    ? formatMemberTierLabel(selectedTierProgress?.tier ?? "basic")
     : null;
   const selectedBuyerPurchaseLimit = selectedBuyer
     ? selectedTierProgress?.activePurchaseLimit ?? selectedBuyer.activePurchaseLimit
@@ -1027,7 +1047,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
     ...demoBuyers.map((buyer) => ({
       id: buyer.id,
       group: "buyer" as const,
-      label: `${buyer.publicName} - ${buyerTierLabel(getPublicTrustSummary(trustStates[buyer.id], clockNowMs).tier)} - simulated`,
+      label: `${buyer.publicName} - ${formatMemberTierLabel(getPublicTrustSummary(trustStates[buyer.id], clockNowMs).tier)} - simulated`,
     })),
     ...demoSellers.map((seller) => ({
       id: seller.id,
@@ -1140,7 +1160,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
     groups: demoSellerMarkerGroups,
     expandedGroupId,
   });
-  const discoveryMarkerViews: DiscoverySellerMarker[] = sellerMapMarkers.flatMap(
+  const discoveryMarkerViews: DiscoverySellerMarker[] = sellerMapMarkers.flatMap<DiscoverySellerMarker>(
     (mapMarker) => {
       const representedSellerIds = mapMarker.kind === "group"
         ? mapMarker.sellerIds
@@ -1383,12 +1403,14 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
             heldByOther: Boolean(selectedListingHold),
             currentHoldTitle: currentBuyerHold?.listingTitle ?? null,
             blockedReason:
-              selectedCheckoutAllowance?.reason === "account-suspended"
-                ? "account-suspended"
-                : selectedCheckoutAllowance?.reason === "purchase-capacity-reached"
-                  ? "purchase-capacity-reached"
-                  : null,
-            tierLabel: buyerTierLabel(selectedTierProgress?.tier ?? "Verified"),
+              selectedCheckoutAllowance?.reason === "account-restricted"
+                ? "account-restricted"
+                : selectedCheckoutAllowance?.reason === "account-suspended"
+                  ? "account-suspended"
+                  : selectedCheckoutAllowance?.reason === "purchase-capacity-reached"
+                    ? "purchase-capacity-reached"
+                    : null,
+            tierLabel: formatMemberTierLabel(selectedTierProgress?.tier ?? "basic"),
             activePurchaseLimit: selectedTierProgress?.activePurchaseLimit ?? 1,
             onStart: startSelectedCheckoutHold,
           }
@@ -1439,7 +1461,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
   }
 
   function markStaleFromControls() {
-    markBrowsingLocationStale();
+    silentRefreshNearbyListings();
     closeDemoControls();
   }
 
@@ -1616,17 +1638,22 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
     });
   }
 
-  function markBrowsingLocationStale() {
-    setBrowsingLocationSnapshot((currentSnapshot) =>
-      currentSnapshot.kind === "valid"
-        ? { kind: "stale", revision: currentSnapshot.revision }
-        : currentSnapshot,
-    );
-    setPanelStages([]);
-    setCompletedCheckoutCommitmentId(null);
+  function silentRefreshNearbyListings() {
+    const currentSnapshot = browsingLocationSnapshotRef.current;
+    if (currentSnapshot.kind !== "valid") return;
+    const nextRevision = currentSnapshot.revision + 1;
+    setBrowsingLocationSnapshot({ ...currentSnapshot, revision: nextRevision });
     setDiscoveryAnnouncement(
-      "Browsing Location is stale after resume. Refresh nearby listings to continue.",
+      `Nearby listings refreshed automatically with simulated snapshot ${nextRevision}.`,
     );
+    setBackgroundRefreshNotice("Nearby listings refreshed");
+    if (backgroundRefreshTimerRef.current !== null) {
+      window.clearTimeout(backgroundRefreshTimerRef.current);
+    }
+    backgroundRefreshTimerRef.current = window.setTimeout(() => {
+      setBackgroundRefreshNotice(null);
+      backgroundRefreshTimerRef.current = null;
+    }, 4000);
   }
 
   function handleMapPhaseChange(nextPhase: MapPhase) {
@@ -1787,6 +1814,20 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
     );
   }
 
+  function selectMapDetail(nextDetail: MapDetailLevel) {
+    setMapDetail(nextDetail);
+    try {
+      window.localStorage.setItem(mapDetailStorageKey, nextDetail);
+    } catch {
+      // Ignore storage write failures when browser storage is restricted.
+    }
+    setMapStatus(
+      nextDetail === "clean"
+        ? "Clean map detail selected"
+        : "Detailed street map selected",
+    );
+  }
+
   function loadListingForEditing(listing: SessionListing) {
     setSelectedListingId(listing.id);
     setTitle(listing.title);
@@ -1930,7 +1971,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
           sellerId: createdCommitment.sellerId,
           listingId: createdCommitment.listingId,
           committedAtMs: createdCommitment.createdAtMs,
-          buyerTier: buyerTierLabel(selectedTierProgress?.tier ?? "Verified"),
+          buyerTier: formatMemberTierLabel(selectedTierProgress?.tier ?? "basic"),
         }),
       }));
       setSafetyStates((current) => ({
@@ -2147,10 +2188,14 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
     const nowMs = currentActionNowMs();
     updateSelectedBuyerTrust((state) =>
       recordSuccessfulHandover(state, {
-        sellerId: selectedQualifyingSellerId,
+        partnerId: selectedQualifyingSellerId,
         nowMs,
       }),
     );
+  }
+
+  function verifySelectedBuyerIdentity() {
+    updateSelectedBuyerTrust((state) => setIdentityVerified(state, true));
   }
 
   function addGuidedReliabilityStrike() {
@@ -2239,7 +2284,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
     if (successRecord && visibleHandoverCommitment) {
       updateBuyerTrust(completed.buyerId, (state) =>
         recordSuccessfulHandover(state, {
-          sellerId: completed.sellerId,
+          partnerId: completed.sellerId,
           nowMs: successRecord.completedAtMs,
         }),
       );
@@ -2469,8 +2514,8 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
       "agreement-after": agreementDeadlineBase + SCHEDULE_AGREEMENT_DEADLINE_MS + 1,
       "handover-exact": visibleHandoverState.committedAtMs + HANDOVER_START_DEADLINE_MS,
       "handover-after": visibleHandoverState.committedAtMs + HANDOVER_START_DEADLINE_MS + 1,
-      "cancel-before": (scheduleStart ?? 0) - SELLER_PROPOSAL_DEADLINE_MS - 1,
-      "cancel-exact": (scheduleStart ?? 0) - SELLER_PROPOSAL_DEADLINE_MS,
+      "cancel-before": (scheduleStart ?? 0) - LATE_CANCELLATION_CUTOFF_MS - 1,
+      "cancel-exact": (scheduleStart ?? 0) - LATE_CANCELLATION_CUTOFF_MS,
       "no-show-exact": (scheduleStart ?? 0) + NO_SHOW_GRACE_MS,
       "no-show-after": (scheduleStart ?? 0) + NO_SHOW_GRACE_MS + 1,
     };
@@ -2515,7 +2560,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
       point,
       windows: createDemoHandoverWindows(visibleHandoverState.committedAtMs).proposed,
     });
-    applyHandoverResult(result, "Seller proposal recorded within the simulated two-hour deadline.");
+    applyHandoverResult(result, "Seller proposal recorded within the simulated four-hour deadline.");
   }
 
   function acceptVisibleHandover(windowId: string) {
@@ -2629,13 +2674,13 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
     const partyName = party === "buyer" ? "Buyer" : "Seller";
     const notice =
       simulation.value === "boundary" && result.ok && result.state.buyerPresence?.eligible
-        ? "Buyer eligible at the 100 m boundary."
+        ? "Buyer eligible at the 10 m boundary."
         : simulation.value === "poor"
-          ? `${partyName} not eligible: reported accuracy is poor.`
+          ? `${partyName} not eligible: reported accuracy is poor (over 25 m). Step outdoors and retry.`
           : simulation.value === "unavailable"
             ? `${partyName} not eligible: location is unavailable.`
             : simulation.value === "outside"
-              ? `${partyName} not eligible: outside the 100 m area.`
+              ? `${partyName} not eligible: outside the 10 m area.`
               : `${partyName} Presence Check recorded.`;
     applyHandoverResult(result, notice);
   }
@@ -2788,6 +2833,12 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
     setDiscoveryView("map");
     suppressViewPreferenceRef.current = false;
     window.localStorage.setItem(discoveryViewStorageKey, "map");
+    setMapDetail("clean");
+    try {
+      window.localStorage.removeItem(mapDetailStorageKey);
+    } catch {
+      // Ignore storage cleanup failures when browser storage is restricted.
+    }
     setPanelStages([]);
     setCompletedCheckoutCommitmentId(null);
     setMapZoom(14);
@@ -3054,7 +3105,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
         trustSummary={{
           successfulHandoverCount: previewTrustSummary.successfulHandoverCount,
           differentPartnerCount: previewTrustSummary.differentPartnerCount,
-          tierLabel: buyerTierLabel(previewTrustSummary.tier),
+          tierLabel: formatMemberTierLabel(previewTrustSummary.tier),
         }}
         listings={sellerPreviewListings}
         onViewItem={openPreviewListing}
@@ -3216,10 +3267,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
         ref={headerRef}
       >
         <div className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            J
-          </span>
-          <span>jualokal</span>
+          <JualokalLogo />
         </div>
         <div className="demo-header-actions">
           <span
@@ -3284,10 +3332,12 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
                 browsingLocationSnapshot.kind === "valid" ? buyerPoint : null
               }
               buyer={buyerPoint}
+              detailLevel={mapDetail}
               focusOnMount={pendingMapRetryFocusRef.current}
               key={mapInstanceKey}
               markers={discoveryMarkerViews}
               mapFailure={mapFailureSimulated}
+              onDetailLevelChange={selectMapDetail}
               onFitMaximum={fitMaximumMap}
               onMapPhaseChange={handleMapPhaseChange}
               onOpenSeller={openSellerPreview}
@@ -3336,6 +3386,24 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
           <p aria-atomic="true" className="visually-hidden" role="status">
             {checkoutNotice}
           </p>
+
+          {backgroundRefreshNotice && discoveryOutcome.kind === "results" ? (
+            <div
+              aria-hidden={modalOpen ? true : undefined}
+              className="discovery-refresh-toast"
+              inert={modalOpen}
+              role="status"
+            >
+              <span>{backgroundRefreshNotice}</span>
+              <button
+                className="discovery-refresh-toast-action"
+                onClick={refreshNearbyListings}
+                type="button"
+              >
+                Refresh
+              </button>
+            </div>
+          ) : null}
 
           {!panelOpen && discoveryOutcome.kind === "results" ? (
             <button
@@ -3544,12 +3612,9 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
             </label>
             <label>
               Fixed rupiah price
-              <input
-                inputMode="numeric"
-                min="1"
-                onChange={(event) => setPrice(event.target.value)}
-                type="number"
-                value={price}
+              <RupiahPriceInput
+                digits={price}
+                onDigitsChange={setPrice}
               />
             </label>
             <label>
@@ -4016,10 +4081,11 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
           </div>
           <section aria-label="Tier Progress" className="registration-panel">
             <p className="eyebrow">Private Tier Progress - Simulation</p>
-            <h2>{buyerTierLabel(selectedTierProgress.tier)}</h2>
+            <h2>{formatMemberTierLabel(selectedTierProgress.tier)}</h2>
             <p>
               {selectedTierProgress.activePurchaseLimit} active Purchase Commitment
-              {selectedTierProgress.activePurchaseLimit === 1 ? "" : "s"} permitted.
+              {selectedTierProgress.activePurchaseLimit === 1 ? "" : "s"} and{" "}
+              {selectedTierProgress.activeListingLimit} active listings permitted.
               Every tier permits one Checkout Hold.
             </p>
             <p>{selectedTrustState.successfulHandoverCount} successful handovers</p>
@@ -4058,7 +4124,7 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
           </section>
           <section aria-label="Trust Summary preview" className="registration-panel">
             <p className="eyebrow">Member-visible summary</p>
-            <h2>{buyerTierLabel(selectedPublicTrustSummary.tier)}</h2>
+            <h2>{formatMemberTierLabel(selectedPublicTrustSummary.tier)}</h2>
             <p>{selectedPublicTrustSummary.identityVerified ? "Simulated as verified" : "Not verified"}</p>
             <p>{selectedPublicTrustSummary.successfulHandoverCount} successful handovers</p>
             <p>{selectedPublicTrustSummary.differentPartnerCount} different partners</p>
@@ -4078,6 +4144,14 @@ function DemoExperience({ onExit }: { onExit: () => void }) {
                 selectedSellerId={selectedQualifyingSellerId}
                 onSelect={setSelectedQualifyingSellerId}
               />
+              {!selectedTrustState.identityVerified ? (
+                <button
+                  className="button button-outline"
+                  onClick={verifySelectedBuyerIdentity}
+                >
+                  Approve Identity Verification
+                </button>
+              ) : null}
               <button className="button button-outline" onClick={recordGuidedSuccessfulHandover}>
                 Record successful handover
               </button>

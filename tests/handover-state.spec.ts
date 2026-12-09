@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
   HANDOVER_START_DEADLINE_MS,
+  LATE_CANCELLATION_CUTOFF_MS,
   NO_SHOW_GRACE_MS,
   SCHEDULE_AGREEMENT_DEADLINE_MS,
   SELLER_PROPOSAL_DEADLINE_MS,
@@ -22,12 +23,12 @@ import {
   sellerConfirmHandover,
   sellerProposeHandover,
   sellerProposeRepeatHandover,
-  type BuyerTier,
   type HandoverActionResult,
   type HandoverPoint,
   type HandoverState,
   type HandoverWindow,
 } from "../src/handover";
+import type { MemberTierLabel } from "../src/trust";
 
 const committedAtMs = Date.UTC(2026, 6, 17, 0, 0); // 07:00 WIB
 
@@ -70,7 +71,7 @@ function window(
   return { id, startsAtMs, endsAtMs };
 }
 
-function initialState(buyerTier: BuyerTier = "Trusted Buyer") {
+function initialState(buyerTier: MemberTierLabel = "Trusted Member") {
   return createInitialHandoverState({
     commitmentId: "commitment-listing-1-1000",
     buyerId: "buyer-1",
@@ -113,7 +114,7 @@ function withPartyPresence(
       locationAvailable: true,
       accuracyState: "usable",
       accuracyM: 10,
-      distanceFromPointM: 20,
+      distanceFromPointM: 5,
     }),
   );
 }
@@ -126,7 +127,7 @@ function withBothPresence(state = acceptedState()) {
       locationAvailable: true,
       accuracyState: "usable",
       accuracyM: 10,
-      distanceFromPointM: 20,
+      distanceFromPointM: 5,
     }),
   );
   return must(
@@ -136,25 +137,25 @@ function withBothPresence(state = acceptedState()) {
       locationAvailable: true,
       accuracyState: "usable",
       accuracyM: 8,
-      distanceFromPointM: 30,
+      distanceFromPointM: 6,
     }),
   );
 }
 
-test("exact proposal, agreement, and 48-hour boundaries remain eligible", () => {
+test("exact proposal, agreement, and 7-day boundaries remain eligible", () => {
   const exactStart = committedAtMs + HANDOVER_START_DEADLINE_MS;
   const proposed = sellerProposeHandover(initialState(), {
     proposedAtMs: committedAtMs + SELLER_PROPOSAL_DEADLINE_MS,
     point: publicPoint(),
     windows: [
       window("next-day", wibTimestamp(1, 10), wibTimestamp(1, 10, 30)),
-      window("exact-48-hours", exactStart, exactStart + 30 * 60 * 1000),
+      window("exact-7-days", exactStart, exactStart + 30 * 60 * 1000),
     ],
   });
   expect(proposed.ok).toBe(true);
 
   const accepted = buyerAcceptHandover(must(proposed), {
-    windowId: "exact-48-hours",
+    windowId: "exact-7-days",
     acceptedAtMs: committedAtMs + SCHEDULE_AGREEMENT_DEADLINE_MS,
   });
   expect(accepted.ok).toBe(true);
@@ -320,14 +321,14 @@ test("mutually incompatible availability expires without a Reliability Strike", 
   });
 });
 
-test("cancellation strikes start exactly two hours before the accepted schedule", () => {
+test("cancellation strikes start exactly four hours before the accepted schedule", () => {
   const state = acceptedState();
   const scheduleStartMs = state.schedule!.window.startsAtMs;
 
   const early = must(
     cancelHandover(state, {
       party: "buyer",
-      cancelledAtMs: scheduleStartMs - SELLER_PROPOSAL_DEADLINE_MS - 1,
+      cancelledAtMs: scheduleStartMs - LATE_CANCELLATION_CUTOFF_MS - 1,
     }),
   );
   expect(early.failureRecord).toMatchObject({
@@ -339,8 +340,8 @@ test("cancellation strikes start exactly two hours before the accepted schedule"
   });
 
   for (const cancelledAtMs of [
-    scheduleStartMs - SELLER_PROPOSAL_DEADLINE_MS,
-    scheduleStartMs - SELLER_PROPOSAL_DEADLINE_MS + 1,
+    scheduleStartMs - LATE_CANCELLATION_CUTOFF_MS,
+    scheduleStartMs - LATE_CANCELLATION_CUTOFF_MS + 1,
   ]) {
     const cancelled = must(
       cancelHandover(state, { party: "seller", cancelledAtMs }),
@@ -542,7 +543,15 @@ test("zone, Handover Hours, evening, and front-gate restrictions are enforced", 
   ).toBe(true);
 
   expect(
-    sellerProposeHandover(initialState("Reliable Buyer"), {
+    sellerProposeHandover(initialState("Basic Member"), {
+      proposedAtMs: committedAtMs,
+      point: frontGatePoint(),
+      windows: frontGateWindows,
+    }),
+  ).toMatchObject({ ok: false, reason: "front-gate-not-eligible" });
+
+  expect(
+    sellerProposeHandover(initialState("Verified Member"), {
       proposedAtMs: committedAtMs,
       point: frontGatePoint(),
       windows: frontGateWindows,
@@ -603,7 +612,7 @@ test("approved schedule change clears earlier presence and buyer confirmation", 
       locationAvailable: true,
       accuracyState: "usable",
       accuracyM: 10,
-      distanceFromPointM: 20,
+      distanceFromPointM: 5,
     }),
   );
   state = must(
@@ -613,7 +622,7 @@ test("approved schedule change clears earlier presence and buyer confirmation", 
       locationAvailable: true,
       accuracyState: "usable",
       accuracyM: 8,
-      distanceFromPointM: 30,
+      distanceFromPointM: 6,
     }),
   );
   state = must(
@@ -640,7 +649,7 @@ test("approved schedule change clears earlier presence and buyer confirmation", 
   expect(state.sellerConfirmedAtMs).toBeNull();
 });
 
-test("presence at exactly 100 m is eligible and stores no raw location", () => {
+test("presence at exactly 10 m is eligible and stores no raw location", () => {
   const state = acceptedState();
   const withinWindow = state.schedule!.window.startsAtMs;
 
@@ -650,7 +659,7 @@ test("presence at exactly 100 m is eligible and stores no raw location", () => {
     locationAvailable: true,
     accuracyState: "usable",
     accuracyM: 12,
-    distanceFromPointM: 100,
+    distanceFromPointM: 10,
   });
   const buyerPresent = must(buyerResult);
   expect(buyerPresent.buyerPresence).toEqual({
@@ -670,7 +679,7 @@ test("presence at exactly 100 m is eligible and stores no raw location", () => {
     locationAvailable: true,
     accuracyState: "usable",
     accuracyM: 9,
-    distanceFromPointM: 100.01,
+    distanceFromPointM: 10.01,
   });
   expect(must(outside).sellerPresence?.eligible).toBe(false);
 
@@ -679,13 +688,13 @@ test("presence at exactly 100 m is eligible and stores no raw location", () => {
     timestampMs: withinWindow,
     locationAvailable: true,
     accuracyState: "poor",
-    accuracyM: 250,
-    distanceFromPointM: 20,
+    accuracyM: 35,
+    distanceFromPointM: 5,
   });
   expect(must(poor).sellerPresence).toEqual({
     eligible: false,
     timestampMs: withinWindow,
-    accuracyM: 250,
+    accuracyM: 35,
   });
 
   const unavailable = recordHandoverPresence(buyerPresent, {
@@ -1113,7 +1122,7 @@ test("presence is eligible at exact schedule and distance boundaries only", () =
         locationAvailable: true,
         accuracyState: "usable",
         accuracyM: 5,
-        distanceFromPointM: 100,
+        distanceFromPointM: 10,
       }),
     ).toMatchObject({ ok: true, state: { buyerPresence: { eligible: true } } });
   }
@@ -1125,7 +1134,7 @@ test("presence is eligible at exact schedule and distance boundaries only", () =
         locationAvailable: true,
         accuracyState: "usable",
         accuracyM: 5,
-        distanceFromPointM: 100,
+        distanceFromPointM: 10,
       }),
     ).toMatchObject({ ok: false, reason: "presence-outside-schedule" });
   }

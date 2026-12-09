@@ -12,21 +12,42 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { registerAccount } from "@/utils/auth";
+import { registerWithEmail, signInWithGoogle } from "@/utils/firebase-browser";
 
-type RegistrationState =
-  | { status: "editing" }
-  | { status: "confirmation-required"; email: string };
+export type RegistrationMode = "buy" | "sell";
 
-export function RegisterForm() {
+export function RegisterForm({ mode }: { mode?: RegistrationMode }) {
   const [error, setError] = useState<string | null>(null);
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const [hydrated, setHydrated] = useState(false);
-  const [registration, setRegistration] = useState<RegistrationState>({
-    status: "editing",
-  });
   const [submitting, setSubmitting] = useState(false);
+  const dashboardHref =
+    mode === "sell"
+      ? "/dashboard?mode=sell"
+      : mode === "buy"
+        ? "/dashboard?mode=buy"
+        : "/dashboard";
 
   useEffect(() => setHydrated(true), []);
+
+  async function submitGoogleRegistration() {
+    setError(null);
+    setGoogleSubmitting(true);
+
+    try {
+      const result = await signInWithGoogle();
+      if (result.status === "error") {
+        setError(result.message);
+        return;
+      }
+
+      window.location.assign(dashboardHref);
+    } catch {
+      setError("Google sign-in is temporarily unavailable. Try again.");
+    } finally {
+      setGoogleSubmitting(false);
+    }
+  }
 
   async function submitRegistration(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -54,18 +75,13 @@ export function RegisterForm() {
     setSubmitting(true);
 
     try {
-      const result = await registerAccount({ data: { email, password } });
+      const result = await registerWithEmail(email, password);
       if (result.status === "error") {
         setError(result.message);
         return;
       }
 
-      if (result.status === "confirmation-required") {
-        setRegistration({ status: "confirmation-required", email });
-        return;
-      }
-
-      window.location.assign("/dashboard");
+      window.location.assign(dashboardHref);
     } catch {
       setError("Registration is temporarily unavailable. Try again.");
     } finally {
@@ -73,37 +89,30 @@ export function RegisterForm() {
     }
   }
 
-  if (registration.status === "confirmation-required") {
-    return (
-      <Card className="w-full border-primary/10 shadow-xl shadow-primary/5">
-        <CardHeader>
-          <CardTitle className="font-serif text-2xl tracking-tight">Check your email</CardTitle>
-          <CardDescription>
-            We sent a confirmation link to {registration.email}. Open it to finish creating
-            your account.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-5">
-          <p className="text-sm leading-6 text-muted-foreground">
-            Do not send identity documents, selfies, biometrics, or payment information.
-          </p>
-          <Button asChild className="w-full">
-            <Link to="/login">Already confirmed? Sign in</Link>
-          </Button>
-        </CardContent>
-      </Card>
-    );
-  }
-
   return (
     <Card className="w-full border-primary/10 shadow-xl shadow-primary/5">
       <CardHeader>
         <CardTitle className="font-serif text-2xl tracking-tight">Create your account</CardTitle>
-        <CardDescription>
-          Register before completing the simulated identity verification walkthrough.
-        </CardDescription>
+        <CardDescription>Create your Jualokal account to get started.</CardDescription>
       </CardHeader>
       <CardContent>
+        <Button
+          className="w-full"
+          disabled={!hydrated || googleSubmitting || submitting}
+          onClick={submitGoogleRegistration}
+          type="button"
+          variant="outline"
+        >
+          <span aria-hidden="true" className="font-bold text-[#4285f4]">
+            G
+          </span>
+          {googleSubmitting ? "Opening Google…" : "Continue with Google"}
+        </Button>
+        <div className="my-5 flex items-center gap-3" role="separator">
+          <span className="h-px flex-1 bg-border" />
+          <span className="text-xs text-muted-foreground">or use email</span>
+          <span className="h-px flex-1 bg-border" />
+        </div>
         <div className="grid gap-6">
           <form className="grid gap-5" onSubmit={submitRegistration}>
             <div className="grid gap-2">
@@ -143,8 +152,8 @@ export function RegisterForm() {
               />
             </div>
             <p className="text-xs leading-5 text-muted-foreground">
-              Identity verification remains simulated. Never upload identity
-              documents, selfies, or biometrics.
+              Public Identity setup happens on the next step. Optional Identity Verification is
+              available later. Never upload identity documents, selfies, or biometrics here.
             </p>
             {error === null ? null : (
               <p
@@ -157,7 +166,7 @@ export function RegisterForm() {
             )}
             <Button
               className="w-full"
-              disabled={!hydrated || submitting}
+              disabled={!hydrated || googleSubmitting || submitting}
               type="submit"
             >
               {submitting ? "Creating account…" : "Create account"}

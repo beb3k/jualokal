@@ -726,6 +726,58 @@ separately.
 - Type checking and production build passed. Semantic review approved the change with no blocking defect. GitNexus reported LOW risk, one changed symbol, and no affected processes.
 - The project owner completed phone and desktop visual acceptance before PR #45 merged.
 
+## 2026-12-04 - Shared photo uploader
+
+Work began from `dev` at `8c5da7f`. The seller form now saves an ordered gallery of up to five photos. The server resizes each image and removes embedded metadata before storage. Listing and complaint drafts are separate. [Issue #70](https://github.com/beb3k/jualokal/issues/70)
+
+Eight focused Playwright checks passed across phone and desktop. They covered the upload and account flows, including private drafts, camera and GPS metadata removal, cover selection, removal, and the saved buyer gallery. The production bundle also passed a storage check against a local Cloudinary stand-in. Live Cloudinary and owner visual acceptance are pending. The repository type check reported the same error in `DemoExperience.tsx` on the starting commit and the issue branch.
+
+Manual testing exposed a local routing error. An image request returned HTTP 404 even though a direct download succeeded. After correcting the route, Chromium decoded the reported PNG as a 191 by 215 pixel image. All six photo checks passed on the phone and desktop configurations, including new assertions that the preview and saved cover actually decode.
+
+## 2026-12-04 - My Listings and checkout locks
+
+Work began from `f630d99`. Sellers can publish, edit, pause, reactivate, and delete listings. The server applies the member tier limit when a listing becomes active. Starting checkout locks the listing for five minutes. A paid order keeps it locked. [Issue #71](https://github.com/beb3k/jualokal/issues/71)
+
+All 16 listing and photo checks passed across phone and desktop. Tests covered concurrent requests for the last slot, the three tier limits, owner access, checkout cancellation, paid orders, and editing an older listing that used an inline cover. The photo and original publication time survived the edit.
+
+The production bundle built. Of 40 listing, photo, and account checks, 36 passed. Two landing-page tests expected text that was already absent at the starting commit. Both failed on phone and desktop. The existing TypeScript error in `DemoExperience.tsx` remains. Manual acceptance is pending.
+
+## 2026-12-04 - Private distance bands in real discovery
+
+Work began from `ee2a0cf`. Signed-in members can now browse within 10 km of a one-time device location. The server measures distance from the seller's private Home Anchor. The buyer receives a public marker and a distance band. The list excludes the member's own listings and uses the original publication time to sort each band. [Issue #72](https://github.com/beb3k/jualokal/issues/72)
+
+Phone and desktop tests checked all four bands, the 10 km boundary, Basic Member access, grouped seller previews, category filtering, location denial and retry, the local test location, and the fields in the browser response. The photo regression test now checks a published gallery from a second member's account. All 40 selected checks passed across the verification run and the two corrected photo test reruns.
+
+The production bundle built with the local test control excluded. Type checking still reports the existing error in `DemoExperience.tsx`. The test browser could not create a WebGL context. It exercised the list fallback. Manual map and visual acceptance are pending.
+
+## 2026-12-04 - Private listing and order chat
+
+Work began from `52d227f`. Buyers select from six listing questions or five order messages. Sellers reply in an existing thread. The message transaction checks membership, the pair's contact block, order or listing status, and the applicable message rules before saving. Existing order messages remain in their original collection. [Issue #73](https://github.com/beb3k/jualokal/issues/73)
+
+The buyer's manual contact block now cancels their paid orders awaiting handover with that seller. The transaction refunds held escrow, issues a private Reliability Strike for each cancelled order, and republishes the reserved listing. A seller can settle a previously blocked order from its chat. Reserved items keep their listing slots until the sale completes. The block confirmation explains that both members permanently lose marketplace contact. Each member can still view past orders. The owner confirmed the handover, capacity, and contact-block fixes in manual testing.
+
+New handovers record a date and time in Bandung. For an older order that saved only a clock time, chat uses its first occurrence after acceptance. Both paths use the same 12-hour cutoff.
+
+The owner approved this ticket after manual testing. No automated test suite was run.
+
+## 2026-12-04 - Member Messages inbox
+
+Work began from `b362fe6`. The signed-in dashboard now links to a Messages inbox for active listing conversations and paid orders. Each row includes the other participant's public name and member tier, the item title, the latest message and its time. Orders without messages appear after conversations that have messages. [Issue #74](https://github.com/beb3k/jualokal/issues/74)
+
+The Messages button shows the number of active conversations with unread messages. Verified sellers can see the verified buyer's current Buyer Tier in the inbox row and the open conversation.
+
+The message write stores the preview and marks the recipient's conversation unread in the same transaction. Reading the conversation clears that member's unread flag. Older threads use their stored messages for previews. The open conversation refreshes every five seconds while visible.
+
+The owner confirmed that #74 passed manual testing. Type checking still reports the existing error in `DemoExperience.tsx`.
+
+## 2026-12-05 - Live Firebase class demo
+
+The shared demo uses Firebase Authentication and the default Firestore database in Jakarta. The deployed rules matched the checked-in file byte for byte. The production build and type check passed. [Issue #68](https://github.com/beb3k/jualokal/issues/68)
+
+The project owner confirmed the live walkthrough on a phone and laptop. A new member completed Public Identity, became a Verified Member after Admin approval, and activated selling. Signing in on the second device showed the saved Seller Workspace and masked payout number.
+
+Ten emulator checks passed across phone and desktop for sign-up, verification, Seller Activation, and Firestore privacy. Both homepage registration checks also passed. The broader suite remains red. Its fictional marketplace test expects 25 listings, while the initial Basic Member sees none.
+
 ## Supporting session template
 
 Copy this section for every meaningful supporting Codex task.

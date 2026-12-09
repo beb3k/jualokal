@@ -55,7 +55,11 @@ export type ListingPanelCheckout =
       disabled: boolean;
       heldByOther: boolean;
       currentHoldTitle: string | null;
-      blockedReason: "account-suspended" | "purchase-capacity-reached" | null;
+      blockedReason:
+        | "account-restricted"
+        | "account-suspended"
+        | "purchase-capacity-reached"
+        | null;
       tierLabel: string;
       activePurchaseLimit: number;
       onStart: () => void;
@@ -369,6 +373,8 @@ export default function ListingPanel({
                     You already have a Checkout Hold for {checkout.currentHoldTitle}.
                     Finish or abandon it before starting another.
                   </p>
+                ) : checkout.blockedReason === "account-restricted" ? (
+                  <p>This account cannot enter checkout while restricted.</p>
                 ) : checkout.blockedReason === "account-suspended" ? (
                   <p>Buying and selling are suspended in this simulated session.</p>
                 ) : checkout.blockedReason === "purchase-capacity-reached" ? (

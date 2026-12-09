@@ -6,7 +6,7 @@ import {
   Package,
   Settings,
   ShieldCheck,
-} from "lucide-react";
+} from "@/components/ui/animated-icons";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

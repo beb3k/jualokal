@@ -1,0 +1,26 @@
+rules_version = '2';
+
+// Security guardrails for Jualokal Firestore collections:
+// - Anonymous visitors have zero read/write access.
+// - A signed-in member may read only their own `member_profiles/{memberId}` doc.
+// - No client writes at all (`create`, `update`, `delete` are denied):
+//   `member_tier`, `identity_verification_status`, `is_admin`, handover
+//   counters, partner lists, strikes, suspension, and restriction flags are
+//   strictly server-owned (written via Firebase Admin SDK only).
+// - All other collections — including `seller_private_profiles` (exact Home
+//   Anchor coordinates/address and full payout destination),
+//   `verification_requests`, `listings`, and `orders` — are denied to ALL
+//   direct client reads and writes; server functions project only permitted fields.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /member_profiles/{memberId} {
+      allow get: if request.auth != null && request.auth.uid == memberId;
+      allow list: if request.auth != null && resource.data.member_id == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
