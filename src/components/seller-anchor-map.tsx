@@ -17,6 +17,7 @@ type SellerAnchorMapProps = {
   onPickLocation: (point: MapPoint) => void;
   onSearchSelect: (point: MapPoint, address: string) => void;
   overlay?: ReactNode;
+  zoomStorageKey?: string;
 };
 
 type SearchResult = { id: string; label: string; point: MapPoint };
@@ -67,6 +68,7 @@ export function SellerAnchorMap({
   onPickLocation,
   onSearchSelect,
   overlay,
+  zoomStorageKey,
 }: SellerAnchorMapProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
@@ -211,6 +213,7 @@ export function SellerAnchorMap({
           recenterPoint={mapCenter}
           recenterZoom={mapZoom}
           zoom={mapZoom}
+          zoomStorageKey={zoomStorageKey}
         >
           {interactive ? (
             <div className="seller-map-overlay-top">

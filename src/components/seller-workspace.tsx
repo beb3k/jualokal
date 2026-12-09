@@ -22,6 +22,7 @@ import { Input } from "@/components/ui/input";
 import { RupiahPriceInput } from "@/components/ui/rupiah-price-input";
 import { Label } from "@/components/ui/label";
 import { formatRupiah } from "@/format";
+import { SELLER_MAP_ZOOM_STORAGE_KEY } from "@/lib/map-engine";
 import {
   MAX_PHOTOS,
   thumbnailCropObjectPosition,
@@ -631,6 +632,7 @@ export function SellerWorkspace({
           interactive={isChangingAnchor}
           onPickLocation={handlePickLocation}
           onSearchSelect={handleSearchSelect}
+          zoomStorageKey={SELLER_MAP_ZOOM_STORAGE_KEY}
         />
 
         {isChangingAnchor && activePanel === null ? (

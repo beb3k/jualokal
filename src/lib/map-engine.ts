@@ -7,6 +7,8 @@ export const DEFAULT_VECTOR_STYLE_URL = "https://tiles.openfreemap.org/styles/li
 export type MapGranularity = "minimal" | "balanced" | "detailed";
 
 const GRANULARITY_STORAGE_KEY = "jualokal:map-granularity";
+export const BUYER_MAP_ZOOM_STORAGE_KEY = "jualokal:map-zoom:buyer";
+export const SELLER_MAP_ZOOM_STORAGE_KEY = "jualokal:map-zoom:seller";
 const STYLE_FETCH_TIMEOUT_MS = 8_000;
 
 export const GOJEK_JUALOKAL_TINT = {
@@ -67,6 +69,33 @@ export function saveMapGranularity(level: MapGranularity): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(GRANULARITY_STORAGE_KEY, level);
+  } catch {
+    // Ignore storage access errors.
+  }
+}
+
+export function loadSavedMapZoom(
+  storageKey: string,
+  minZoom: number,
+  maxZoom: number,
+): number | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (raw === null) return null;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return null;
+    return Math.max(minZoom, Math.min(maxZoom, parsed));
+  } catch {
+    // Ignore storage access errors in private browsing.
+    return null;
+  }
+}
+
+export function saveMapZoom(storageKey: string, zoom: number): void {
+  if (typeof window === "undefined" || !Number.isFinite(zoom)) return;
+  try {
+    window.localStorage.setItem(storageKey, Number(zoom.toFixed(2)).toString());
   } catch {
     // Ignore storage access errors.
   }

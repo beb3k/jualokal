@@ -7,7 +7,7 @@ import {
   type SellerMapGroup,
 } from "@/buyer-domain";
 import { JualokalMap, type JualokalMapMarker } from "@/components/jualokal-map";
-import { JAKARTA_CENTER } from "@/lib/map-engine";
+import { BUYER_MAP_ZOOM_STORAGE_KEY, JAKARTA_CENTER } from "@/lib/map-engine";
 import type { MapPoint } from "@/map-points";
 
 type BuyerDiscoveryMapProps = {
@@ -119,6 +119,7 @@ export function BuyerDiscoveryMap({
           recenterPoint={mapCenter}
           recenterZoom={mapZoom}
           zoom={mapZoom}
+          zoomStorageKey={BUYER_MAP_ZOOM_STORAGE_KEY}
         >
           {searchCenter ? (
             <span className="jl-map-top-pill">

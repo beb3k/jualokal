@@ -17,8 +17,10 @@ import {
   getRasterTileTemplate,
   lngLatToWorldPx,
   loadSavedMapGranularity,
+  loadSavedMapZoom,
   loadTintedVectorStyle,
   saveMapGranularity,
+  saveMapZoom,
   supportsWebGl2,
   worldPxToLngLat,
   type MapGranularity,
@@ -60,6 +62,7 @@ export type JualokalMapProps = {
   markers: JualokalMapMarker[];
   onMapClick?: (point: MapPoint) => void;
   onCenterChange?: (point: MapPoint) => void;
+  zoomStorageKey?: string;
   showGranularityControl?: boolean;
   className?: string;
   children?: ReactNode;
@@ -374,6 +377,7 @@ function SlippyFallbackMap({
   markers,
   onMapClick,
   onCenterChange,
+  onZoomChange,
   granularity,
   onGranularityChange,
   showGranularityControl,
@@ -389,6 +393,7 @@ function SlippyFallbackMap({
   markers: JualokalMapMarker[];
   onMapClick?: (point: MapPoint) => void;
   onCenterChange?: (point: MapPoint) => void;
+  onZoomChange?: (zoom: number) => void;
   granularity: MapGranularity;
   onGranularityChange: (next: MapGranularity) => void;
   showGranularityControl: boolean;
@@ -405,6 +410,8 @@ function SlippyFallbackMap({
   cameraRef.current = camera;
   const onCenterChangeRef = useRef(onCenterChange);
   onCenterChangeRef.current = onCenterChange;
+  const onZoomChangeRef = useRef(onZoomChange);
+  onZoomChangeRef.current = onZoomChange;
 
   useEffect(() => {
     onCenterChangeRef.current?.({
@@ -461,6 +468,9 @@ function SlippyFallbackMap({
     (nextCenter: MapPoint, nextZoom: number, durationMs: number) => {
       cancelAnimation();
       const clampedZoom = Math.max(minZoom, Math.min(maxZoom, nextZoom));
+      if (Math.abs(clampedZoom - targetCameraRef.current.zoom) > 0.001) {
+        onZoomChangeRef.current?.(clampedZoom);
+      }
       targetCameraRef.current = { center: nextCenter, zoom: clampedZoom };
 
       // Start fetching destination tiles on frame 1 so they are ready as zoom settles.
@@ -980,11 +990,13 @@ export function JualokalMap({
   markers,
   onMapClick,
   onCenterChange,
+  zoomStorageKey,
   showGranularityControl = true,
   className = "",
   children,
 }: JualokalMapProps) {
   const [granularity, setGranularity] = useState<MapGranularity>("balanced");
+  const [savedZoom, setSavedZoom] = useState<number | null>(null);
   const [engineMode, setEngineMode] = useState<"detecting" | "webgl" | "slippy">("detecting");
   const [mapReady, setMapReady] = useState(false);
 
@@ -994,6 +1006,10 @@ export function JualokalMap({
   const snapshotsRef = useRef<Map<string, VectorLayerSnapshot> | null>(null);
   const granularityRef = useRef<MapGranularity>(granularity);
   granularityRef.current = granularity;
+  const savedZoomRef = useRef<number | null>(savedZoom);
+  savedZoomRef.current = savedZoom;
+  const zoomStorageKeyRef = useRef(zoomStorageKey);
+  zoomStorageKeyRef.current = zoomStorageKey;
   const usingVectorRef = useRef(false);
   const mapReadyRef = useRef(false);
   const markersRef = useRef<MapLibreMarker[]>([]);
@@ -1005,6 +1021,13 @@ export function JualokalMap({
   radiusCircleRef.current = radiusCircle;
 
   const effectiveRecenterPoint = recenterPoint ?? center;
+  const effectiveInitialZoom = savedZoom ?? Math.max(minZoom, Math.min(maxZoom, zoom));
+
+  const persistZoom = useCallback((nextZoom: number) => {
+    const key = zoomStorageKeyRef.current;
+    if (!key) return;
+    saveMapZoom(key, nextZoom);
+  }, []);
 
   function handleGranularityChange(next: MapGranularity) {
     granularityRef.current = next;
@@ -1016,8 +1039,13 @@ export function JualokalMap({
     const saved = loadSavedMapGranularity();
     granularityRef.current = saved;
     setGranularity(saved);
+    const restoredZoom = zoomStorageKeyRef.current
+      ? loadSavedMapZoom(zoomStorageKeyRef.current, minZoom, maxZoom)
+      : null;
+    savedZoomRef.current = restoredZoom;
+    setSavedZoom(restoredZoom);
     setEngineMode(supportsWebGl2() ? "webgl" : "slippy");
-  }, []);
+  }, [maxZoom, minZoom]);
 
   useEffect(() => {
     if (engineMode !== "webgl") return;
@@ -1028,6 +1056,7 @@ export function JualokalMap({
     const abortController = new AbortController();
     let map: MapLibreMap | null = null;
     let resizeObserver: ResizeObserver | null = null;
+    let zoomChanged = false;
 
     function ensureRadiusLayers(instance: MapLibreMap) {
       const circle = radiusCircleRef.current;
@@ -1085,11 +1114,14 @@ export function JualokalMap({
           ? styleResult.style
           : createFallbackRasterStyle(granularityRef.current);
 
+        const initialZoom =
+          savedZoomRef.current ?? Math.max(minZoom, Math.min(maxZoom, zoom));
+
         map = new maplibre.Map({
           container,
           style: initialStyle,
           center: [center.lng, center.lat],
-          zoom,
+          zoom: initialZoom,
           minZoom,
           maxZoom,
           fadeDuration: 220,
@@ -1129,6 +1161,15 @@ export function JualokalMap({
           });
         });
 
+        map.on("zoom", () => {
+          zoomChanged = true;
+        });
+
+        map.on("zoomend", () => {
+          if (!map || !zoomChanged) return;
+          persistZoom(map.getZoom());
+        });
+
         map.on("moveend", () => {
           if (!map) return;
           const c = map.getCenter();
@@ -1156,6 +1197,9 @@ export function JualokalMap({
       cancelled = true;
       abortController.abort();
       resizeObserver?.disconnect();
+      if (map && zoomChanged) {
+        persistZoom(map.getZoom());
+      }
       for (const marker of markersRef.current) marker.remove();
       markersRef.current = [];
       map?.remove();
@@ -1263,10 +1307,11 @@ export function JualokalMap({
           onGranularityChange={handleGranularityChange}
           onCenterChange={onCenterChange}
           onMapClick={onMapClick}
+          onZoomChange={persistZoom}
           radiusCircle={radiusCircle}
           recenterPoint={effectiveRecenterPoint}
           showGranularityControl={showGranularityControl}
-          zoom={zoom}
+          zoom={effectiveInitialZoom}
         >
           {children}
         </SlippyFallbackMap>
