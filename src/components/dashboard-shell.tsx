@@ -18,6 +18,8 @@ import { useInboxValue } from "./use-inbox-value";
 
 export type DashboardShellSection = "overview" | "buyer" | "seller" | "orders" | "messages";
 
+const navigationIconMotion = { duration: 0.9, amplitude: 0.55, ease: [0.4, 0, 0.3, 1] } as const;
+
 type DashboardShellProps = {
   activeSection: DashboardShellSection;
   activeOrderCount: number;
@@ -105,7 +107,7 @@ export function DashboardShell({
               title="Overview"
               type="button"
             >
-              <Home aria-hidden="true" className="size-5" />
+              <Home {...navigationIconMotion} aria-hidden="true" className="size-5" />
               <span aria-hidden="true" className="jl-nav-label">Overview</span>
             </button>
 
@@ -117,7 +119,7 @@ export function DashboardShell({
               title="Buy nearby"
               type="button"
             >
-              <Compass aria-hidden="true" className="size-5" />
+              <Compass {...navigationIconMotion} aria-hidden="true" className="size-5" />
               <span aria-hidden="true" className="jl-nav-label">Buy</span>
             </button>
 
@@ -129,7 +131,7 @@ export function DashboardShell({
               title={ordersLabel}
               type="button"
             >
-              <Package aria-hidden="true" className="size-5" />
+              <Package {...navigationIconMotion} aria-hidden="true" className="size-5" />
               <span aria-hidden="true" className="jl-nav-label">Orders</span>
               {activeOrderCount > 0 ? (
                 <span aria-hidden="true" className="jl-rail-badge">
@@ -146,7 +148,7 @@ export function DashboardShell({
               title="Messages"
               to="/dashboard"
             >
-              <MessageCircle aria-hidden="true" className="size-5" />
+              <MessageCircle {...navigationIconMotion} aria-hidden="true" className="size-5" />
               <span aria-hidden="true" className="jl-nav-label">Messages</span>
               {unreadCount ? (
                 <span aria-hidden="true" className="jl-rail-badge">
@@ -165,7 +167,7 @@ export function DashboardShell({
               title={sellerLabel}
               type="button"
             >
-              <Store aria-hidden="true" className="size-5" />
+              <Store {...navigationIconMotion} aria-hidden="true" className="size-5" />
               <span aria-hidden="true" className="jl-nav-label">Sell</span>
             </button>
 
@@ -176,7 +178,7 @@ export function DashboardShell({
                 href="/admin"
                 title="Admin Console"
               >
-                <Shield aria-hidden="true" className="size-5" />
+                <Shield {...navigationIconMotion} aria-hidden="true" className="size-5" />
                 <span aria-hidden="true" className="jl-nav-label">Admin</span>
               </a>
             ) : null}
@@ -192,7 +194,7 @@ export function DashboardShell({
             title={signingOut ? "Signing out…" : "Sign out"}
             type="button"
           >
-            <LogOut aria-hidden="true" className="size-5" />
+            <LogOut {...navigationIconMotion} aria-hidden="true" className="size-5" />
           </button>
 
           <button
@@ -225,7 +227,7 @@ export function DashboardShell({
             onClick={onSignOut}
             type="button"
           >
-            <LogOut aria-hidden="true" className="size-3.5" />
+            <LogOut {...navigationIconMotion} aria-hidden="true" className="size-3.5" />
             <span>{signingOut ? "Signing out…" : "Sign out"}</span>
           </button>
 
@@ -264,7 +266,7 @@ export function DashboardShell({
           }}
           type="button"
         >
-          <Home aria-hidden="true" className="size-5" />
+          <Home {...navigationIconMotion} aria-hidden="true" className="size-5" />
           <span aria-hidden="true" className="jl-nav-label">Overview</span>
         </button>
 
@@ -278,7 +280,7 @@ export function DashboardShell({
           }}
           type="button"
         >
-          <Compass aria-hidden="true" className="size-5" />
+          <Compass {...navigationIconMotion} aria-hidden="true" className="size-5" />
           <span aria-hidden="true" className="jl-nav-label">Buy</span>
         </button>
 
@@ -292,7 +294,7 @@ export function DashboardShell({
           }}
           type="button"
         >
-          <Package aria-hidden="true" className="size-5" />
+          <Package {...navigationIconMotion} aria-hidden="true" className="size-5" />
           <span aria-hidden="true" className="jl-nav-label">Orders</span>
           {activeOrderCount > 0 ? (
             <span aria-hidden="true" className="jl-rail-badge">
@@ -309,7 +311,7 @@ export function DashboardShell({
           search={{ mode: "messages" }}
           to="/dashboard"
         >
-          <MessageCircle aria-hidden="true" className="size-5" />
+          <MessageCircle {...navigationIconMotion} aria-hidden="true" className="size-5" />
           <span aria-hidden="true" className="jl-nav-label">Messages</span>
           {unreadCount ? (
             <span aria-hidden="true" className="jl-rail-badge">
@@ -325,7 +327,7 @@ export function DashboardShell({
           onClick={() => setDrawerOpen((current) => !current)}
           type="button"
         >
-          <MenuToggleIcon aria-hidden="true" className="size-5" open={drawerOpen} />
+          <MenuToggleIcon duration={520} aria-hidden="true" className="size-5" open={drawerOpen} />
           <span aria-hidden="true" className="jl-nav-label">More</span>
         </button>
       </nav>
@@ -349,13 +351,13 @@ export function DashboardShell({
               }}
               type="button"
             >
-              <Store aria-hidden="true" className="size-5" />
+              <Store {...navigationIconMotion} aria-hidden="true" className="size-5" />
               <span>{sellerLabel}</span>
             </button>
 
             {isAdmin && activeSection !== "overview" ? (
               <a className="jl-dash-mobile-drawer-item" href="/admin">
-                <Shield aria-hidden="true" className="size-5" />
+                <Shield {...navigationIconMotion} aria-hidden="true" className="size-5" />
                 <span>Admin Console</span>
               </a>
             ) : null}
