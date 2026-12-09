@@ -59,6 +59,46 @@ type PanelView = "browse" | "seller" | "detail" | "checkout" | "confirmation";
 const NARROW_OVERLAY_MEDIA_QUERY = "(max-width: 768px)";
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
+function MapSummaryCover({ photo, title }: { photo: string; title: string }) {
+  const coverRef = useRef<HTMLDivElement>(null);
+
+  useIsomorphicLayoutEffect(() => {
+    const cover = coverRef.current;
+    const card = cover?.parentElement;
+    const frame = card?.querySelector(".buyer-map-detail-hero");
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (!cover || !card || !frame || motion.matches) return;
+
+    const outer = card.getBoundingClientRect();
+    const inner = frame.getBoundingClientRect();
+    const inset = [
+      inner.top - outer.top,
+      outer.right - inner.right,
+      outer.bottom - inner.bottom,
+      inner.left - outer.left,
+    ].map((value) => value + "px").join(" ");
+    const reveal = cover.animate([
+      { inset: "0", borderRadius: "0", opacity: 1, offset: 0 },
+      { inset: "0", borderRadius: "0", opacity: 1, offset: 0.16 },
+      { inset, borderRadius: "16px", opacity: 1, offset: 0.90 },
+      { inset, borderRadius: "16px", opacity: 0 },
+    ], { duration: 580, easing: "cubic-bezier(.22,.75,.25,1)" });
+    const stop = () => reveal.cancel();
+    motion.addEventListener("change", stop);
+    return () => {
+      motion.removeEventListener("change", stop);
+      stop();
+    };
+  }, [photo]);
+
+  return (
+    <div aria-hidden="true" className="buyer-map-summary-cover" ref={coverRef}>
+      <img alt="" src={photo} />
+      <span>{title}</span>
+    </div>
+  );
+}
+
 type BuyerWorkspaceProps = {
   embeddedInShell?: boolean;
   publicIdentity: string;
@@ -911,7 +951,10 @@ export function BuyerWorkspace({
           locating={browsingLocation.locating}
           onRequestLocation={browsingLocation.refresh}
           onSelectSeller={handleSelectSeller}
-          overlayFullHeight={overlayExpanded && panelView === "detail" && Boolean(selectedListing)}
+          overlayFullHeight={overlayExpanded && (
+            (panelView === "detail" && Boolean(selectedListing)) ||
+            (!isNarrowViewport && (panelView === "browse" || panelView === "seller"))
+          )}
           overlay={
             !overlayExpanded ? (
               <button
@@ -1253,7 +1296,11 @@ export function BuyerWorkspace({
                   <section
                     aria-label="Listing details"
                     className="seller-panel-card buyer-overlay-card buyer-overlay-card--detail"
+                    key={selectedListing.id}
                   >
+                    {summaryPhotos[0] ? (
+                      <MapSummaryCover photo={summaryPhotos[0]} title={selectedListing.title} />
+                    ) : null}
                     <div className="buyer-overlay-subhead">
                       <button
                         className="buyer-back-btn"
@@ -1294,9 +1341,23 @@ export function BuyerWorkspace({
                               src={activeSummaryPhoto}
                             />
                             {summaryPhotos.length > 1 ? (
-                              <span className="buyer-map-detail-photo-badge">
-                                {activeSummaryIdx + 1} / {summaryPhotos.length}
-                              </span>
+                              <div aria-label="Listing summary photos" className="buyer-map-photo-controls" role="group">
+                                <button
+                                  aria-label="Previous listing photo"
+                                  onClick={() => setSummaryPhotoIndex((activeSummaryIdx + summaryPhotos.length - 1) % summaryPhotos.length)}
+                                  type="button"
+                                >
+                                  <ArrowLeft aria-hidden="true" className="size-4" />
+                                </button>
+                                <span aria-live="polite">{activeSummaryIdx + 1} / {summaryPhotos.length}</span>
+                                <button
+                                  aria-label="Next listing photo"
+                                  onClick={() => setSummaryPhotoIndex((activeSummaryIdx + 1) % summaryPhotos.length)}
+                                  type="button"
+                                >
+                                  <ArrowRight aria-hidden="true" className="size-4" />
+                                </button>
+                              </div>
                             ) : null}
                           </div>
                         ) : (
@@ -1305,110 +1366,25 @@ export function BuyerWorkspace({
                             <span>No listing photos</span>
                           </div>
                         )}
-
-                        {summaryPhotos.length > 1 ? (
-                          <div
-                            aria-label="Listing summary photos"
-                            className="buyer-map-detail-thumbs"
-                            role="group"
-                          >
-                            {summaryPhotos.map((src, idx) => (
-                              <button
-                                aria-label={`Preview photo ${idx + 1} of ${summaryPhotos.length}`}
-                                aria-pressed={idx === activeSummaryIdx}
-                                className={
-                                  idx === activeSummaryIdx
-                                    ? "buyer-map-detail-thumb is-active"
-                                    : "buyer-map-detail-thumb"
-                                }
-                                key={`${src}-${idx}`}
-                                onClick={() => setSummaryPhotoIndex(idx)}
-                                type="button"
-                              >
-                                <img alt="" src={src} />
-                              </button>
-                            ))}
-                            <span className="buyer-map-detail-photo-count">
-                              Photo {activeSummaryIdx + 1} of {summaryPhotos.length}
-                            </span>
-                          </div>
-                        ) : null}
                       </div>
 
                       <div className="buyer-map-detail-sections">
                         <div className="buyer-detail-header buyer-map-detail-header">
-                          <div className="seller-listing-topline">
-                            <Badge>{selectedListing.category}</Badge>
-                            <span className="seller-condition-pill">
-                              {selectedListing.condition}
-                            </span>
-                            <span className="buyer-distance-pill">
-                              <MapPin aria-hidden="true" className="seller-inline-icon" />{" "}
-                              {selectedListing.distanceBand}
-                            </span>
-                          </div>
                           <h1>{selectedListing.title}</h1>
-                          <p className="buyer-detail-price">
-                            {formatRupiah(selectedListing.priceIdr)}
-                          </p>
+                          <button
+                            className="buyer-back-btn buyer-map-summary-seller"
+                            onClick={() => handleSelectSeller(selectedListing.sellerId)}
+                            type="button"
+                          >
+                            {selectedListing.sellerPublicIdentity}
+                          </button>
                         </div>
-
-                        <div className="buyer-detail-seller-box buyer-map-detail-seller-compact">
-                          <div className="buyer-map-detail-seller-id">
-                            <span className="eyebrow">Seller</span>
-                            <button
-                              className="buyer-back-btn"
-                              onClick={() => handleSelectSeller(selectedListing.sellerId)}
-                              type="button"
-                            >
-                              {selectedListing.sellerPublicIdentity}
-                            </button>
-                          </div>
-                          <span className="buyer-tier-pill">
-                            {formatMemberTierLabel(selectedListing.sellerMemberTier)}
-                          </span>
-                        </div>
-
-                        <div className="buyer-detail-section buyer-map-detail-meta">
-                          <section className="buyer-detail-group">
-                            <h2 className="buyer-detail-group-title">Description</h2>
-                            <div className="buyer-detail-box">
-                              <p className="buyer-detail-desc">{selectedListing.description}</p>
-                            </div>
-                          </section>
-                          {selectedListing.disclosure || selectedListing.specifications.trim() ? (
-                            <div className="buyer-map-detail-secondary-grid">
-                              {selectedListing.disclosure ? (
-                                <section className="buyer-detail-group">
-                                  <h2 className="buyer-detail-group-title">Condition disclosure</h2>
-                                  <div className="buyer-detail-box">
-                                    <p className="buyer-detail-desc">{selectedListing.disclosure}</p>
-                                  </div>
-                                </section>
-                              ) : null}
-                              {selectedListing.specifications.trim() ? (
-                                <section className="buyer-detail-group">
-                                  <h2 className="buyer-detail-group-title">
-                                    Measurements and specifications
-                                  </h2>
-                                  <div className="buyer-detail-box">
-                                    <p className="buyer-detail-desc">
-                                      {selectedListing.specifications.trim()}
-                                    </p>
-                                  </div>
-                                </section>
-                              ) : null}
-                            </div>
-                          ) : null}
-                        </div>
-
-                        <div className="seller-privacy-banner buyer-map-detail-privacy">
-                          <ShieldCheck aria-hidden="true" className="seller-inline-icon" />
-                          <p>
-                            The map shows the seller’s approximate area. The seller selects a
-                            handover point after payment.
-                          </p>
-                        </div>
+                        <p className="buyer-map-summary-description">{selectedListing.description}</p>
+                        <dl className="buyer-map-summary-facts">
+                          <div><dt>Price</dt><dd>{formatRupiah(selectedListing.priceIdr)}</dd></div>
+                          <div><dt>Condition</dt><dd>{selectedListing.condition}</dd></div>
+                          <div><dt>Distance</dt><dd>{selectedListing.distanceBand}</dd></div>
+                        </dl>
 
                         <ChatPanel
                           key={selectedListing.id}

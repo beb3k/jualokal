@@ -17928,218 +17928,172 @@ html:has(.jl-dash-shell)::-webkit-scrollbar {
   align-items: stretch;
 }
 
-.buyer-map-overlay-layer--full-height .seller-panel-card.buyer-overlay-card.buyer-overlay-card--detail {
-  width: 100%;
+.buyer-map-overlay-layer--full-height .seller-panel-card.buyer-overlay-card {
   height: 100%;
-  margin-top: 0;
   max-height: 100%;
-  padding: 12px 16px 14px;
+  margin-top: 0;
+}
+
+.buyer-map-overlay-layer--full-height .seller-panel-card.buyer-overlay-card--detail {
+  position: relative;
+  isolation: isolate;
+  padding: 10px;
   gap: 10px;
+  border-radius: 22px;
   background: var(--jl-ed-surface, #fbfef8);
 }
 
-.buyer-map-overlay-layer--full-height .buyer-overlay-card--detail .buyer-overlay-subhead {
-  padding-bottom: 8px;
+.buyer-overlay-card--detail .buyer-overlay-subhead {
+  margin-inline: 5px;
+}
+
+.buyer-map-summary-cover {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0;
+  background: #17241c;
+}
+
+.buyer-map-summary-cover img,
+.buyer-map-detail-hero img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.buyer-map-summary-cover span {
+  position: absolute;
+  inset: 0 0 auto;
+  padding: 22px 20px 40px;
+  background: linear-gradient(rgba(8, 18, 13, .7), transparent);
+  color: white;
+  font: 500 1.65rem/1.15 var(--jl-ed-serif);
+  overflow-wrap: anywhere;
 }
 
 .buyer-map-detail-body {
-  display: flex;
-  flex-direction: column;
-  gap: clamp(10px, 1.4vh, 16px);
-  padding-right: 2px;
+  gap: 14px;
+  padding: 0;
 }
 
-/* Adaptive photo gallery: expands vertically to use extra desktop height without leaving a blank gap above actions */
 .buyer-map-detail-media {
-  flex: 1 1 auto;
-  min-height: 185px;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
+  flex: 1 0 150px;
+  min-height: 0;
 }
 
 .buyer-map-overlay-layer .buyer-detail-photo.buyer-map-detail-hero,
 .buyer-map-detail-hero {
   position: relative;
-  flex: 1 1 auto;
   width: 100%;
-  min-height: 136px;
-  height: 100%;
+  height: auto;
   aspect-ratio: auto;
   margin: 0;
   padding: 0;
-  border-radius: 14px;
-  border: 1px solid var(--jl-ed-line);
+  overflow: hidden;
+  border-radius: 16px;
   background: var(--jl-ed-canvas-soft);
+}
+
+.buyer-map-photo-controls {
+  position: absolute;
+  inset: auto 0 8px;
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
+  gap: 4px;
 }
 
-.buyer-map-detail-hero img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  border-radius: 0;
-  display: block;
-}
-
-.buyer-map-detail-photo-badge {
-  position: absolute;
-  right: 9px;
-  bottom: 8px;
-  padding: 2px 8px;
+.buyer-map-photo-controls button,
+.buyer-map-photo-controls span {
+  display: grid;
+  place-items: center;
   border-radius: 999px;
-  background: rgba(23, 60, 43, 0.84);
-  color: #fffdf8;
-  font-family: var(--jl-ed-mono);
-  font-size: 0.66rem;
-  font-weight: 600;
-  line-height: 1.2;
+  border: 1px solid rgba(255, 255, 255, .4);
+  background: rgba(12, 22, 17, .74);
+  color: white;
 }
 
-.buyer-map-detail-thumbs {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 7px;
-}
-
-.buyer-map-detail-thumb {
+.buyer-map-photo-controls button {
   width: 38px;
   height: 38px;
-  padding: 2px;
-  border-radius: 9px;
-  border: 1.5px solid var(--jl-ed-line);
-  background: var(--jl-ed-surface);
-  overflow: hidden;
   cursor: pointer;
-  flex-shrink: 0;
-  transition: border-color 150ms ease, transform 140ms ease;
 }
 
-.buyer-map-detail-thumb.is-active {
-  border-color: var(--jl-ed-forest);
-  box-shadow: 0 0 0 2px rgba(23, 60, 43, 0.16);
+.buyer-map-photo-controls button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
 }
 
-.buyer-map-detail-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  border-radius: 6px;
-  display: block;
-}
-
-.buyer-map-detail-photo-count {
-  margin-left: auto;
-  font-family: var(--jl-ed-mono);
-  font-size: 0.7rem;
-  color: var(--jl-ed-muted);
+.buyer-map-photo-controls span {
+  padding: 4px 10px;
+  font: 500 .75rem/1.2 var(--jl-ed-mono);
 }
 
 .buyer-map-detail-sections {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: clamp(8px, 1.1vh, 13px);
-}
-
-.buyer-map-detail-header {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.buyer-map-detail-header .seller-listing-topline {
-  justify-content: flex-start;
-  gap: 6px;
-}
-
-.buyer-map-detail-header h1 {
-  margin: 2px 0 0;
-  font-size: clamp(1.2rem, 1.6vw, 1.42rem);
-  line-height: 1.15;
-}
-
-.buyer-map-detail-header .buyer-detail-price {
-  margin: 0;
-  font-size: 1.1rem;
-}
-
-.buyer-map-detail-seller-compact {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 11px;
-}
-
-.buyer-map-detail-seller-id {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.buyer-map-detail-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.buyer-map-detail-secondary-grid {
+  flex: none;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
-  gap: 7px;
-}
-
-.buyer-map-detail-meta .buyer-detail-group {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.buyer-map-detail-meta .buyer-detail-box {
-  padding: 7px 10px;
-}
-
-.buyer-map-detail-meta .buyer-detail-desc {
-  margin: 0;
-  font-size: 0.8rem;
-  line-height: 1.4;
+  gap: 10px;
+  padding: 0 7px;
   overflow-wrap: anywhere;
 }
 
-.buyer-map-detail-privacy {
-  margin: 0;
-  padding: 7px 10px;
-  font-size: 0.74rem;
+.buyer-map-overlay-layer .buyer-map-detail-header h1 {
+  margin: 0 0 3px;
+  font-size: clamp(1.5rem, 2.2vw, 1.9rem);
 }
 
-.buyer-map-detail-privacy p {
-  margin: 0;
-  font-size: 0.74rem;
-  line-height: 1.35;
+.buyer-map-overlay-layer .buyer-map-summary-seller {
+  padding: 0;
 }
 
-.buyer-map-detail-body .order-chat-toggle-btn {
-  padding: 7px 11px;
-  font-size: 0.8rem;
+.buyer-map-summary-description {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin: 0;
+  color: var(--jl-ed-muted);
+  font-size: .87rem;
+  line-height: 1.45;
+}
+
+.buyer-map-summary-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  margin: 0;
+}
+
+.buyer-map-summary-facts > div {
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+.buyer-map-summary-facts dt {
+  color: var(--jl-ed-muted);
+  font-size: .73rem;
+}
+
+.buyer-map-summary-facts dd {
+  margin: 0;
+  color: var(--jl-ed-forest);
+  font-weight: 600;
 }
 
 .buyer-map-detail-actions {
-  flex: 0 0 auto;
+  flex: none;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--jl-ed-line);
+  gap: 8px;
+}
+
+.buyer-map-detail-actions button {
+  border-radius: 999px;
 }
 
 /* Keep bottom-right zoom, recenter, and attribution controls clear of the full-height right panel */
@@ -18171,23 +18125,8 @@ html:has(.jl-dash-shell)::-webkit-scrollbar {
     width: auto;
   }
 
-  .buyer-map-overlay-layer--full-height .seller-panel-card.buyer-overlay-card.buyer-overlay-card--detail {
-    margin-top: 0;
-    max-height: 100%;
-    padding: 12px 14px;
-    gap: 10px;
-  }
-
   .buyer-map-detail-media {
-    flex: 0 0 auto;
-    min-height: 0;
-  }
-
-  .buyer-map-overlay-layer .buyer-detail-photo.buyer-map-detail-hero,
-  .buyer-map-detail-hero {
-    flex: 0 0 auto;
-    height: 185px;
-    min-height: 160px;
+    flex-basis: clamp(145px, 25dvh, 215px);
   }
 }
 
