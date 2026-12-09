@@ -18426,3 +18426,261 @@ html:has(.jl-dash-shell)::-webkit-scrollbar {
     transition-duration: 0s !important;
   }
 }
+
+/* Signed-in marketplace workspaces */
+.jl-dash-shell {
+  --board-rule: #bcc9b7;
+  --board-shadow: 3px 4px 0 #36523a2b;
+  --board-peach: #ffcab3;
+
+  .jl-dash-workspace-host :is(.buyer-workspace-shell, .seller-workspace-shell--full,
+    .orders-workspace-shell, .messages-page-shell, .buyer-list-discovery) {
+    background: transparent;
+  }
+
+  .seller-ws-header--embedded, .seller-wizard-header {
+    background: var(--board-paper);
+    border-bottom: 2px solid var(--board-ink);
+    backdrop-filter: none;
+  }
+
+  :is(.buyer-overlay-head, .seller-woodbu-drawer-head, .messages-ios-sidebar-head) {
+    border-bottom: 1px solid var(--board-line);
+  }
+
+  :is(.orders-page-header h1, .messages-ios-title-row h1, .buyer-list-empty-stage h1,
+    .buyer-woodbu-stage-head h1, .seller-woodbu-drawer-heading h2,
+    .seller-wizard-step-heading h2, .messages-ios-empty-stage h2) {
+    font-family: var(--board-serif);
+    color: var(--board-ink);
+    letter-spacing: -.035em;
+    line-height: 1.05;
+  }
+
+  :is(.buyer-view-toggle, .buyer-list-cat-tabs, .orders-filter-tabs, .messages-ios-filters) {
+    border-radius: 3px;
+    background: #ecf2e2;
+    box-shadow: none;
+  }
+
+  :is(.buyer-view-toggle-btn, .buyer-list-cat-tab, .orders-filter-tab,
+    .seller-woodbu-nav-link, .seller-woodbu-pill-btn, .messages-ios-filter-pill) {
+    border-radius: 2px;
+  }
+
+  .buyer-view-toggle-thumb,
+  :is(.buyer-list-cat-tab, .orders-filter-tab, .seller-woodbu-nav-link,
+    .seller-woodbu-pill-btn, .messages-ios-filter-pill).is-active {
+    background: var(--board-lime);
+    color: var(--board-ink);
+    border-radius: 2px;
+    box-shadow: inset 0 -2px var(--board-ink);
+  }
+  .buyer-view-toggle .buyer-view-toggle-btn.is-active { color: var(--board-ink); }
+
+  :is(.orders-toolbar-pill, .buyer-list-details-btn, .buyer-list-buy-btn, .buyer-overlay-chip,
+    .seller-wizard-primary-btn, .seller-wizard-secondary-btn, .seller-wizard-overlay-chip,
+    .buyer-overlay-collapse-btn, .buyer-list-loc-pill, .seller-woodbu-close-btn,
+    .seller-wizard-exit-btn, .order-chat-toggle-btn) {
+    border-radius: 3px;
+  }
+
+  /* Buy: photo prints, with a ruled edge on the selected listing. */
+  .buyer-list-topbar { border-bottom: 1px solid var(--board-line); }
+  .buyer-woodbu-stage, .buyer-full-listing-modal,
+  .buyer-map-overlay-layer .seller-panel-card.buyer-overlay-card {
+    border: 1px solid var(--board-line);
+    border-radius: 5px;
+    background-color: var(--board-paper);
+    box-shadow: var(--board-shadow);
+  }
+  .buyer-woodbu-rail-item {
+    border-radius: 3px;
+    background: var(--board-paper);
+    border: 1px solid var(--board-rule);
+  }
+  .buyer-woodbu-rail-item.is-selected {
+    border-color: var(--board-ink);
+    box-shadow: inset 0 -3px var(--board-lime), 2px 2px 0 var(--board-line);
+  }
+  .buyer-woodbu-rail-thumb, .buyer-map-overlay-layer .seller-listing-thumb {
+    border: 3px solid white;
+    border-radius: 2px;
+    box-shadow: 0 0 0 1px var(--board-rule);
+  }
+  .buyer-overlay-card .buyer-overlay-listings > li { border-bottom: 1px dashed var(--board-rule); }
+  .buyer-overlay-card .buyer-listing-card-btn:focus-visible,
+  .buyer-woodbu-rail-item:focus-visible { outline: 2px solid var(--board-ink); outline-offset: -2px; }
+  .buyer-overlay-row-cue, .buyer-list-buy-arrow { border-radius: 2px; }
+  .buyer-woodbu-stage-footer, .buyer-map-detail-actions {
+    border-top: 1px solid var(--board-rule);
+    padding-top: 8px;
+  }
+  .buyer-workspace-shell :is(.buyer-checkout-summary, .buyer-payment-option,
+    .buyer-confirm-box, .buyer-order-detail-box) { border-radius: 4px; }
+  .buyer-list-empty-stage {
+    border: 1px dashed var(--board-line);
+    border-radius: 4px;
+    background: var(--board-paper);
+  }
+
+  /* Sell: file tabs and paper forms for listings, payout and the private anchor. */
+  .seller-woodbu-nav { gap: 5px 9px; }
+  .seller-woodbu-nav-link { padding-inline: 8px; }
+  .seller-woodbu-pill-btn { border-color: var(--board-line); }
+  .seller-woodbu-pill-count, .seller-ws-badge { border-radius: 2px; font-family: var(--board-mono); }
+  .seller-woodbu-drawer, .seller-wizard-overlay-card, .seller-wizard-card {
+    border: 1px solid var(--board-line);
+    border-radius: 5px;
+    background: var(--board-paper);
+    box-shadow: var(--board-shadow);
+  }
+  .seller-woodbu-drawer-head, .seller-wizard-overlay-head {
+    background: #f0f5e7;
+    border-top: 4px solid var(--board-ink);
+  }
+  .seller-woodbu-drawer :is(.seller-listing-card, .seller-create-form, .seller-privacy-banner),
+  .seller-wizard-shell :is(.seller-wizard-pin-card, .seller-wizard-privacy-note) {
+    border-radius: 3px;
+  }
+  .seller-create-form :is(input:not([type="checkbox"]), textarea, select),
+  .seller-wizard-shell :is(textarea, select, input:not([type="checkbox"])) {
+    border-radius: 3px;
+    border-color: var(--board-line);
+  }
+  .seller-woodbu-drawer .seller-feedback-success,
+  .order-completed-banner {
+    border: 1px solid #64825c;
+    border-left: 4px solid var(--board-ink);
+    border-radius: 3px;
+    background-color: #e8f3d6;
+    color: var(--board-ink);
+  }
+
+  /* Orders: a ledger with perforations between receipts. */
+  .orders-page-header { padding-bottom: 16px; border-bottom: 2px solid var(--board-ink); }
+  .orders-page-header h1, .messages-ios-title-row h1 {
+    font-size: clamp(2rem, 3.7vw, 3.15rem);
+  }
+  .orders-editorial-sheet, .orders-snap-panel {
+    border: 1px solid var(--board-line);
+    border-radius: 4px;
+    background: var(--board-paper);
+    box-shadow: var(--board-shadow);
+  }
+  .orders-editorial-sheet .order-full-card + .order-full-card,
+  .orders-editorial-sheet .orders-cards-list > li + li { border-top: 1px dashed var(--board-line); }
+  .orders-editorial-sheet .order-full-card { border-bottom: none; }
+  .orders-editorial-sheet :is(.order-action-box, .order-info-box,
+    .order-buyer-confirm-box, .order-cancel-section) {
+    border-radius: 4px;
+    border-color: var(--board-rule);
+  }
+  .orders-editorial-sheet .seller-listing-thumb {
+    border-radius: 2px;
+    border: 3px solid white;
+    box-shadow: 0 0 0 1px var(--board-rule);
+  }
+  .order-full-card :is(.seller-condition-pill, .buyer-escrow-pill, .order-handover-details,
+    .order-presence-panel, .order-dispute-banner, .order-under-review-banner, .order-refunded-banner) {
+    border-radius: 3px;
+  }
+  .orders-editorial-sheet--empty .seller-empty-listings {
+    display: grid;
+    justify-items: center;
+    gap: 12px;
+    padding-block: 24px;
+    text-align: center;
+    border: 0;
+    background: transparent;
+  }
+  .orders-editorial-sheet--empty .seller-empty-listings::before {
+    content: "";
+    width: 90px;
+    height: 72px;
+    background: url("/landing/pond/sketch-books-lamp.png") center / contain no-repeat;
+  }
+
+  /* Messages: a paper inbox and a ruled writing surface. */
+  .messages-ios-viewport {
+    border-radius: 4px;
+    border-color: var(--board-line);
+    background: var(--board-paper);
+    box-shadow: var(--board-shadow);
+  }
+  .messages-ios-sidebar {
+    background: var(--board-paper);
+    border-color: var(--board-line);
+    backdrop-filter: none;
+  }
+  .messages-ios-sidebar-head { align-items: center; margin-bottom: 12px; }
+  .messages-ios-search-input, .ios-chat-pill-input-wrap {
+    background: #fffef8;
+    border-radius: 4px;
+    border: 1px solid var(--board-line);
+    box-shadow: none;
+  }
+  .messages-ios-row { border-radius: 2px; border-bottom: 1px solid var(--board-rule); }
+  .messages-ios-row.is-selected { box-shadow: inset 4px 0 var(--board-lime); }
+  .messages-ios-avatar, .messages-ios-row-tag, .messages-ios-unread-count,
+  .ios-chat-context-pill, .ios-chat-status-pill, .ios-chat-quick-pill { border-radius: 3px; }
+  .messages-ios-unread-count, .messages-ios-unread-dot.is-visible {
+    background: var(--board-peach);
+    color: var(--board-ink);
+  }
+  .messages-ios-stage {
+    background: repeating-linear-gradient(transparent 0 27px, #63845b1c 27px 28px), #f3f7eb;
+  }
+  .messages-ios-empty-orb {
+    border-radius: 3px;
+    background: var(--board-paper);
+    border: 1px solid var(--board-ink);
+    border-bottom: 4px solid var(--board-lime);
+    box-shadow: var(--board-shadow);
+    color: var(--board-ink);
+    transform: rotate(-4deg);
+  }
+  .ios-chat-header {
+    background: var(--board-paper);
+    border-bottom: 1px solid var(--board-line);
+    backdrop-filter: none;
+  }
+  .ios-chat-shell--inline {
+    background: var(--board-paper);
+    border-radius: 4px;
+    box-shadow: none;
+  }
+  .ios-chat-shell [data-slot="glass-message-content"] {
+    border-radius: 7px 7px 7px 1px;
+    box-shadow: 1px 2px 0 #173c2b26;
+  }
+  .ios-chat-shell [data-from="user"] [data-slot="glass-message-content"] {
+    border-radius: 7px 7px 1px 7px;
+  }
+  .ios-chat-composer-dock {
+    background: var(--board-paper);
+    border-top: 1px solid var(--board-rule);
+  }
+
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    :is(.buyer-woodbu-rail-item, .buyer-overlay-listings .buyer-listing-card-btn):hover {
+      transform: translateY(-2px);
+      box-shadow: 0 3px 0 #36523a26;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .buyer-woodbu-rail-item:focus-visible,
+    .buyer-overlay-listings .buyer-listing-card-btn:focus-visible { transform: translateY(-2px); }
+    .seller-woodbu-drawer .seller-feedback-success,
+    .order-completed-banner > svg { animation: jl-noticeboard-stamp 220ms ease-out; }
+  }
+  @media (max-width: 900px) {
+    .messages-ios-viewport { border-radius: 0; box-shadow: none; }
+  }
+}
+
+@keyframes jl-noticeboard-stamp {
+  from { transform: translateY(-3px) rotate(-1deg); }
+  65% { transform: translateY(1px); }
+  to { transform: none; }
+}
