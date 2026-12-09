@@ -1,5 +1,10 @@
 import { createServerFn } from "@tanstack/react-start";
-import { deleteCookie, getRequestUrl, setCookie } from "@tanstack/react-start/server";
+import {
+  deleteCookie,
+  getRequestHeader,
+  getRequestUrl,
+  setCookie,
+} from "@tanstack/react-start/server";
 import { FieldValue } from "firebase-admin/firestore";
 
 import {
@@ -149,7 +154,12 @@ function parseProfilePictureInput(input: unknown): ProfilePictureInput {
 }
 
 function isSecureRequest() {
-  return new URL(getRequestUrl()).protocol === "https:";
+  const forwardedProto = getRequestHeader("x-forwarded-proto")
+    ?.split(",")[0]
+    ?.trim()
+    .toLowerCase();
+  if (forwardedProto) return forwardedProto === "https";
+  return new URL(getRequestUrl({ xForwardedProto: false })).protocol === "https:";
 }
 
 export const createSession = createServerFn({ method: "POST" })
