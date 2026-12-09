@@ -11,7 +11,7 @@ test("nearby pane fits the map and opens a compact listing summary", async ({ co
   const listing = db.collection("listings").doc();
   const extraListings = Array.from({ length: 16 }, () => db.collection("listings").doc());
   const point = { lat: phone ? 12 : 13, lng: 102 };
-  const sizes = [[1200, 300], [960, 540], [600, 600], [600, 900]];
+  const sizes = [[1200, 300], [960, 540], [600, 600], [600, 900], [80, 50]];
   const photos = sizes.map(() => randomUUID());
   const title = "Teak reading chair";
   await seller.set({
@@ -64,36 +64,52 @@ test("nearby pane fits the map and opens a compact listing summary", async ({ co
     await expect(summary.getByRole("button", { name: "Buy now" })).toBeVisible();
     await expect(summary).not.toContainText("Wear on the left arm.");
     await expect(summary).not.toContainText("Seat height 45 cm.");
-    const panelHeights: number[] = [];
-    for (const [index, [width, height]] of sizes.entries()) {
-      if (index) await summary.getByRole("button", { name: "Next listing photo" }).click();
-      const image = summary.getByRole("img", { name: new RegExp("Photo " + (index + 1)) });
-      await expect.poll(() => image.evaluate(el => (el as HTMLImageElement).naturalHeight)).toBe(height);
-      await expect(image).toHaveCSS("object-fit", "contain");
-      const frame = (await image.boundingBox())!;
-      const panel = (await summary.boundingBox())!;
-      const details = (await summary.locator(".buyer-map-detail-sections").boundingBox())!;
-      const actions = (await summary.locator(".buyer-map-detail-actions").boundingBox())!;
-      const gallery = (await summary.locator(".buyer-map-detail-hero").boundingBox())!;
-      expect(frame.y + frame.height).toBeLessThanOrEqual(gallery.y + gallery.height + 1);
-      const availableHeight = mapBox.height - (phone ? 20 : 28);
-      expect(panel.height).toBeLessThanOrEqual(availableHeight + 2);
-      const reservedHeight = panel.height - frame.height;
-      const expectedPhotoHeight = Math.min(frame.width * height / width, availableHeight - reservedHeight);
-      expect(Math.abs(frame.height - expectedPhotoHeight)).toBeLessThanOrEqual(2);
-      expect(frame.height).toBeGreaterThan(55);
-      expect(frame.height).toBeLessThanOrEqual(frame.width * height / width + 2);
-      expect(details.y - frame.y - frame.height).toBeGreaterThanOrEqual(0);
-      expect(details.y - frame.y - frame.height).toBeLessThanOrEqual(16);
-      expect(actions.y - details.y - details.height).toBeLessThan(18);
-      expect(actions.y + actions.height).toBeLessThanOrEqual(panel.y + panel.height);
-      expect(await summary.locator(".buyer-map-detail-body").evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
-      panelHeights.push(panel.height);
+    const gallery = summary.locator(".buyer-map-detail-hero");
+    const controls = summary.getByRole("group", { name: "Listing summary photos" });
+    const next = controls.getByRole("button", { name: "Next listing photo" });
+    const previous = controls.getByRole("button", { name: "Previous listing photo" });
+    const geometry = () => Promise.all([
+      summary, gallery, previous, next, summary.locator(".buyer-map-detail-sections"),
+      summary.getByRole("button", { name: "View Full Listing" }), summary.getByRole("button", { name: "Buy now" }),
+    ].map(element => element.boundingBox()));
+    async function checkPhoto(index: number) {
+      const image = gallery.getByRole("img", { name: "Photo " + (index + 1) + " · " + title });
+      await expect.poll(() => image.evaluate(el => {
+        const { naturalWidth, naturalHeight } = el as HTMLImageElement;
+        return [naturalWidth, naturalHeight];
+      })).toEqual(sizes[index]);
+      await expect(image).toHaveCSS("object-fit", "scale-down");
+      await expect(image).toHaveCSS("object-position", "50% 50%");
+      const imageBox = (await image.boundingBox())!;
+      const frame = (await gallery.boundingBox())!;
+      for (const axis of ["x", "y", "width", "height"] as const) {
+        expect(Math.abs(imageBox[axis] - frame[axis])).toBeLessThanOrEqual(2);
+      }
     }
-    expect(panelHeights[2]).toBeGreaterThan(panelHeights[0] + 8);
-    expect(panelHeights[3]).toBeGreaterThanOrEqual(panelHeights[2] - 1);
-    await summary.getByRole("button", { name: "Next listing photo" }).click();
-    await expect.poll(async () => (await summary.boundingBox())!.height).toBeCloseTo(panelHeights[0], 0);
+    await checkPhoto(0);
+    const opening = await geometry();
+    const openingGallery = opening[1]!;
+    expect(Math.abs(openingGallery.height - openingGallery.width / 4)).toBeLessThanOrEqual(2);
+    expect(opening[4]!.y - openingGallery.y - openingGallery.height).toBeLessThanOrEqual(16);
+    expect(opening[6]!.y + opening[6]!.height).toBeLessThanOrEqual(opening[0]!.y + opening[0]!.height);
+    for (const direction of [1, -1]) {
+      for (let step = 1; step <= sizes.length; step++) {
+        await (direction === 1 ? next : previous).click();
+        await checkPhoto((sizes.length + direction * step) % sizes.length);
+        expect(await geometry()).toEqual(opening);
+      }
+    }
+    await next.click();
+    const viewport = page.viewportSize()!;
+    await page.setViewportSize({ width: viewport.width + (phone ? 50 : -180), height: viewport.height });
+    await expect.poll(async () => Math.abs((await gallery.boundingBox())!.width - openingGallery.width)).toBeGreaterThan(4);
+    await checkPhoto(1);
+    const resized = await geometry();
+    expect(Math.abs(resized[1]!.height - resized[1]!.width / 4)).toBeLessThanOrEqual(2);
+    await previous.click();
+    await checkPhoto(0);
+    expect(await geometry()).toEqual(resized);
+    await page.setViewportSize(viewport);
     await expect(summary.locator(".buyer-map-summary-cover")).toHaveCSS("opacity", "0");
     await summary.getByRole("button", { name: "View Full Listing" }).click();
     const full = page.getByRole("dialog", { name: "Full listing details" });
@@ -107,6 +123,7 @@ test("nearby pane fits the map and opens a compact listing summary", async ({ co
     const batch = db.batch();
     for (const [index, extra] of extraListings.entries()) {
       batch.set(extra, {
+        ...(index === 0 ? { photo_ids: [photos[3], photos[0]] } : {}),
         seller_id: seller.id, title: "Desk " + index, description: "Wooden desk.",
         price_idr: 95000, condition: "Good", category: "Portable household goods", status: "active",
       });
@@ -120,8 +137,15 @@ test("nearby pane fits the map and opens a compact listing summary", async ({ co
     expect(await scroll.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
     await rows.last().scrollIntoViewIfNeeded();
     expect(await scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
-    await rows.last().click();
-    await expect(summary).toBeVisible();
+    await list.getByRole("button", { name: /Desk 0/ }).click();
+    await expect(gallery.getByRole("img", { name: "Photo 1 · Desk 0" })).toBeVisible();
+    await expect.poll(async () => (await gallery.boundingBox())!.height).toBeGreaterThan(openingGallery.height + 8);
+    const portrait = await geometry();
+    expect(portrait[0]!.height).toBeLessThanOrEqual(mapBox.height - (phone ? 20 : 28) + 2);
+    expect(portrait[6]!.y + portrait[6]!.height).toBeLessThanOrEqual(portrait[0]!.y + portrait[0]!.height);
+    await next.click();
+    await expect(gallery.getByRole("img", { name: "Photo 2 · Desk 0" })).toBeVisible();
+    expect(await geometry()).toEqual(portrait);
   } finally {
     const cleanup = db.batch();
     for (const ref of [listing, seller, ...extraListings, db.collection("member_profiles").doc(uid), db.collection("seller_private_profiles").doc(uid)]) {

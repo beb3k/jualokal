@@ -1336,10 +1336,19 @@ export function BuyerWorkspace({
                       <div className="buyer-map-detail-media">
                         {activeSummaryPhoto ? (
                           <div className="buyer-detail-photo buyer-map-detail-hero">
+                            {/* The opening photo sets the frame size, including after a viewport resize. */}
                             <img
-                              alt={`Photo ${activeSummaryIdx + 1} · ${selectedListing.title}`}
-                              src={activeSummaryPhoto}
+                              alt={activeSummaryIdx === 0 ? `Photo 1 · ${selectedListing.title}` : ""}
+                              aria-hidden={activeSummaryIdx !== 0 || undefined}
+                              src={summaryPhotos[0]}
                             />
+                            {activeSummaryIdx !== 0 && (
+                              <img
+                                alt={`Photo ${activeSummaryIdx + 1} · ${selectedListing.title}`}
+                                className="buyer-map-gallery-current"
+                                src={activeSummaryPhoto}
+                              />
+                            )}
                             {summaryPhotos.length > 1 ? (
                               <div aria-label="Listing summary photos" className="buyer-map-photo-controls" role="group">
                                 <button

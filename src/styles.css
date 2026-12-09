@@ -17957,8 +17957,11 @@ textarea:focus-visible,
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: scale-down;
+  object-position: center;
 }
+.buyer-map-detail-hero img[aria-hidden="true"] { visibility: hidden; }
+.buyer-map-gallery-current { position: absolute; inset: 0; }
 .buyer-detail-photo-empty.buyer-map-detail-hero {
   min-height: 88px;
 }
@@ -18825,6 +18828,64 @@ body:not(:has(.public-shell)) {
   }
 
   .demo-shell { background: var(--board-cloth); }
+
+  /* Use the same paper labels on the member maps and the demo discovery map. */
+  :is(.jl-pin-head, .jl-pin-place-head, .jl-pin-seller-head, .seller-discovery-marker) {
+    border: 2px solid var(--board-ink);
+    border-radius: var(--board-corner);
+    background: var(--board-paper);
+    color: var(--board-ink);
+    box-shadow: 2px 3px 0 var(--board-ink);
+  }
+  .jl-pin--home-anchor .jl-pin-head { background: var(--board-peach); }
+  .jl-pin--handover .jl-pin-head { background: var(--board-lime); }
+  .jl-pin--handover-invalid :is(.jl-pin-head, .jl-pin-caption) {
+    background: #ffe3dc;
+    border-color: #8a3026;
+    color: #8a3026;
+  }
+  .jl-pin .jl-pin-stem { background: var(--board-ink); }
+  .jl-pin--handover-invalid .jl-pin-stem { background: #8a3026; }
+  :is(.jl-pin-caption, .jl-pin-place-label, .jl-pin-me-label, .marker-checkout-status) {
+    border: 1px solid var(--board-ink);
+    border-radius: var(--board-corner);
+    background: var(--board-paper);
+    color: var(--board-ink);
+    font-family: var(--board-mono);
+    box-shadow: 1px 2px 0 var(--board-ink);
+  }
+  :is(.jl-pin-seller-count, .seller-marker-count) {
+    border: 2px solid var(--board-ink);
+    border-radius: var(--board-corner);
+    background: var(--board-peach);
+    color: var(--board-ink);
+    font-family: var(--board-mono);
+  }
+  :is(.jl-pin-me-dot, .map-buyer-marker) {
+    border: 3px solid var(--board-paper);
+    border-radius: 50%;
+    background: var(--board-ink);
+    box-shadow: 0 0 0 2px var(--board-ink), 2px 3px 0 var(--board-ink);
+  }
+  .jl-pin-me-pulse { background: var(--board-lime); animation-duration: 4s; }
+  .jl-pin--public-place.is-selected .jl-pin-place-head,
+  .jl-pin--seller-area.is-selected .jl-pin-seller-head,
+  .seller-marker-group {
+    border-color: var(--board-ink);
+    color: var(--board-ink);
+    background: var(--board-lime);
+  }
+  .jl-pin--public-place.is-selected .jl-pin-place-label {
+    border-color: var(--board-ink);
+    background: var(--board-ink);
+    color: var(--board-paper);
+  }
+  .seller-discovery-marker, .seller-marker-initials, .seller-marker-count { transform: none; }
+  .marker-checkout-status { transform: translateX(-50%); }
+  :is(.jl-pin, .seller-discovery-marker):focus-visible {
+    outline: 3px solid var(--board-ink);
+    outline-offset: 3px;
+  }
   .demo-shell :is(.demo-header, .demo-screen-bar) {
     background: var(--board-paper);
     border-bottom: var(--board-panel-edge);
