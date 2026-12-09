@@ -94,6 +94,7 @@ type MutableStyleLayer = {
 
 type LayerGranularityKind =
   | "building"
+  | "building-3d"
   | "housenumber"
   | "poi-primary"
   | "poi-primary-balanced"
@@ -113,6 +114,7 @@ export type VectorLayerSnapshot = Readonly<{
 const TRACKED_PAINT_KEYS = [
   "line-opacity",
   "fill-opacity",
+  "fill-extrusion-opacity",
   "text-opacity",
   "icon-opacity",
   "text-color",
@@ -127,11 +129,10 @@ function classifyLayer(layer: MutableStyleLayer): LayerGranularityKind | null {
   if (sourceLayer === "housenumber" || /housenumber/i.test(id)) {
     return "housenumber";
   }
-  if (
-    sourceLayer === "building" ||
-    layer.type === "fill-extrusion" ||
-    /^building/i.test(id)
-  ) {
+  if (layer.type === "fill-extrusion") {
+    return "building-3d";
+  }
+  if (layer.type === "fill" && (sourceLayer === "building" || /^building/i.test(id))) {
     return "building";
   }
   if (sourceLayer === "poi" || /^poi_/i.test(id)) {
@@ -295,7 +296,26 @@ function resolveLayerRule(base: VectorLayerSnapshot, granularity: MapGranularity
     if (base.kind === "poi-primary-balanced") {
       return { visibility: "none" as const, paint: {} };
     }
-    return { visibility, paint: { ...base.paint } };
+    const detailedPaint: Partial<Record<TrackedPaintKey, unknown>> = { ...base.paint };
+    switch (base.kind) {
+      case "building":
+        detailedPaint["fill-opacity"] = base.paint["fill-opacity"] ?? 1;
+        break;
+      case "building-3d":
+        detailedPaint["fill-extrusion-opacity"] = base.paint["fill-extrusion-opacity"] ?? 1;
+        break;
+      case "minor-road":
+        detailedPaint["line-opacity"] = base.paint["line-opacity"] ?? 1;
+        break;
+      case "poi-transit":
+        detailedPaint["text-opacity"] = base.paint["text-opacity"] ?? 1;
+        detailedPaint["icon-opacity"] = base.paint["icon-opacity"] ?? 1;
+        break;
+      case "road-label":
+        detailedPaint["text-opacity"] = base.paint["text-opacity"] ?? 1;
+        break;
+    }
+    return { visibility, paint: detailedPaint };
   }
 
   const isMinimal = granularity === "minimal";
@@ -309,6 +329,13 @@ function resolveLayerRule(base: VectorLayerSnapshot, granularity: MapGranularity
         visibility = "none";
       } else {
         paint["fill-opacity"] = 0.55;
+      }
+      break;
+    case "building-3d":
+      if (isMinimal) {
+        visibility = "none";
+      } else {
+        paint["fill-extrusion-opacity"] = 0.55;
       }
       break;
     case "poi-secondary":

@@ -984,7 +984,7 @@ export function JualokalMap({
   className = "",
   children,
 }: JualokalMapProps) {
-  const [granularity, setGranularity] = useState<MapGranularity>(() => loadSavedMapGranularity());
+  const [granularity, setGranularity] = useState<MapGranularity>("balanced");
   const [engineMode, setEngineMode] = useState<"detecting" | "webgl" | "slippy">("detecting");
   const [mapReady, setMapReady] = useState(false);
 
@@ -992,6 +992,8 @@ export function JualokalMap({
   const mapRef = useRef<MapLibreMap | null>(null);
   const maplibreRef = useRef<typeof import("maplibre-gl") | null>(null);
   const snapshotsRef = useRef<Map<string, VectorLayerSnapshot> | null>(null);
+  const granularityRef = useRef<MapGranularity>(granularity);
+  granularityRef.current = granularity;
   const usingVectorRef = useRef(false);
   const mapReadyRef = useRef(false);
   const markersRef = useRef<MapLibreMarker[]>([]);
@@ -1005,11 +1007,15 @@ export function JualokalMap({
   const effectiveRecenterPoint = recenterPoint ?? center;
 
   function handleGranularityChange(next: MapGranularity) {
+    granularityRef.current = next;
     setGranularity(next);
     saveMapGranularity(next);
   }
 
   useEffect(() => {
+    const saved = loadSavedMapGranularity();
+    granularityRef.current = saved;
+    setGranularity(saved);
     setEngineMode(supportsWebGl2() ? "webgl" : "slippy");
   }, []);
 
@@ -1059,9 +1065,10 @@ export function JualokalMap({
 
     async function initWebGlMap() {
       try {
+        const initialGranularity = granularityRef.current;
         const [maplibre, styleResult] = await Promise.all([
           import("maplibre-gl"),
-          loadTintedVectorStyle(granularity, abortController.signal).catch((err) => {
+          loadTintedVectorStyle(initialGranularity, abortController.signal).catch((err) => {
             console.warn("[JualokalMap] Vector style unavailable, falling back to keyless raster:", err);
             return null;
           }),
@@ -1076,7 +1083,7 @@ export function JualokalMap({
 
         const initialStyle = styleResult
           ? styleResult.style
-          : createFallbackRasterStyle(granularity);
+          : createFallbackRasterStyle(granularityRef.current);
 
         map = new maplibre.Map({
           container,
@@ -1109,7 +1116,7 @@ export function JualokalMap({
             console.warn("[JualokalMap] Vector style failed before ready, switching to keyless raster:", event.error);
             usingVectorRef.current = false;
             snapshotsRef.current = null;
-            map.setStyle(createFallbackRasterStyle(granularity));
+            map.setStyle(createFallbackRasterStyle(granularityRef.current));
           }
         });
 
