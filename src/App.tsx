@@ -90,6 +90,10 @@ function App() {
                 Open the demo
                 <span aria-hidden="true">↗</span>
               </button>
+              <a className="button button-quiet" href="/comic">
+                Read the comic
+                <span aria-hidden="true">→</span>
+              </a>
             </div>
             <ul className="hero-terms">
               <li className="pond-term pond-term-1">
