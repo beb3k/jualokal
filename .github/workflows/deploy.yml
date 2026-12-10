@@ -103,7 +103,7 @@ jobs:
             --max-instances 1 \
             --timeout 30 \
             --set-env-vars "JUALOKAL_NOINDEX=true,JUALOKAL_ALLOW_DEMO_PRESENCE_HELPER=true" \
-            --set-secrets "CLOUDINARY_URL=CLOUDINARY_URL:latest"
+            --set-secrets "CLOUDINARY_URL=CLOUDINARY_URL_STAGING:latest"
           STAGING_URL="$(gcloud run services describe jualokal-staging --project "${GCP_PROJECT_ID}" --region "${GCP_REGION}" --format 'value(status.url)')"
           echo "STAGING_URL=${STAGING_URL}" >> "$GITHUB_ENV"
 
