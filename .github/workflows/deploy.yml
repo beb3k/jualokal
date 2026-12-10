@@ -1,0 +1,225 @@
+name: Deploy
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GCP_REGION: asia-southeast2
+
+jobs:
+  verify:
+    name: Verify build and container
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Production build (emulator-safe check)
+        env:
+          VITE_FIREBASE_USE_EMULATORS: "true"
+          VITE_FIREBASE_PROJECT_ID: demo-jualokal
+        run: npm run build
+
+      - name: Container smoke check
+        run: npm run smoke:container
+
+  deploy-staging:
+    name: Deploy staging
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build and push staging image
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GAR_REPOSITORY: ${{ vars.GAR_REPOSITORY }}
+          STAGING_VITE_FIREBASE_PROJECT_ID: ${{ vars.STAGING_VITE_FIREBASE_PROJECT_ID }}
+          STAGING_VITE_FIREBASE_API_KEY: ${{ vars.STAGING_VITE_FIREBASE_API_KEY }}
+          STAGING_VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.STAGING_VITE_FIREBASE_AUTH_DOMAIN }}
+          STAGING_VITE_FIREBASE_APP_ID: ${{ vars.STAGING_VITE_FIREBASE_APP_ID }}
+        run: |
+          set -euo pipefail
+          gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+          IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${GAR_REPOSITORY}/jualokal-staging:${GITHUB_SHA}"
+          docker build \
+            --build-arg VITE_FIREBASE_USE_EMULATORS=false \
+            --build-arg "VITE_FIREBASE_PROJECT_ID=${STAGING_VITE_FIREBASE_PROJECT_ID}" \
+            --build-arg "VITE_FIREBASE_API_KEY=${STAGING_VITE_FIREBASE_API_KEY}" \
+            --build-arg "VITE_FIREBASE_AUTH_DOMAIN=${STAGING_VITE_FIREBASE_AUTH_DOMAIN}" \
+            --build-arg "VITE_FIREBASE_APP_ID=${STAGING_VITE_FIREBASE_APP_ID}" \
+            -t "${IMAGE}" .
+          docker push "${IMAGE}"
+          echo "IMAGE=${IMAGE}" >> "$GITHUB_ENV"
+
+      - name: Deploy jualokal-staging to Cloud Run
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          STAGING_RUNTIME_SERVICE_ACCOUNT: ${{ vars.STAGING_RUNTIME_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          gcloud run deploy jualokal-staging \
+            --project "${GCP_PROJECT_ID}" \
+            --region "${GCP_REGION}" \
+            --platform managed \
+            --image "${IMAGE}" \
+            --service-account "${STAGING_RUNTIME_SERVICE_ACCOUNT}" \
+            --allow-unauthenticated \
+            --cpu 1 \
+            --memory 512Mi \
+            --min-instances 0 \
+            --max-instances 1 \
+            --timeout 30 \
+            --set-env-vars "JUALOKAL_NOINDEX=true,JUALOKAL_ALLOW_DEMO_PRESENCE_HELPER=true" \
+            --set-secrets "CLOUDINARY_URL=CLOUDINARY_URL:latest"
+          STAGING_URL="$(gcloud run services describe jualokal-staging --project "${GCP_PROJECT_ID}" --region "${GCP_REGION}" --format 'value(status.url)')"
+          echo "STAGING_URL=${STAGING_URL}" >> "$GITHUB_ENV"
+
+      - name: Verify staging health endpoint
+        run: |
+          set -euo pipefail
+          for i in 1 2 3 4 5; do
+            STATUS="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "${STAGING_URL}/api/health" || true)"
+            if [ "${STATUS}" = "200" ]; then
+              echo "Staging /api/health returned HTTP 200."
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "Expected HTTP 200 from staging /api/health, got ${STATUS}."
+          exit 1
+
+  deploy-production:
+    name: Deploy production
+    needs: deploy-staging
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment: production
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          create_credentials_file: true
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build and push production image
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GAR_REPOSITORY: ${{ vars.GAR_REPOSITORY }}
+          PROD_VITE_FIREBASE_PROJECT_ID: ${{ vars.PROD_VITE_FIREBASE_PROJECT_ID }}
+          PROD_VITE_FIREBASE_API_KEY: ${{ vars.PROD_VITE_FIREBASE_API_KEY }}
+          PROD_VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.PROD_VITE_FIREBASE_AUTH_DOMAIN }}
+          PROD_VITE_FIREBASE_APP_ID: ${{ vars.PROD_VITE_FIREBASE_APP_ID }}
+        run: |
+          set -euo pipefail
+          gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+          IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${GAR_REPOSITORY}/jualokal-prod:${GITHUB_SHA}"
+          docker build \
+            --build-arg VITE_FIREBASE_USE_EMULATORS=false \
+            --build-arg "VITE_FIREBASE_PROJECT_ID=${PROD_VITE_FIREBASE_PROJECT_ID}" \
+            --build-arg "VITE_FIREBASE_API_KEY=${PROD_VITE_FIREBASE_API_KEY}" \
+            --build-arg "VITE_FIREBASE_AUTH_DOMAIN=${PROD_VITE_FIREBASE_AUTH_DOMAIN}" \
+            --build-arg "VITE_FIREBASE_APP_ID=${PROD_VITE_FIREBASE_APP_ID}" \
+            -t "${IMAGE}" .
+          docker push "${IMAGE}"
+          echo "IMAGE=${IMAGE}" >> "$GITHUB_ENV"
+
+      - name: Deploy jualokal-prod to Cloud Run
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          PROD_RUNTIME_SERVICE_ACCOUNT: ${{ vars.PROD_RUNTIME_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          gcloud run deploy jualokal-prod \
+            --project "${GCP_PROJECT_ID}" \
+            --region "${GCP_REGION}" \
+            --platform managed \
+            --image "${IMAGE}" \
+            --service-account "${PROD_RUNTIME_SERVICE_ACCOUNT}" \
+            --allow-unauthenticated \
+            --cpu 1 \
+            --memory 512Mi \
+            --min-instances 0 \
+            --max-instances 2 \
+            --timeout 30 \
+            --set-env-vars "JUALOKAL_PUBLIC_ORIGIN=https://jualokal.com,JUALOKAL_ALLOW_DEMO_PRESENCE_HELPER=true" \
+            --set-secrets "CLOUDINARY_URL=CLOUDINARY_URL:latest,JUALOKAL_CRON_SECRET=JUALOKAL_CRON_SECRET:latest,JUALOKAL_PROXY_SECRET=JUALOKAL_PROXY_SECRET:latest"
+          PROD_URL="$(gcloud run services describe jualokal-prod --project "${GCP_PROJECT_ID}" --region "${GCP_REGION}" --format 'value(status.url)')"
+          echo "PROD_URL=${PROD_URL}" >> "$GITHUB_ENV"
+
+      - name: Deploy Cloudflare Worker reverse proxy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npx --yes wrangler deploy -c cloudflare/wrangler.jsonc --var "UPSTREAM_ORIGIN:${PROD_URL}"
+
+      - name: Deploy Firestore security rules to jualokal-class-demo
+        env:
+          PROD_FIREBASE_PROJECT_ID: ${{ vars.PROD_VITE_FIREBASE_PROJECT_ID || 'jualokal-class-demo' }}
+        run: |
+          set -euo pipefail
+          npx firebase deploy --only firestore:rules --project "${PROD_FIREBASE_PROJECT_ID}" --non-interactive
+
+      - name: Verify production health endpoint
+        run: |
+          set -euo pipefail
+          for i in 1 2 3 4 5; do
+            STATUS="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "https://jualokal.com/api/health" || true)"
+            if [ "${STATUS}" = "200" ]; then
+              echo "Production https://jualokal.com/api/health returned HTTP 200."
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "Expected HTTP 200 from https://jualokal.com/api/health, got ${STATUS}."
+          exit 1

@@ -85,12 +85,24 @@ async function removePhoto(storage: Storage, id: string) {
   else await cloudinary.uploader.destroy("jualokal/" + id, { type: "authenticated", invalidate: true });
 }
 
+function getPublicOrigin(): string | null {
+  const value = process.env.JUALOKAL_PUBLIC_ORIGIN?.trim();
+  if (!value) return null;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function handlePhotoRequest(request: Request): Promise<Response> {
   const user = await getSessionUser();
   if (!user) return new Response("Sign in to manage photos.", { status: 401, headers });
   const url = new URL(request.url);
   const origin = request.headers.get("origin");
-  if (request.method !== "GET" && origin && origin !== url.origin) {
+  const publicOrigin = getPublicOrigin();
+  if (request.method !== "GET" && origin && origin !== url.origin && origin !== publicOrigin) {
     return new Response("Invalid origin.", { status: 403, headers });
   }
   const db = getAdminFirestore();

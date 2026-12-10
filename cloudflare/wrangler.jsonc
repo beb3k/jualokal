@@ -1,0 +1,8 @@
+{
+  "name": "jualokal",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-03-01",
+  // Preserves non-secret dashboard vars (such as UPSTREAM_ORIGIN) when not passed via --var.
+  // CI sets UPSTREAM_ORIGIN via `--var UPSTREAM_ORIGIN:https://...`; bind JUALOKAL_PROXY_SECRET as a Worker secret.
+  "keep_vars": true
+}

@@ -1,0 +1,16 @@
+.git
+.gitignore
+.gitnexus
+.claude
+.firebase
+.tanstack
+.output
+dist
+node_modules
+test-results
+tests
+docs
+scripts
+playwright.config.ts
+**/.env*
+**/*.log
