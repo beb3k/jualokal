@@ -73,7 +73,7 @@ async function savePhoto(storage: Storage, id: string, bytes: Buffer) {
   await new Promise<void>((resolve, reject) => {
     cloudinary.uploader
       .upload_stream(
-        { public_id: "jualokal/" + id, type: "authenticated", overwrite: false },
+        { public_id: "jualokal/" + id, asset_folder: "jualokal", type: "authenticated", overwrite: false },
         (error, result) => (error || !result ? reject(new Error("Photo upload failed.")) : resolve()),
       )
       .end(bytes);
