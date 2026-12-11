@@ -1,3 +1,4 @@
+import { Crop, Star, Trash2, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { Camera } from "@/components/ui/animated-icons";
@@ -325,7 +326,15 @@ export function PhotoUploader({
         const savedCrop = thumbnailCrops?.[id] ?? null;
         const activeCrop = savedCrop ?? DEFAULT_THUMBNAIL_CROP;
         const hasCustomCrop = Boolean(savedCrop && !isDefaultThumbnailCrop(savedCrop));
-        const isCropping = purpose === "listing" && croppingId === id && Boolean(src);
+        const listingPhoto = purpose === "listing";
+        const isCropping = listingPhoto && croppingId === id && Boolean(src);
+        const coverLabel = `Make photo ${i + 1} the cover`;
+        const cropLabel = isCropping
+          ? `Close thumbnail crop for photo ${i + 1}`
+          : hasCustomCrop
+            ? `Edit thumbnail crop for photo ${i + 1}`
+            : `Adjust thumbnail for photo ${i + 1}`;
+        const removeLabel = `Remove photo ${i + 1}`;
         const objectPosition = thumbnailCropObjectPosition(savedCrop);
 
         return (
@@ -338,46 +347,47 @@ export function PhotoUploader({
                   style={objectPosition ? { objectPosition } : undefined}
                 />
               </div>
-              <div className="seller-photo-actions">
-                {purpose === "listing" ? (
+              <div className={listingPhoto ? "seller-photo-actions seller-photo-actions--listing" : "seller-photo-actions"}>
+                {listingPhoto ? (
                   i === 0 ? (
                     <span>
                       Cover photo{hasCustomCrop ? " · Custom thumbnail framing" : ""}
                     </span>
                   ) : (
                     <Button
-                      type="button"
-                      variant="outline"
+                      aria-label={coverLabel}
                       onClick={() =>
                         void changePhotos(async () => {
                           if (!listing) await photoRequest(photoUrl(id), { method: "PATCH" });
                           onChange([id, ...ids.filter((other) => other !== id)]);
                         })
                       }
+                      size="icon"
+                      title={coverLabel}
+                      type="button"
+                      variant="outline"
                     >
-                      Make photo {i + 1} the cover
+                      <Star aria-hidden="true" />
                     </Button>
                   )
                 ) : (
                   <span>Evidence photo {i + 1}</span>
                 )}
-                {purpose === "listing" && onThumbnailCropsChange && src ? (
+                {listingPhoto && onThumbnailCropsChange && src ? (
                   <Button
                     aria-expanded={isCropping}
+                    aria-label={cropLabel}
                     onClick={() => setCroppingId(isCropping ? null : id)}
+                    size="icon"
+                    title={cropLabel}
                     type="button"
                     variant="outline"
                   >
-                    {isCropping
-                      ? `Close thumbnail crop for photo ${i + 1}`
-                      : hasCustomCrop
-                        ? `Edit thumbnail crop for photo ${i + 1}`
-                        : `Adjust thumbnail for photo ${i + 1}`}
+                    {isCropping ? <X aria-hidden="true" /> : <Crop aria-hidden="true" />}
                   </Button>
                 ) : null}
                 <Button
-                  type="button"
-                  variant="outline"
+                  aria-label={listingPhoto ? removeLabel : undefined}
                   onClick={() =>
                     void changePhotos(async () => {
                       if (!listing?.photoIds.includes(id)) await photoRequest(photoUrl(id), { method: "DELETE" });
@@ -386,8 +396,12 @@ export function PhotoUploader({
                       onChange(ids.filter((other) => other !== id));
                     })
                   }
+                  size={listingPhoto ? "icon" : undefined}
+                  title={listingPhoto ? removeLabel : undefined}
+                  type="button"
+                  variant="outline"
                 >
-                  Remove photo {i + 1}
+                  {listingPhoto ? <Trash2 aria-hidden="true" /> : removeLabel}
                 </Button>
               </div>
             </div>

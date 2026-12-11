@@ -60,7 +60,7 @@ test("server rejects invalid photos and only the owner can read or remove a draf
 test("seller previews clean photos, selects a cover, removes a photo and publishes", async ({
   context,
   page,
-}) => {
+}, testInfo) => {
   await signIn(context);
   await page.goto("/dashboard?mode=sell");
   await expect(async () => {
@@ -112,12 +112,24 @@ test("seller previews clean photos, selects a cover, removes a photo and publish
   expect(metadata.width).toBe(1600);
   expect(metadata.exif).toBeUndefined();
   expect(metadata.xmp).toBeUndefined();
-  await page.getByRole("button", { name: "Make photo 2 the cover" }).click();
+  const makeCover = page.getByRole("button", { name: "Make photo 2 the cover" });
+  const adjustCrop = page.getByRole("button", { name: "Adjust thumbnail for photo 1" });
+  const removePhoto = page.getByRole("button", { name: "Remove photo 1" });
+  await expect(makeCover).toHaveText("");
+  await expect(adjustCrop).toHaveText("");
+  await expect(removePhoto).toHaveText("");
+  await adjustCrop.click();
+  const crop = page.getByRole("group", { name: "Thumbnail crop for photo 1" });
+  await expect(crop).toBeVisible();
+  await page.getByRole("button", { name: "Close thumbnail crop for photo 1" }).click();
+  await expect(crop).toHaveCount(0);
+
+  await makeCover.click();
   await expect(preview(1)).toHaveAttribute("src", second);
-  await page.getByRole("button", { name: "Remove photo 1" }).click();
+  await removePhoto.click();
   await expect(preview(1)).toHaveAttribute("src", original);
   expect((await page.request.get(second)).status()).toBe(404);
-  await page.getByRole("button", { name: "Make photo 2 the cover" }).click();
+  await makeCover.click();
   await expect(preview(1)).toHaveAttribute("src", third);
   await page.getByRole("button", { name: "Close form" }).click();
   await page.getByRole("button", { name: "Create listing" }).click();
@@ -146,7 +158,13 @@ test("seller previews clean photos, selects a cover, removes a photo and publish
   await context.grantPermissions(["geolocation"]);
   await context.setGeolocation({ latitude: -6.9, longitude: 107.61 });
   await page.goto("/dashboard?mode=buy");
-  await page.getByRole("button").filter({ hasText: title }).click();
-  await expect(page.getByRole("img", { name: `Photo 1 · ${title}` })).toHaveAttribute("src", third);
-  await expect(page.getByRole("img", { name: `Photo 2 · ${title}` })).toHaveAttribute("src", original);
+  if (testInfo.project.name === "phone") {
+    await page.getByRole("button", { name: /^Nearby listings \d+$/ }).click();
+  }
+  const nearby = page.getByRole("region", { name: "Nearby listings within 10 km" });
+  await nearby.getByRole("button").filter({ hasText: title }).click();
+  const details = page.getByRole("region", { name: "Listing details" });
+  await expect(details.getByRole("img", { name: `Photo 1 · ${title}` })).toHaveAttribute("src", third);
+  await details.getByRole("button", { name: "Next listing photo" }).click();
+  await expect(details.getByRole("img", { name: `Photo 2 · ${title}` })).toHaveAttribute("src", original);
 });

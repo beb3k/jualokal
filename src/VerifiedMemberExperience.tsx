@@ -102,10 +102,10 @@ function VerifiedMemberExperience({
     if (initialMode === "sell" && initialSeller.sellerActivated) return "seller";
     return "member";
   });
-  const browsingLocation = useBrowsingLocation(!showInbox && activeView === "buyer");
   const [activationOpen, setActivationOpen] = useState(
     initialSellerActivationOpen && !initialSeller.sellerActivated,
   );
+  const browsingLocation = useBrowsingLocation(!activationOpen && !showInbox && activeView === "buyer");
   const [activatingSeller, setActivatingSeller] = useState(false);
   const [activationError, setActivationError] = useState<string | null>(null);
   const [signOutError, setSignOutError] = useState<string | null>(null);
@@ -120,6 +120,11 @@ function VerifiedMemberExperience({
     }
 
     const identitySuffix = publicIdentity ? ` (${publicIdentity})` : "";
+    if (activationOpen) {
+      document.title = `Seller Activation${identitySuffix} · Jualokal`;
+      return;
+    }
+
     let nextTitle = `Member${identitySuffix} · Jualokal`;
     let nextPath = "/dashboard";
 
@@ -132,10 +137,6 @@ function VerifiedMemberExperience({
     } else if (activeView === "orders") {
       nextTitle = `Orders${identitySuffix} · Jualokal`;
       nextPath = "/dashboard?mode=orders";
-    } else if (activationOpen) {
-      nextTitle = `Seller Activation${identitySuffix} · Jualokal`;
-      document.title = nextTitle;
-      return;
     }
 
     document.title = nextTitle;
@@ -150,10 +151,17 @@ function VerifiedMemberExperience({
   ).length;
 
   useEffect(() => {
-    if (showInbox) return;
+    if (showInbox) {
+      setActivationError(null);
+      setActivationOpen(false);
+      return;
+    }
     if (initialMode === "buy") setActiveView("buyer");
     else if (initialMode === "orders") setActiveView("orders");
-    else if (initialMode === "sell" && sellerActivated) setActiveView("seller");
+    else if (initialMode === "sell") {
+      if (sellerActivated) setActiveView("seller");
+      else setActivationOpen(true);
+    }
   }, [initialMode, sellerActivated, showInbox]);
 
   async function handleSignOut() {
@@ -219,7 +227,13 @@ function VerifiedMemberExperience({
     }
   }
 
+  function closeSellerActivation() {
+    setActivationError(null);
+    setActivationOpen(false);
+  }
+
   async function openOverviewView() {
+    closeSellerActivation();
     setActiveView("member");
     if (showInbox) {
       await navigate({ to: "/dashboard", search: {} });
@@ -227,6 +241,7 @@ function VerifiedMemberExperience({
   }
 
   async function openBuyerView() {
+    closeSellerActivation();
     setActiveView("buyer");
     if (showInbox) {
       await navigate({ to: "/dashboard", search: { mode: "buyer" } });
@@ -234,6 +249,7 @@ function VerifiedMemberExperience({
   }
 
   async function openOrdersView() {
+    closeSellerActivation();
     setActiveView("orders");
     if (showInbox) {
       await navigate({ to: "/dashboard", search: { mode: "orders" } });
@@ -283,7 +299,7 @@ function VerifiedMemberExperience({
 
   const activeSection: DashboardShellSection = showInbox
     ? "messages"
-    : sellerActivated && activeView === "seller"
+    : activationOpen || (sellerActivated && activeView === "seller")
       ? "seller"
       : activeView === "orders"
         ? "orders"
@@ -318,6 +334,13 @@ function VerifiedMemberExperience({
         <div className="jl-dash-workspace-host">
           <MessagesInbox backMode={activeView === "seller" ? "sell" : "buy"} embeddedInShell />
         </div>
+      ) : activationOpen ? (
+        <SellerActivationWizard
+          error={activationError}
+          onActivated={handleCompleteSellerActivation}
+          onClose={closeSellerActivation}
+          submitting={activatingSeller}
+        />
       ) : sellerActivated && activeView === "seller" ? (
         <div className="jl-dash-workspace-host">
           <SellerWorkspace
@@ -413,18 +436,6 @@ function VerifiedMemberExperience({
           verifySubmitting={verifySubmitting}
         />
       )}
-
-      {activationOpen ? (
-        <SellerActivationWizard
-          error={activationError}
-          onActivated={handleCompleteSellerActivation}
-          onClose={() => {
-            setActivationError(null);
-            setActivationOpen(false);
-          }}
-          submitting={activatingSeller}
-        />
-      ) : null}
     </DashboardShell>
   );
 }
