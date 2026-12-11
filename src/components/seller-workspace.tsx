@@ -137,11 +137,10 @@ export function SellerWorkspace({
     text: string;
   } | null>(null);
 
-  const [payoutProvider, setPayoutProvider] = useState(seller.payoutSummary?.provider ?? "");
+  const [editingPayout, setEditingPayout] = useState(false);
+  const [payoutProvider, setPayoutProvider] = useState("");
   const [payoutAccountNumber, setPayoutAccountNumber] = useState("");
-  const [payoutAccountHolder, setPayoutAccountHolder] = useState(
-    seller.payoutSummary?.accountHolderName ?? "",
-  );
+  const [payoutAccountHolder, setPayoutAccountHolder] = useState("");
   const [savingPayout, setSavingPayout] = useState(false);
   const [payoutMessage, setPayoutMessage] = useState<{
     kind: "success" | "error";
@@ -159,9 +158,11 @@ export function SellerWorkspace({
     if (!seller.homeAnchor) {
       setIsChangingAnchor(true);
     }
-    setPayoutProvider(seller.payoutSummary?.provider ?? "");
-    setPayoutAccountHolder(seller.payoutSummary?.accountHolderName ?? "");
   }, [seller]);
+
+  useEffect(() => {
+    if (activePanel !== "payout") closePayoutEditor();
+  }, [activePanel]);
 
   const [listings, setListings] = useState<SellerListingItem[]>(initialListings);
   useEffect(() => {
@@ -415,6 +416,20 @@ export function SellerWorkspace({
     });
   }
 
+  function openPayoutEditor() {
+    setPayoutProvider(seller.payoutSummary?.provider ?? "");
+    setPayoutAccountHolder(seller.payoutSummary?.accountHolderName ?? "");
+    setPayoutAccountNumber("");
+    setPayoutMessage(null);
+    setEditingPayout(true);
+  }
+
+  function closePayoutEditor() {
+    setEditingPayout(false);
+    setPayoutAccountNumber("");
+    setPayoutMessage(null);
+  }
+
   async function handleSavePayout(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setPayoutMessage(null);
@@ -432,7 +447,7 @@ export function SellerWorkspace({
         return;
       }
       onSellerChange(result.seller);
-      setPayoutAccountNumber("");
+      closePayoutEditor();
       setPayoutMessage({
         kind: "success",
         text: "Payout destination updated. Only the masked summary is displayed.",
@@ -875,75 +890,94 @@ export function SellerWorkspace({
                   </div>
                 ) : null}
 
-                <form className="seller-location-form" onSubmit={handleSavePayout}>
-                  <div className="seller-field-group">
-                    <Label htmlFor="seller-payout-provider">Bank or e-wallet</Label>
-                    <Input
-                      id="seller-payout-provider"
-                      list="seller-payout-providers"
-                      maxLength={60}
-                      minLength={2}
-                      onChange={(event) => setPayoutProvider(event.target.value)}
-                      placeholder="e.g. BCA, Mandiri, GoPay, OVO"
-                      required
-                      value={payoutProvider}
-                    />
-                    <datalist id="seller-payout-providers">
-                      {PAYOUT_PROVIDERS.map((provider) => (
-                        <option key={provider} value={provider} />
-                      ))}
-                    </datalist>
-                  </div>
+                {editingPayout ? (
+                  <form className="seller-location-form" onSubmit={handleSavePayout}>
+                    <div className="seller-field-group">
+                      <Label htmlFor="seller-payout-provider">Bank or e-wallet</Label>
+                      <Input
+                        autoFocus
+                        id="seller-payout-provider"
+                        list="seller-payout-providers"
+                        maxLength={60}
+                        minLength={2}
+                        onChange={(event) => setPayoutProvider(event.target.value)}
+                        placeholder="e.g. BCA, Mandiri, GoPay, OVO"
+                        required
+                        value={payoutProvider}
+                      />
+                      <datalist id="seller-payout-providers">
+                        {PAYOUT_PROVIDERS.map((provider) => (
+                          <option key={provider} value={provider} />
+                        ))}
+                      </datalist>
+                    </div>
 
-                  <div className="seller-field-group">
-                    <Label htmlFor="seller-payout-number">Account or e-wallet number</Label>
-                    <Input
-                      autoComplete="off"
-                      id="seller-payout-number"
-                      inputMode="numeric"
-                      maxLength={32}
-                      minLength={6}
-                      onChange={(event) => setPayoutAccountNumber(event.target.value)}
-                      placeholder="Enter new full account or e-wallet number"
-                      required
-                      value={payoutAccountNumber}
-                    />
-                  </div>
+                    <div className="seller-field-group">
+                      <Label htmlFor="seller-payout-number">Account or e-wallet number</Label>
+                      <Input
+                        autoComplete="off"
+                        id="seller-payout-number"
+                        inputMode="numeric"
+                        maxLength={32}
+                        minLength={6}
+                        onChange={(event) => setPayoutAccountNumber(event.target.value)}
+                        placeholder="Enter new full account or e-wallet number"
+                        required
+                        value={payoutAccountNumber}
+                      />
+                    </div>
 
-                  <div className="seller-field-group">
-                    <Label htmlFor="seller-payout-holder">Account holder name</Label>
-                    <Input
-                      id="seller-payout-holder"
-                      maxLength={100}
-                      minLength={2}
-                      onChange={(event) => setPayoutAccountHolder(event.target.value)}
-                      placeholder="Full name on the bank or e-wallet account"
-                      required
-                      value={payoutAccountHolder}
-                    />
-                  </div>
+                    <div className="seller-field-group">
+                      <Label htmlFor="seller-payout-holder">Account holder name</Label>
+                      <Input
+                        id="seller-payout-holder"
+                        maxLength={100}
+                        minLength={2}
+                        onChange={(event) => setPayoutAccountHolder(event.target.value)}
+                        placeholder="Full name on the bank or e-wallet account"
+                        required
+                        value={payoutAccountHolder}
+                      />
+                    </div>
 
-                  {payoutMessage ? (
-                    <p
-                      className={
-                        payoutMessage.kind === "error"
-                          ? "seller-feedback-error"
-                          : "seller-feedback-success"
-                      }
-                      role={payoutMessage.kind === "error" ? "alert" : "status"}
-                    >
-                      {payoutMessage.text}
-                    </p>
-                  ) : null}
-
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        disabled={savingPayout}
+                        onClick={closePayoutEditor}
+                        type="button"
+                        variant="outline"
+                      >
+                        Cancel
+                      </Button>
+                      <Button disabled={!hydrated || savingPayout} type="submit">
+                        {savingPayout ? "Saving payout destination…" : "Save payout destination"}
+                      </Button>
+                    </div>
+                  </form>
+                ) : (
                   <Button
-                    className="w-full"
-                    disabled={!hydrated || savingPayout}
-                    type="submit"
+                    autoFocus
+                    disabled={savingPayout}
+                    onClick={openPayoutEditor}
+                    type="button"
+                    variant="outline"
                   >
-                    {savingPayout ? "Saving payout destination…" : "Save payout destination"}
+                    {seller.payoutSummary ? "Edit payout destination" : "Add payout destination"}
                   </Button>
-                </form>
+                )}
+
+                {payoutMessage ? (
+                  <p
+                    className={
+                      payoutMessage.kind === "error"
+                        ? "seller-feedback-error"
+                        : "seller-feedback-success"
+                    }
+                    role={payoutMessage.kind === "error" ? "alert" : "status"}
+                  >
+                    {payoutMessage.text}
+                  </p>
+                ) : null}
               </div>
             </section>
           </div>

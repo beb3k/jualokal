@@ -130,6 +130,41 @@ async function signInOnPage(page: Page, email: string) {
   await expect(page).toHaveURL(/\/dashboard$/, { timeout: 15_000 });
 }
 
+test("dashboard navigation stays usable during Seller Activation from Messages", async ({
+  page,
+  request,
+}, testInfo) => {
+  const email = uniqueEmail("seller-navigation", testInfo.project.name);
+  const { memberId } = await createEmulatorUser(request, email);
+  await seedProfile(request, memberId, {});
+  await signInOnPage(page, email);
+
+  const navigation = page.getByRole("navigation", {
+    name: testInfo.project.name === "phone" ? "Mobile dashboard navigation" : "Marketplace sections",
+  });
+  await navigation.getByRole("link", { name: /Messages/ }).click();
+  await expect(page).toHaveURL(/\/dashboard\?mode=messages$/);
+  await expect(page.getByRole("main", { name: "Messages" })).toBeVisible();
+  if (testInfo.project.name === "phone") {
+    await navigation.getByRole("button", { name: "Open more menu" }).click();
+    await page.getByRole("button", { name: "Seller activation", exact: true }).click();
+  } else {
+    await navigation.getByRole("button", { name: "Seller activation", exact: true }).click();
+  }
+  const activation = page.getByRole("dialog", { name: "Seller Activation" });
+  await expect(activation).toBeVisible();
+  if (testInfo.project.name === "phone") {
+    await navigation.getByRole("button", { name: "Open more menu" }).click();
+    const drawer = page.getByRole("dialog", { name: "More marketplace actions" });
+    await drawer.getByRole("button", { name: "Seller activation", exact: true }).click({ timeout: 5_000 });
+    await expect(drawer).toHaveCount(0);
+    await expect(activation).toBeVisible();
+  }
+  await navigation.getByRole("link", { name: /Messages/ }).click({ timeout: 5_000 });
+  await expect(page).toHaveURL(/\/dashboard\?mode=messages$/);
+  await expect(activation).toHaveCount(0);
+});
+
 test("Basic Member completes Seller Activation with private Home Anchor and payout destination, and state persists across reloads", async ({
   page,
   request,
@@ -158,12 +193,18 @@ test("Basic Member completes Seller Activation with private Home Anchor and payo
   const dialog = page.getByRole("dialog", { name: "Seller Activation" });
   await expect(dialog).toBeVisible();
 
-  // Verify full-viewport wizard shell and large map surface.
+  // Verify the wizard uses the dashboard content area alongside the navigation.
   const viewport = page.viewportSize()!;
   const dialogBox = await dialog.boundingBox();
   expect(dialogBox).not.toBeNull();
-  expect(Math.abs(dialogBox!.width - viewport.width)).toBeLessThanOrEqual(2);
-  expect(Math.abs(dialogBox!.height - viewport.height)).toBeLessThanOrEqual(2);
+  if (testInfo.project.name === "phone") {
+    const nav = await page.getByRole("navigation", { name: "Mobile dashboard navigation" }).boundingBox();
+    expect(dialogBox!.y + dialogBox!.height).toBeLessThanOrEqual(nav!.y);
+  } else {
+    const rail = await page.getByRole("complementary", { name: "Primary dashboard navigation" }).boundingBox();
+    expect(dialogBox!.x).toBeGreaterThanOrEqual(rail!.x + rail!.width);
+  }
+  expect(dialogBox!.height).toBeGreaterThan(viewport.height * 0.7);
 
   // Keep buyer-only membership exits without activating.
   await dialog.getByRole("button", { name: "Keep buyer-only membership" }).click();
@@ -179,9 +220,8 @@ test("Basic Member completes Seller Activation with private Home Anchor and payo
 
   const mapStageBox = await dialog.locator(".seller-map-stage").boundingBox();
   expect(mapStageBox).not.toBeNull();
-  // Map extends full viewport width and full height below the slim wizard header on both desktop and phone.
-  expect(Math.abs(mapStageBox!.width - viewport.width)).toBeLessThanOrEqual(2);
-  expect(mapStageBox!.height).toBeGreaterThanOrEqual(viewport.height - 80);
+  expect(Math.abs(mapStageBox!.width - dialogBox!.width)).toBeLessThanOrEqual(2);
+  expect(mapStageBox!.height).toBeGreaterThanOrEqual(dialogBox!.height - 80);
 
   // Private Home Anchor overlay wrapper passes pointer events through to the map.
   const overlayPointerEvents = await dialog
@@ -496,14 +536,28 @@ test("active paid order blocks Home Anchor updates while allowing payout updates
   // 2. While active paid order is STILL open, payout destination update succeeds immediately.
   await page.getByRole("button", { name: "Payout Destination" }).click();
   const payoutSection = page.getByRole("region", { name: "Payout Destination" });
+  const editPayout = payoutSection.getByRole("button", { name: "Edit payout destination" });
+  const accountNumber = payoutSection.getByLabel("Account or e-wallet number");
+  await expect(payoutSection).toContainText("••••");
+  await expect(accountNumber).toHaveCount(0);
+  await editPayout.click();
+  await expect(accountNumber).toHaveValue("");
+  await accountNumber.fill("1111111111");
+  await payoutSection.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(accountNumber).toHaveCount(0);
+  await expect(editPayout).toBeFocused();
+
+  await editPayout.click();
+  await expect(accountNumber).toHaveValue("");
   await payoutSection.getByLabel("Bank or e-wallet").fill("GoPay");
-  await payoutSection.getByLabel("Account or e-wallet number").fill("081234569876");
+  await accountNumber.fill("081234569876");
   await payoutSection.getByLabel("Account holder name").fill("Rani W");
   await payoutSection.getByRole("button", { name: "Save payout destination" }).click();
 
   await expect(payoutSection).toContainText("Payout destination updated");
   await expect(payoutSection).toContainText("GoPay · •••• 9876 · Rani W");
-  await expect(payoutSection.getByLabel("Account or e-wallet number")).toHaveValue("");
+  await expect(accountNumber).toHaveCount(0);
+  await expect(editPayout).toBeVisible();
   await expect(page.locator("body")).not.toContainText("081234569876");
 
   // 3. Complete the order -> Home Anchor update now succeeds.

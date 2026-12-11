@@ -8544,6 +8544,20 @@ textarea:focus-visible,
   justify-items: start;
 }
 
+.seller-photo-actions--listing {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.seller-photo-actions--listing > span {
+  flex-basis: 100%;
+}
+
+.seller-photo-actions--listing > button {
+  inline-size: 44px;
+  block-size: 44px;
+}
+
 .seller-photo-remove {
   border: 0;
   padding: 0;
@@ -13020,6 +13034,22 @@ textarea:focus-visible,
   font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
   opacity: 1;
   transition: opacity 180ms var(--jl-wiz-ease);
+}
+
+.jl-dash-shell:has(.seller-wizard-backdrop--embedded) {
+  block-size: 100dvh;
+}
+
+.jl-dash-shell:has(.seller-wizard-backdrop--embedded) .jl-dash-content {
+  min-block-size: 0;
+}
+
+.seller-wizard-backdrop--embedded {
+  position: static;
+  z-index: 0;
+  flex: 1 1 0;
+  min-block-size: 0;
+  block-size: auto;
 }
 
 @starting-style {
