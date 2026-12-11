@@ -1,7 +1,7 @@
 /**
  * Canvas engine for "The First Photo" scroll comic.
  *
- * Every frame is a pure function of comic progress (0..8): one unit per scene
+ * Every frame is a pure function of comic progress (0..COMIC_LAST): one unit per scene
  * handoff. Scenes rest on whole numbers, so a scrubber or a scene link can land
  * on a readable frame and reverse through the same pictures.
  */
@@ -15,6 +15,9 @@ export type ComicLayout = {
   wide: Rect;
   tall: Rect;
   card: Rect;
+  /** Side-by-side pair: a painted phone panel (pairL) and its app screen (pairR). */
+  pairL: Rect;
+  pairR: Rect;
 };
 
 export const COMIC_SCENES = [
@@ -23,6 +26,18 @@ export const COMIC_SCENES = [
     label: "Window",
     still: "01-window",
     description: "A sparrow lifts off from a blue cup as the girl frames it with her hands.",
+  },
+  {
+    id: "wish",
+    label: "The wish",
+    still: "01b-wish",
+    description: "The branch is empty. She rests her chin on her arms and wishes she had a camera.",
+  },
+  {
+    id: "browsing",
+    label: "Browsing",
+    still: "01c-browsing",
+    description: "She opens Jualokal on her phone and searches nearby small electronics. No nearby listings yet.",
   },
   {
     id: "drawer",
@@ -37,10 +52,16 @@ export const COMIC_SCENES = [
     description: "The seller photographs the back of his camera and publishes it for Rp 950.000.",
   },
   {
+    id: "my-listings",
+    label: "My Listings",
+    still: "03b-my-listings",
+    description: "His My Listings screen shows the camera as active. Only he sees his private home anchor.",
+  },
+  {
     id: "nearby",
     label: "Nearby",
     still: "04-nearby-listing",
-    description: "The camera reaches a nearby buyer. She sees a distance band of 1–3 km. His home stays private.",
+    description: "Back on her phone, the camera appears nearby. She sees a distance band of 1–3 km. His home stays private.",
   },
   {
     id: "payment-held",
@@ -80,6 +101,11 @@ const BASE = "/comic/";
 const URLS = {
   ground: "motion/window-ground.webp",
   bird: "motion/sparrow.webp",
+  wish: "panels/01b-wish.webp",
+  browse: "motion/buyer-phone.webp",
+  discEmpty: "motion/discovery-empty.webp",
+  discCamera: "motion/discovery-camera.webp",
+  listings: "motion/my-listings.webp",
   drawer: "panels/02-drawer.webp",
   phone: "motion/seller-phone.webp",
   product: "motion/listing-camera.webp",
@@ -90,10 +116,20 @@ const URLS = {
 } as const;
 type ImageKey = keyof typeof URLS;
 
+/** A box in image fractions; `rot` turns it clockwise (degrees) about its center. */
+type Frac = { x: number; y: number; w: number; h: number; rot?: number };
 /** Where the phone's screen sits in seller-phone.webp, in image fractions. */
-const PHONE_SCREEN = { x: 0.335, y: 0.4, w: 0.333, h: 0.115 };
+const PHONE_SCREEN: Frac = { x: 0.335, y: 0.4, w: 0.333, h: 0.115 };
+/** Where the phone's screen sits in buyer-phone.webp: she holds it tilted. */
+const BROWSE_SCREEN: Frac = { x: 0.4995, y: 0.4475, w: 0.135, h: 0.177, rot: 10.5 };
+/** The listing thumbnail inside my-listings.webp, in image fractions. */
+const LISTING_THUMB: Frac = { x: 0.045, y: 0.527, w: 0.165, h: 0.08 };
+/** App screens are 9:16 phone screens. */
+const SCREEN_ASPECT = 9 / 16;
+/** Crop focus of the wish panel at rest. */
+const WISH_FOCUS = { fx: 0.7, fy: 0.45 };
 /** Scenes that use a phone-shaped still in reduced motion. */
-const PHONE_STILLS = new Set([2, 3, 4, 6, 7]);
+const PHONE_STILLS = new Set([2, 4, 5, 6, 7, 9, 10]);
 
 const INK = "#1d382e";
 const CREAM = "#f9f4e4";
@@ -142,6 +178,8 @@ export function createComicEngine(canvas: HTMLCanvasElement, onAsset: () => void
   let wide = rect(0, 0, 1, 1);
   let tall = rect(0, 0, 1, 1);
   let card = rect(0, 0, 1, 1);
+  let pairL = rect(0, 0, 1, 1);
+  let pairR = rect(0, 0, 1, 1);
   let introStart: number | null = null;
   let disposed = false;
 
@@ -184,7 +222,22 @@ export function createComicEngine(canvas: HTMLCanvasElement, onAsset: () => void
     wide = contain(narrow ? 0.88 : 1.63, maxW, maxH);
     tall = contain(narrow ? 0.79 : 0.84, maxW * 0.99, maxH);
     card = contain(narrow ? 0.71 : 1.58, maxW, maxH);
-    return { W, H, narrow, wide, tall, card };
+    if (narrow) {
+      // The app screen fills the frame; the painted phone is a small inset at its top right.
+      pairR = contain(SCREEN_ASPECT, maxW, maxH);
+      const w = Math.min(W * 0.36, pairR.w * 0.42);
+      pairL = rect(Math.min(W - w - 6, pairR.x + pairR.w - w * 0.82), pairR.y + pairR.h * 0.085, w, w / 0.75);
+    } else {
+      const gap = W * 0.035;
+      let h = maxH * 0.98;
+      const total = (hh: number) => hh * 0.75 + hh * SCREEN_ASPECT + gap;
+      if (total(h) > maxW) h = (maxW - gap) / (0.75 + SCREEN_ASPECT);
+      const x0 = (W - total(h)) / 2;
+      const y0 = (H - h) / 2;
+      pairL = rect(x0, y0, h * 0.75, h);
+      pairR = rect(x0 + h * 0.75 + gap, y0, h * SCREEN_ASPECT, h);
+    }
+    return { W, H, narrow, wide, tall, card, pairL, pairR };
   }
 
   function text(str: string, x: number, y: number, size: number, face = SERIF, color = INK, weight = "normal") {
@@ -353,7 +406,86 @@ export function createComicEngine(canvas: HTMLCanvasElement, onAsset: () => void
     }
     const enter = phase(t, 0.28, 0.53);
     if (enter > 0) {
-      const b = blend(launch(inset(wide, "right"), "right", enter), tall, grow);
+      // The wish panel opens on the thought cloud, then settles into the full panel.
+      const b = blend(launch(inset(wide, "right"), "right", enter), wide, grow);
+      plate("wish", b, {
+        zoom: mix(2.3, 1, grow),
+        fx: mix(0.79, WISH_FOCUS.fx, grow),
+        fy: mix(0.22, WISH_FOCUS.fy, grow),
+        angle: mix(5 + 10 * (1 - enter), 0, grow),
+      });
+    }
+  }
+
+  /** Painted phone panel with an app screen drawn over its painted screen. */
+  function phonePlate(key: ImageKey, screenFrac: Frac, r: Rect, opts: PlateOptions & { screen?: ImageKey } = {}) {
+    const overlay = opts.screen ? images[opts.screen] : null;
+    plate(key, r, {
+      ...opts,
+      hook: (x, y, dw, dh) => {
+        if (!overlay?.naturalWidth) return;
+        const sw = dw * screenFrac.w;
+        const sh = dh * screenFrac.h;
+        // Cover-fit the screen image into the painted screen, turned to match it.
+        const k = Math.max(sw / overlay.naturalWidth, sh / overlay.naturalHeight);
+        const cw = sw / k;
+        const ch = sh / k;
+        ctx.save();
+        ctx.translate(x + dw * (screenFrac.x + screenFrac.w / 2), y + dh * (screenFrac.y + screenFrac.h / 2));
+        ctx.rotate(((screenFrac.rot || 0) * Math.PI) / 180);
+        ctx.beginPath();
+        ctx.roundRect(-sw / 2, -sh / 2, sw, sh, sw * 0.09);
+        ctx.clip();
+        ctx.drawImage(overlay, (overlay.naturalWidth - cw) / 2, 0, cw, ch, -sw / 2, -sh / 2, sw, sh);
+        ctx.restore();
+      },
+    });
+  }
+
+  /** An app screen as a flat sheet. */
+  function screenPlate(key: ImageKey, r: Rect, opts: PlateOptions = {}) {
+    plate(key, r, { fx: 0.5, fy: 0.5, edge: 2.4, ...opts });
+  }
+
+  function wishToPhone(t: number) {
+    const leave = phase(t, 0.42, 0.9);
+    plate("wish", retreat(wide, leave), {
+      zoom: 1 + 0.1 * phase(t, 0, 0.42),
+      fx: WISH_FOCUS.fx,
+      fy: WISH_FOCUS.fy,
+      pitch: leave,
+    });
+    const enter = phase(t, 0.12, 0.44);
+    const settle = phase(t, 0.44, 0.74);
+    const split = phase(t, 0.7, 0.98);
+    if (enter <= 0) return;
+    const big = narrow ? tall : pairL;
+    const arrive = blend(launch(inset(wide, "right"), "right", enter), big, settle);
+    const phoneRect = blend(arrive, pairL, split);
+    // Arrive close on her hands and phone, then pull back to the whole panel.
+    const phoneOpts = { zoom: mix(1.8, 1, settle), fx: mix(0.57, 0.5, settle), fy: mix(0.55, 0.5, settle), angle: 6 * (1 - settle) };
+    plate("browse", phoneRect, phoneOpts);
+    if (split > 0) {
+      const start = phoneScreen("browse", BROWSE_SCREEN, phoneRect, 1, 0.5, 0.5);
+      screenPlate("discEmpty", blend(start, pairR, split), {
+        edge: 2.4 * split + 0.1,
+        angle: (BROWSE_SCREEN.rot || 0) * (1 - split),
+      });
+      // On a phone the painted phone becomes a small inset that sits above the screen.
+      if (narrow && split > 0.8) plate("browse", phoneRect, phoneOpts);
+    }
+  }
+
+  function bridge(t: number) {
+    const dive = phase(t, 0.04, 0.5);
+    const leave = phase(t, 0.42, 0.88);
+    // Push into her map, toward the edge of the radius, before the view crosses town.
+    screenPlate("discEmpty", retreat(pairR, leave, 0.5), { zoom: 1 + 1.4 * dive, fx: 0.72, fy: 0.3, pitch: leave });
+    plate("browse", retreat(pairL, dive), { pitch: dive });
+    const enter = phase(t, 0.34, 0.6);
+    const grow = phase(t, 0.55, 0.96);
+    if (enter > 0) {
+      const b = blend(launch(inset(tall, "right"), "right", enter), tall, grow);
       plate("drawer", b, { zoom: mix(2.45, 1, grow), fx: 0.58, fy: mix(0.66, 0.5, grow), angle: mix(5 + 10 * (1 - enter), 0, grow) });
     }
   }
@@ -487,40 +619,58 @@ export function createComicEngine(canvas: HTMLCanvasElement, onAsset: () => void
     });
   }
 
-  /** The phone screen inside a phone plate, in canvas coordinates. */
-  function phoneScreen(r: Rect, zoom: number, fx: number, fy: number) {
-    const f = fit("phone", r.w, r.h, zoom, fx, fy);
-    if (!f) return sub(r, 0.33, 0.4, 0.34, 0.12);
-    return rect(
-      r.x + f.x + f.dw * PHONE_SCREEN.x,
-      r.y + f.y + f.dh * PHONE_SCREEN.y,
-      f.dw * PHONE_SCREEN.w,
-      f.dh * PHONE_SCREEN.h,
-    );
+  /** A painted phone's screen inside its plate, in canvas coordinates. */
+  function phoneScreen(key: ImageKey, frac: Frac, r: Rect, zoom: number, fx: number, fy: number) {
+    const f = fit(key, r.w, r.h, zoom, fx, fy);
+    if (!f) return sub(r, frac.x, frac.y, frac.w, frac.h);
+    return rect(r.x + f.x + f.dw * frac.x, r.y + f.y + f.dh * frac.y, f.dw * frac.w, f.dh * frac.h);
   }
 
-  function productMatch(t: number) {
+  /** He publishes: the listing photo leaves his phone and lands in his My Listings row. */
+  function listingPage(t: number) {
     const enter = phase(t, 0.08, 0.36);
-    const grow = phase(t, 0.4, 0.9);
-    const zoom = 1 + 0.22 * enter;
-    const phoneRect = retreat(tall, phase(t, 0.52, 0.92));
-    plate("phone", phoneRect, { zoom, fx: 0.5, fy: 0.46, pitch: grow });
+    const move = phase(t, 0.4, 0.86);
+    const rise = phase(t, 0.4, 0.9);
+    const fly = phase(t, 0.5, 0.9);
+    const zoom = 1 + 0.22 * enter * (1 - move);
+    const phoneRect = blend(tall, pairL, move);
+    const sheet = shift(pairR, 0, (H - pairR.y + 12) * (1 - rise));
+    if (rise > 0) screenPlate("listings", sheet, { angle: 2 * (1 - rise) });
+    plate("phone", phoneRect, { zoom, fx: 0.5, fy: 0.46 });
     publishSlip(tall, 1, -W * phase(t, 0.02, 0.3));
-    const landingArt = cardLayout(card.w, card.h).art;
-    const target = shift(landingArt, card.x, card.y);
-    if (grow > 0) cardPage(shift(card, 0, (H + card.h) * (1 - grow)), false, 0, 0, { skipArt: true, angle: 2 * (1 - grow) });
     if (enter > 0) {
-      const start = phoneScreen(tall, zoom, 0.5, 0.46);
-      const box = blend(start, target, grow);
-      const b = blend(sub(start, 0.5, 0.5, 0.02, 0.02), box, enter);
-      plate("product", b, { zoom: mix(1.15, 1, grow), angle: mix(-6, 0, grow), edge: 2 * (1 - grow) + 0.1 });
+      const start = phoneScreen("phone", PHONE_SCREEN, phoneRect, zoom, 0.5, 0.46);
+      const popped = blend(sub(start, 0.5, 0.5, 0.02, 0.02), start, enter);
+      const b = blend(popped, sub(sheet, LISTING_THUMB.x, LISTING_THUMB.y, LISTING_THUMB.w, LISTING_THUMB.h), fly);
+      ctx.save();
+      ctx.globalAlpha = 1 - phase(t, 0.88, 0.97);
+      plate("product", b, { zoom: mix(1.15, 1, fly), angle: mix(-6, 0, fly), edge: 2 * (1 - fly) + 0.1 });
+      ctx.restore();
+    }
+  }
+
+  /** Back across the neighborhood: his pair leaves, her pair returns with the camera listed. */
+  function backToHer(t: number) {
+    const out = phase(t, 0.08, 0.55);
+    const enter = phase(t, 0.35, 0.94);
+    if (out < 1) {
+      const dx = -(pairR.x + pairR.w + 16) * out;
+      screenPlate("listings", shift(pairR, dx, -H * 0.04 * out), { angle: -4 * out });
+      plate("phone", shift(pairL, dx, 0), { fx: 0.5, fy: 0.46, angle: -4 * out });
+    }
+    if (enter > 0) {
+      const ex = (W - pairL.x + 16) * (1 - enter);
+      screenPlate("discCamera", shift(pairR, ex, H * 0.04 * (1 - enter)), { angle: 4 * (1 - enter) });
+      phonePlate("browse", BROWSE_SCREEN, shift(pairL, ex, 0), { screen: "discCamera", angle: 4 * (1 - enter) });
     }
   }
 
   function checkout(t: number) {
     const turn = phase(t, 0.32, 0.91);
-    const outgoing = shift(card, -(card.x + card.w + 8) * turn, -H * 0.08 * turn);
-    cardPage(outgoing, false, 0, 0, { angle: -turn * 9, pitch: turn, press: Math.sin(Math.PI * phase(t, 0.04, 0.35)) });
+    const press = Math.sin(Math.PI * phase(t, 0.04, 0.3));
+    const outgoing = shift(pairR, -(pairR.x + pairR.w + 8) * turn, -H * 0.08 * turn);
+    screenPlate("discCamera", outgoing, { angle: -turn * 9, pitch: turn, zoom: 1 + 0.015 * press });
+    phonePlate("browse", BROWSE_SCREEN, retreat(pairL, turn), { screen: "discCamera", pitch: turn });
     if (turn > 0) cardPage(shift(card, (W - card.x + 12) * (1 - turn), H * 0.12 * (1 - turn)), true, 0, 0, { angle: 5 * (1 - turn), pitch: 1 - turn });
   }
 
@@ -587,7 +737,19 @@ export function createComicEngine(canvas: HTMLCanvasElement, onAsset: () => void
 
   const endPhoto = () => contain(narrow ? 1.02 : 1.5, W * 0.87, H * 0.83);
 
-  const paints = [opening, sellerPage, productMatch, checkout, meetup, inspection, confirmations, shutter];
+  const paints = [
+    opening,
+    wishToPhone,
+    bridge,
+    sellerPage,
+    listingPage,
+    backToHer,
+    checkout,
+    meetup,
+    inspection,
+    confirmations,
+    shutter,
+  ];
 
   function draw(progress: number, now: number, reduced: boolean) {
     const p = clamp(progress, 0, COMIC_LAST);

@@ -199,7 +199,8 @@
 
 .comic-track {
   position: relative;
-  height: calc(100svh + 8 * 125svh);
+  /* One 125svh stretch of scrolling per scene handoff (set from COMIC_LAST). */
+  height: calc(100svh + var(--comic-handoffs, 11) * 125svh);
 }
 
 .comic-stage {

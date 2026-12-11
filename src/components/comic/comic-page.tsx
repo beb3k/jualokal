@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 
 import { JualokalLogo } from "@/components/jualokal-logo";
 import { COMIC_LAST, COMIC_SCENES, createComicEngine, type ComicLayout, type Rect } from "./comic-engine";
@@ -105,7 +105,7 @@ export function ComicPage() {
     function anchorRect(anchor: string): Rect {
       if (!layout) return { x: 0, y: 0, w: 1, h: 1 };
       if (anchor === "screen") return { x: 0, y: 0, w: layout.W, h: layout.H };
-      return layout[anchor as "wide" | "tall" | "card"];
+      return layout[anchor as "wide" | "tall" | "card" | "pairL" | "pairR"];
     }
 
     function placeLines(p: number, still: boolean) {
@@ -287,7 +287,12 @@ export function ComicPage() {
       </nav>
 
       <main>
-        <section aria-label="The First Photo, a scrolling comic" className="comic-track" ref={trackRef}>
+        <section
+          aria-label="The First Photo, a scrolling comic"
+          className="comic-track"
+          ref={trackRef}
+          style={{ "--comic-handoffs": COMIC_LAST } as CSSProperties}
+        >
           <div className="comic-stage">
             <canvas aria-hidden="true" ref={canvasRef} />
             <div aria-hidden="true" className="comic-lines" ref={linesRef}>
