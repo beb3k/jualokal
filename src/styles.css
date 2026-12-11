@@ -18943,3 +18943,307 @@ body:not(:has(.public-shell)) {
   }
   .jl-rail-btn:active:not(:disabled) { transform: scale(.98); }
 }
+
+/* ==========================================================================
+   Responsive workspace top bars and map attribution (phones and tablets)
+   ========================================================================== */
+
+/* Buyer Discovery, phones and narrow screens: two aligned rows.
+   Row 1: workspace badge + My Listings. Row 2: Map/List toggle + category filter. */
+@media (max-width: 767px) {
+  .jl-dash-workspace-host .buyer-ws-header.seller-ws-header--embedded {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      "badge action"
+      "toggle filter";
+    align-items: center;
+    gap: 10px;
+    padding: 12px 16px;
+  }
+
+  .buyer-ws-header.seller-ws-header--embedded .seller-ws-header-start {
+    display: contents;
+  }
+
+  .buyer-ws-header.seller-ws-header--embedded .seller-ws-badge {
+    grid-area: badge;
+    justify-self: start;
+  }
+
+  .buyer-ws-header.seller-ws-header--embedded .buyer-view-toggle {
+    grid-area: toggle;
+  }
+
+  .buyer-ws-header.seller-ws-header--embedded .buyer-category-filter {
+    grid-area: filter;
+    display: flex;
+    min-width: 0;
+  }
+
+  .buyer-ws-header.seller-ws-header--embedded .buyer-category-select {
+    width: 100%;
+    min-width: 0;
+    text-overflow: ellipsis;
+  }
+
+  .buyer-ws-header.seller-ws-header--embedded .seller-ws-header-end {
+    grid-area: action;
+    justify-self: end;
+    margin: 0;
+  }
+}
+
+/* Buyer Discovery, tablets: one row with the same height and spacing for every control. */
+@media (min-width: 768px) and (max-width: 1024px) {
+  .jl-dash-workspace-host .buyer-ws-header.seller-ws-header--embedded {
+    flex-wrap: nowrap;
+    gap: 12px;
+    padding: 12px 24px;
+  }
+
+  .buyer-ws-header.seller-ws-header--embedded .seller-ws-header-start {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    min-width: 0;
+    gap: 12px;
+  }
+
+  .buyer-ws-header.seller-ws-header--embedded .buyer-category-filter {
+    flex: 0 1 220px;
+    min-width: 140px;
+  }
+
+  .buyer-ws-header.seller-ws-header--embedded .buyer-category-select {
+    width: 100%;
+    text-overflow: ellipsis;
+  }
+
+  .buyer-ws-header.seller-ws-header--embedded .seller-ws-header-end {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+}
+
+/* Buyer Discovery, phones and tablets: toggle, filter and My Listings share one height. */
+@media (max-width: 1024px) {
+  .buyer-ws-header.seller-ws-header--embedded .buyer-view-toggle-btn {
+    min-height: 32px;
+  }
+
+  .buyer-ws-header.seller-ws-header--embedded .buyer-category-select {
+    height: 40px;
+  }
+
+  .buyer-ws-header.seller-ws-header--embedded .seller-ws-header-end .button {
+    min-height: 40px;
+    height: 40px;
+    white-space: nowrap;
+  }
+}
+
+/* Seller Workspace, phones and narrow screens: two aligned rows with 44px tap targets.
+   Row 1: workspace badge + My Listings. Row 2: Home Anchor + Payout Destination. */
+@media (max-width: 767px) {
+  .jl-dash-workspace-host .seller-ws-header--woodbu.seller-ws-header--embedded {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto auto;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 16px;
+  }
+
+  .seller-ws-header--woodbu.seller-ws-header--embedded .seller-ws-header-start {
+    display: contents;
+  }
+
+  .seller-ws-header--woodbu.seller-ws-header--embedded .seller-ws-badge {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
+  }
+
+  .jl-dash-workspace-host .seller-ws-header--woodbu.seller-ws-header--embedded .seller-woodbu-nav {
+    grid-column: 1 / -1;
+    grid-row: 1 / span 2;
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-template-rows: subgrid;
+    align-items: center;
+    gap: 10px;
+    pointer-events: none;
+  }
+
+  .jl-dash-workspace-host .seller-ws-header--woodbu.seller-ws-header--embedded
+    :is(.seller-woodbu-nav-link, .seller-woodbu-pill-btn) {
+    pointer-events: auto;
+    min-height: 44px;
+  }
+
+  .jl-dash-workspace-host .seller-ws-header--woodbu.seller-ws-header--embedded .seller-woodbu-nav-link {
+    grid-row: 2;
+    justify-content: center;
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid var(--board-line, rgba(23, 60, 43, 0.24));
+    font-size: 0.84rem;
+    line-height: 1.15;
+    text-align: center;
+  }
+
+  .jl-dash-workspace-host .seller-ws-header--woodbu.seller-ws-header--embedded
+    .seller-woodbu-nav-link:not(.is-active) {
+    background: var(--board-paper, #fffef5);
+  }
+
+  .jl-dash-workspace-host .seller-ws-header--woodbu.seller-ws-header--embedded
+    .seller-woodbu-nav-link.is-active {
+    border-color: var(--board-ink, #173c2b);
+  }
+
+  .seller-ws-header--woodbu.seller-ws-header--embedded .seller-woodbu-nav-link:nth-child(1) {
+    grid-column: 1;
+  }
+
+  .seller-ws-header--woodbu.seller-ws-header--embedded .seller-woodbu-nav-link:nth-child(2) {
+    grid-column: 2;
+  }
+
+  .jl-dash-workspace-host .seller-ws-header--woodbu.seller-ws-header--embedded .seller-woodbu-pill-btn {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  /* The member name is already shown in the shell (avatar), so the row keeps room for the controls. */
+  .seller-ws-header--woodbu.seller-ws-header--embedded .seller-ws-header-end {
+    display: none;
+  }
+}
+
+/* Map attribution, phones and tablets: its own line above the detail-level pill,
+   kept to the left of the zoom and recenter column, so no control covers it. */
+@media (max-width: 1024px) {
+  .jl-map-root .maplibregl-ctrl-bottom-right {
+    left: 14px;
+    right: 62px;
+    bottom: 58px;
+    display: flex;
+    justify-content: flex-start;
+  }
+
+  .jl-map-root .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib {
+    float: none;
+    max-width: 100%;
+    margin: 0;
+    line-height: 1.35;
+    white-space: normal;
+    text-align: left;
+  }
+
+  .jl-map-root:not(:has(.jl-map-granularity)) .maplibregl-ctrl-bottom-right {
+    bottom: 14px;
+  }
+
+  .jl-slippy-attribution {
+    left: 14px;
+    right: auto;
+    bottom: 58px;
+    max-width: calc(100% - 76px);
+    line-height: 1.35;
+  }
+
+  .jl-map-root:not(:has(.jl-map-granularity)) .jl-slippy-attribution {
+    bottom: 14px;
+  }
+
+  .jl-map-hint-top {
+    bottom: 90px;
+  }
+}
+
+@media (max-width: 620px) {
+  .jl-map-root .maplibregl-ctrl-bottom-right {
+    left: 10px;
+    right: 56px;
+    bottom: 49px;
+  }
+
+  .jl-map-root:not(:has(.jl-map-granularity)) .maplibregl-ctrl-bottom-right {
+    bottom: 10px;
+  }
+
+  .jl-slippy-attribution {
+    left: 10px;
+    bottom: 49px;
+    max-width: calc(100% - 66px);
+  }
+
+  .jl-map-root:not(:has(.jl-map-granularity)) .jl-slippy-attribution {
+    bottom: 10px;
+  }
+
+  .jl-map-hint-top {
+    bottom: 88px;
+  }
+}
+
+/* With the buyer listing panel open on a tablet, keep the attribution left of the moved zoom column. */
+@media (min-width: 640px) and (max-width: 1024px) {
+  .buyer-discovery-map-stage--detail-open .jl-map-root .maplibregl-ctrl-bottom-right {
+    right: calc(min(var(--jl-detail-panel-width, 430px), calc(100% - 28px)) + 74px);
+  }
+
+  .buyer-discovery-map-stage--detail-open .jl-map-root .maplibregl-ctrl-attrib {
+    white-space: normal;
+  }
+
+  .buyer-discovery-map-stage--detail-open .jl-slippy-attribution {
+    right: auto;
+    max-width: calc(100% - min(var(--jl-detail-panel-width, 430px), calc(100% - 28px)) - 88px);
+    white-space: normal;
+  }
+}
+
+/* Small phones (<= 360px): tighter badge and control padding so each row still fits. */
+@media (max-width: 360px) {
+  .seller-ws-header--embedded:is(.buyer-ws-header, .seller-ws-header--woodbu) .seller-ws-badge {
+    padding: 4px 7px;
+    font-size: 0.68rem;
+  }
+
+  .jl-dash-workspace-host .seller-ws-header--woodbu.seller-ws-header--embedded .seller-woodbu-pill-btn {
+    gap: 6px;
+    padding-left: 10px;
+  }
+
+  .buyer-ws-header.seller-ws-header--embedded .seller-ws-header-end .button {
+    padding-inline: 12px;
+  }
+
+  .buyer-ws-header.seller-ws-header--embedded .buyer-view-toggle-btn {
+    min-width: 58px;
+    padding: 0 8px;
+  }
+
+  .buyer-ws-header.seller-ws-header--embedded .buyer-category-select {
+    padding: 0 8px 0 10px;
+  }
+}
+
+/* Seller activation full map (<= 768px) moves its controls to the top: keep the attribution under them. */
+@media (max-width: 768px) {
+  .seller-wizard-step1-fullmap .jl-map-root .maplibregl-ctrl-bottom-right {
+    top: 152px;
+    bottom: auto;
+    left: 10px;
+    right: 56px;
+  }
+
+  .seller-wizard-step1-fullmap .jl-slippy-attribution {
+    top: 152px;
+    bottom: auto;
+    left: 10px;
+  }
+}
