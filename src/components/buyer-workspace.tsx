@@ -753,7 +753,13 @@ export function BuyerWorkspace({
 
   return (
     <div className="seller-workspace-shell buyer-workspace-shell">
-      <header className={embeddedInShell ? "seller-ws-header seller-ws-header--embedded" : "seller-ws-header"}>
+      <header
+        className={
+          embeddedInShell
+            ? "seller-ws-header seller-ws-header--embedded buyer-ws-header"
+            : "seller-ws-header buyer-ws-header"
+        }
+      >
         <div className="seller-ws-header-start">
           {embeddedInShell ? (
             <span className="seller-ws-badge">Nearby Discovery</span>
