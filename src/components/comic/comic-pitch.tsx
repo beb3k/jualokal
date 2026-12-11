@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 /**
  * The pitch that follows the comic. The camera's red wrist strap leaves the
@@ -7,8 +7,10 @@ import { useEffect, useRef, type CSSProperties } from "react";
 
 /** Video ads, shown once they have a YouTube ID. Paste the ID from the video URL. */
 export const COMIC_ADS: { title: string; youtubeId: string; vertical?: boolean }[] = [
-  { title: "Jualokal: near you", youtubeId: "" },
-  { title: "Laras × Jualokal: Nearby, no hassle", youtubeId: "", vertical: true },
+  { title: "The lamp", youtubeId: "wJl6gM5oT9g" },
+  { title: "Teaser 3", youtubeId: "zMjw9--g1Xg" },
+  { title: "Teaser 2", youtubeId: "2orMTxhfRQ8" },
+  { title: "Teaser 1", youtubeId: "LfFzwh316Lo" },
 ];
 const LIVE_ADS = COMIC_ADS.filter((ad) => ad.youtubeId.trim() !== "");
 
@@ -89,6 +91,38 @@ function PopWord({ text }: { text: string }) {
   );
 }
 
+/**
+ * A poster with a play button. The YouTube player loads only after a click,
+ * so the pitch does not load four players while the reader scrolls.
+ */
+function AdVideo({ ad }: { ad: (typeof COMIC_ADS)[number] }) {
+  const [playing, setPlaying] = useState(false);
+  const id = encodeURIComponent(ad.youtubeId);
+  return (
+    <figure className={`comic-ad comic-enter${ad.vertical ? " comic-ad-vertical" : ""}`}>
+      <div className="comic-ad-frame">
+        {playing ? (
+          <iframe
+            allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+            allowFullScreen
+            referrerPolicy="strict-origin-when-cross-origin"
+            src={`https://www.youtube-nocookie.com/embed/${id}?rel=0&autoplay=1`}
+            title={ad.title}
+          />
+        ) : (
+          <button aria-label={`Play ${ad.title}`} className="comic-ad-poster" onClick={() => setPlaying(true)} type="button">
+            <img alt="" decoding="async" loading="lazy" src={`https://i.ytimg.com/vi/${id}/hqdefault.jpg`} />
+            <span aria-hidden="true" className="comic-ad-play">
+              ▶
+            </span>
+          </button>
+        )}
+      </div>
+      <figcaption>{ad.title}</figcaption>
+    </figure>
+  );
+}
+
 function StrapTab({ x, y, r }: { x: string; y: string; r: number }) {
   return <i aria-hidden="true" className="comic-strap-tab" style={{ left: x, top: y, "--r": `${r}deg` } as CSSProperties} />;
 }
@@ -108,20 +142,26 @@ function OneLiner({ as: Tag = "h2" }: { as?: "h2" | "p" }) {
 export function ComicPitch({ register }: { register: (id: PitchStopId, el: HTMLElement | null) => void }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const strapRef = useRef<SVGSVGElement>(null);
+  const clipRef = useRef<HTMLDivElement>(null);
   const marqueeRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const root = rootRef.current;
     const svg = strapRef.current;
-    if (!root || !svg) return;
+    const clip = clipRef.current;
+    if (!root || !svg || !clip) return;
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const paths = svg.querySelectorAll<SVGPathElement>("path");
-    const reveals = svg.querySelectorAll<SVGPathElement>(".comic-strap-reveal");
     let frame = 0;
+    let height = 0;
+    let lastHidden = -1;
+    let lastShift = Number.NaN;
 
     function build() {
       const w = root!.offsetWidth;
       const h = root!.offsetHeight;
+      height = h;
+      lastHidden = -1;
       svg!.setAttribute("viewBox", `0 0 ${w} ${h}`);
       // A loose strap that swings from side to side behind the cards.
       const turns = Math.max(3, Math.round(h / 620));
@@ -143,10 +183,22 @@ export function ComicPitch({ register }: { register: (id: PitchStopId, el: HTMLE
     function update() {
       frame = 0;
       const box = root!.getBoundingClientRect();
+      // Only work while the pitch is on screen.
+      if (box.bottom < 0 || box.top > window.innerHeight) return;
       const reveal = motion.matches ? 1 : clamp((window.innerHeight * 0.75 - box.top) / box.height);
-      for (const path of reveals) path.style.strokeDashoffset = String(1 - reveal);
+      // Whole pixels, so the layers keep their cached raster.
+      const hidden = Math.round((1 - reveal) * height);
+      if (hidden !== lastHidden) {
+        lastHidden = hidden;
+        clip!.style.transform = `translate3d(0, ${-hidden}px, 0)`;
+        svg!.style.transform = `translate3d(0, ${hidden}px, 0)`;
+      }
       if (marqueeRef.current && !motion.matches) {
-        marqueeRef.current.style.transform = `translateX(${-((window.scrollY * 0.35) % 1200)}px)`;
+        const shift = Math.round((window.scrollY * 0.35) % 1200);
+        if (shift !== lastShift) {
+          lastShift = shift;
+          marqueeRef.current.style.transform = `translate3d(${-shift}px, 0, 0)`;
+        }
       }
     }
     const queue = () => {
@@ -177,15 +229,15 @@ export function ComicPitch({ register }: { register: (id: PitchStopId, el: HTMLE
 
   return (
     <div className="comic-pitch" ref={rootRef}>
-      <svg aria-hidden="true" className="comic-strap" preserveAspectRatio="none" ref={strapRef}>
-        <defs>
-          <mask id="comic-strap-reveal" maskUnits="userSpaceOnUse">
-            <path className="comic-strap-reveal" pathLength={1} />
-          </mask>
-        </defs>
-        <path className="comic-strap-body comic-strap-reveal" pathLength={1} />
-        <path className="comic-strap-stitch" mask="url(#comic-strap-reveal)" />
-      </svg>
+      {/* The strap is drawn once. Scrolling only slides the clip and the strap
+          in opposite directions, so the browser moves layers and does not repaint. */}
+      <div aria-hidden="true" className="comic-strap-clip" ref={clipRef}>
+        <svg className="comic-strap" preserveAspectRatio="none" ref={strapRef}>
+          <path className="comic-strap-shadow" />
+          <path className="comic-strap-body" />
+          <path className="comic-strap-stitch" />
+        </svg>
+      </div>
 
       <section aria-labelledby="comic-compared-title" className="comic-section comic-compared" id="compared" ref={(el) => register("compared", el)}>
         <div className="comic-intro comic-enter">
@@ -274,18 +326,10 @@ export function ComicPitch({ register }: { register: (id: PitchStopId, el: HTMLE
           <h2 className="comic-section-title comic-enter" id="comic-ads-title">
             The <em>ads.</em>
           </h2>
+          <p className="comic-lead comic-ads-note comic-enter">Optional. Short videos, if you have a minute.</p>
           <div className="comic-ads-grid">
             {LIVE_ADS.map((ad) => (
-              <figure className={`comic-ad comic-enter${ad.vertical ? " comic-ad-vertical" : ""}`} key={ad.youtubeId}>
-                <iframe
-                  allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-                  loading="lazy"
-                  referrerPolicy="strict-origin-when-cross-origin"
-                  src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(ad.youtubeId)}?rel=0`}
-                  title={ad.title}
-                />
-                <figcaption>{ad.title}</figcaption>
-              </figure>
+              <AdVideo ad={ad} key={ad.youtubeId} />
             ))}
           </div>
         </section>

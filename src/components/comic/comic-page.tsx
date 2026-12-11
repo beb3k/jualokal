@@ -59,7 +59,16 @@ export function ComicPage() {
     let layout: ComicLayout | null = null;
     let stopScroll: number[] = [];
     let lastSelected = -1;
-    const engine = createComicEngine(canvas, () => queue());
+    // The canvas only repaints when the comic moves, it is still animating,
+    // or something changed (size, images, fonts, motion setting).
+    let dirty = true;
+    let lastProgress = -1;
+    let lastStill: boolean | null = null;
+    const redraw = () => {
+      dirty = true;
+      queue();
+    };
+    const engine = createComicEngine(canvas, redraw);
     const lineEls = new Map<string, HTMLElement>();
     for (const el of linesLayer.querySelectorAll<HTMLElement>("[data-line]")) lineEls.set(el.dataset.line ?? "", el);
 
@@ -79,7 +88,7 @@ export function ComicPage() {
           return Math.min(maxScroll(), el.getBoundingClientRect().top + window.scrollY - barHeight());
         });
       stopScroll = [...comic, ...pitch];
-      queue();
+      redraw();
     }
 
     function comicProgress() {
@@ -142,8 +151,16 @@ export function ComicPage() {
       frame = 0;
       const still = motion.matches;
       const p = comicProgress();
-      const animating = engine.draw(p, now, still);
-      placeLines(p, still);
+      let animating = false;
+      if (dirty || p !== lastProgress || still !== lastStill) {
+        dirty = false;
+        lastProgress = p;
+        lastStill = still;
+        animating = engine.draw(p, now, still);
+        placeLines(p, still);
+        // Keep painting while the intro plays.
+        if (animating) dirty = true;
+      }
       const pos = stopPosition();
       slider!.value = String(pos);
       const index = Math.round(pos);
@@ -183,7 +200,7 @@ export function ComicPage() {
 
     const onMotion = () => {
       setReduced(motion.matches);
-      queue();
+      redraw();
     };
     onMotion();
     const resizer = new ResizeObserver(() => measure());
@@ -193,7 +210,7 @@ export function ComicPage() {
     window.addEventListener("popstate", hashJump);
     window.addEventListener("hashchange", hashJump);
     motion.addEventListener("change", onMotion);
-    document.fonts?.ready.then(() => queue());
+    document.fonts?.ready.then(() => redraw());
     measure();
     requestAnimationFrame(() => {
       measure();

@@ -244,15 +244,6 @@ export const COMIC_LINES: ComicLine[] = [
     place: { anchor: "wide", x: 0.95, y: 0.05, corner: "tr", tail: "down-left", maxWidth: 0.28 },
     narrow: { x: 0.96, y: 0.04, maxWidth: 0.46 },
   },
-  {
-    id: "c3",
-    scene: 8,
-    kind: "sfx",
-    text: "click",
-    type: [8.05, 8.08],
-    leave: [8.22, 8.26],
-    place: { anchor: "wide", x: 0.47, y: 0.38, corner: "c", rotate: -6 },
-  },
 
   // 10. One confirmation.
   {

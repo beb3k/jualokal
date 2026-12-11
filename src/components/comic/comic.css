@@ -50,8 +50,8 @@
   display: flex;
   align-items: center;
   padding-inline: clamp(14px, 4vw, 56px);
-  background: rgba(244, 251, 239, 0.9);
-  backdrop-filter: blur(8px);
+  /* Near-opaque instead of a backdrop blur, which repaints on every scroll frame. */
+  background: rgba(244, 251, 239, 0.97);
 }
 
 .comic-bar-top {
@@ -444,13 +444,25 @@
   overflow: hidden;
 }
 
-.comic-strap {
+/* The clip and the strap are separate layers that only move on scroll (see comic-pitch.tsx). */
+.comic-strap-clip {
   position: absolute;
   inset: 0;
   z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  will-change: transform;
+  /* Soft growing end instead of a hard cut. */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 90px), transparent);
+}
+
+.comic-strap {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   overflow: visible;
+  will-change: transform;
 }
 
 .comic-strap path {
@@ -458,20 +470,18 @@
   stroke-linecap: round;
 }
 
-.comic-strap-reveal {
-  stroke: #fff;
-  stroke-width: 32;
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
+/* A plain offset stroke instead of a drop-shadow filter, which is costly on a page-tall SVG. */
+.comic-strap-shadow {
+  stroke: rgba(84, 30, 18, 0.16);
+  stroke-width: 34;
+  transform: translateY(6px);
 }
 
 .comic-strap-body {
   stroke: var(--strap);
   stroke-width: 30;
-  filter: drop-shadow(0 6px 5px rgba(84, 30, 18, 0.25));
 }
 
-/* The stitching is revealed through the same mask as the strap body. */
 .comic-strap-stitch {
   stroke: rgba(255, 236, 214, 0.8);
   stroke-width: 2;
@@ -823,32 +833,101 @@
   font: 400 clamp(15px, 1.2vw, 17px) / 1.5 var(--pond-sans);
 }
 
+/* Paper backgrounds keep the note and the cards readable over the strap. */
+.comic-ads-note {
+  display: table;
+  max-width: none;
+  margin: calc(-1 * clamp(12px, 3vh, 28px)) auto clamp(24px, 4vh, 40px);
+  padding: 4px 14px;
+  background: var(--pond-surface);
+  text-align: center;
+}
+
+/* Two columns on tablets and desktops, one on phones. */
 .comic-ads-grid {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 28px;
+  max-width: 1080px;
+  margin: 0 auto;
+}
+
+@media (min-width: 700px) {
+  .comic-ads-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .comic-ad {
   margin: 0;
-  width: min(100%, 640px);
+  padding: 10px 10px 12px;
+  border: 1px solid rgba(23, 60, 43, 0.22);
+  background: var(--pond-surface);
+  box-shadow: 0 18px 40px rgba(23, 60, 43, 0.1);
 }
 
-.comic-ad iframe {
-  display: block;
-  width: 100%;
+.comic-ad-frame {
+  position: relative;
   aspect-ratio: 16 / 9;
+  overflow: hidden;
   border: 2px solid var(--pond-forest);
   background: var(--pond-forest);
 }
 
-.comic-ad-vertical {
-  width: min(100%, 300px);
+.comic-ad-vertical .comic-ad-frame {
+  aspect-ratio: 9 / 16;
 }
 
-.comic-ad-vertical iframe {
-  aspect-ratio: 9 / 16;
+.comic-ad-frame iframe,
+.comic-ad-poster {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.comic-ad-poster {
+  position: relative;
+  padding: 0;
+  background: var(--pond-forest);
+  cursor: pointer;
+}
+
+.comic-ad-poster img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.92;
+}
+
+.comic-ad-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  width: 64px;
+  height: 64px;
+  place-items: center;
+  padding-left: 5px;
+  border: 2px solid var(--pond-forest);
+  border-radius: 50%;
+  background: var(--pond-lime);
+  color: var(--pond-forest);
+  font-size: 24px;
+  box-shadow: 3px 4px 0 rgba(23, 60, 43, 0.35);
+  transform: translate(-50%, -50%);
+  transition: transform 160ms ease;
+}
+
+.comic-ad-poster:hover .comic-ad-play,
+.comic-ad-poster:focus-visible .comic-ad-play {
+  transform: translate(-50%, -50%) scale(1.08);
+}
+
+.comic-ad-poster:focus-visible {
+  outline: 3px solid var(--pond-lime);
+  outline-offset: -5px;
 }
 
 .comic-ad figcaption {
@@ -951,9 +1030,5 @@
 
   .comic-enter .comic-strap-tab {
     transform: rotate(var(--r, 0deg));
-  }
-
-  .comic-strap path {
-    stroke-dashoffset: 0;
   }
 }
