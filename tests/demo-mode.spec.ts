@@ -10,8 +10,7 @@ async function expectHorizontallyContained(page: Page, locator: Locator) {
 }
 
 async function openDemo(page: Page) {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Open the demo" }).click();
+  await page.goto("/?demo=1");
 }
 
 async function openDemoControls(page: Page) {

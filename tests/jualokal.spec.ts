@@ -62,8 +62,7 @@ test("anonymous visitors cannot open the member dashboard", async ({ page }) => 
 test("Demo Mode persists in the URL and stays clearly fictional after refresh", async ({
   page,
 }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Open the demo" }).click();
+  await page.goto("/?demo=1");
 
   await expect(page).toHaveURL(/[?&]demo=1(?:&|$)/);
   const notice = page.getByRole("status", { name: "Demo Mode simulation" });

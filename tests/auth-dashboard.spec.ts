@@ -58,21 +58,20 @@ test("anonymous visitors are redirected away from protected member and admin rou
   await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
 });
 
-test("homepage prioritizes real sign-up and sign-in with Demo Mode as a quiet secondary link", async ({
+test("homepage prioritizes real sign-up and sign-in without a hero demo button", async ({
   page,
 }) => {
   await page.goto("/");
 
   const joinLink = page.getByRole("link", { name: "Join Jualokal", exact: true });
   const loginLink = page.getByRole("main").getByRole("link", { name: "Log in", exact: true });
-  const demoButton = page.getByRole("button", { name: "Open the demo" });
+  const heroDemoButton = page.locator(".hero-actions").getByRole("button");
 
   await expect(joinLink).toBeVisible();
   await expect(joinLink).toHaveClass(/button-primary/);
   await expect(loginLink).toBeVisible();
   await expect(loginLink).toHaveClass(/button-outline/);
-  await expect(demoButton).toBeVisible();
-  await expect(demoButton).toHaveClass(/button-quiet/);
+  await expect(heroDemoButton).toHaveCount(0);
 
   await joinLink.click();
   await expect(page).toHaveURL(/\/register$/);
