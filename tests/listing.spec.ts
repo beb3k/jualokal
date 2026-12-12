@@ -3,8 +3,7 @@ import { expect, test } from "@playwright/test";
 test("seller sees browser-visible publication failures before a listing can be published", async ({
   page,
 }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Open the demo" }).click();
+  await page.goto("/?demo=1");
   await page.getByRole("button", { name: "Demo controls" }).click();
   await page.getByRole("button", { name: "Seller workspace" }).click();
 
@@ -19,8 +18,7 @@ test("seller sees browser-visible publication failures before a listing can be p
 });
 
 test("seller cannot publish an unsafe or incompletely disclosed item", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Open the demo" }).click();
+  await page.goto("/?demo=1");
   await page.getByRole("button", { name: "Demo controls" }).click();
   await page.getByRole("button", { name: "Seller workspace" }).click();
 
@@ -51,8 +49,7 @@ test("seller cannot publish an unsafe or incompletely disclosed item", async ({ 
 test("publication requires complete content and blocks every excluded item type", async ({
   page,
 }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Open the demo" }).click();
+  await page.goto("/?demo=1");
   await page.getByRole("button", { name: "Demo controls" }).click();
   await page.getByRole("button", { name: "Seller workspace" }).click();
 
@@ -81,8 +78,7 @@ test("publication requires complete content and blocks every excluded item type"
 });
 
 test("seller publishes one complete portable-item listing for buyer discovery", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Open the demo" }).click();
+  await page.goto("/?demo=1");
   await page.getByRole("button", { name: "Demo controls" }).click();
   await page.getByRole("button", { name: "Seller workspace" }).click();
 
@@ -129,8 +125,7 @@ test("seller publishes one complete portable-item listing for buyer discovery", 
 });
 
 test("seller edits, deactivates, and marks a cross-listed item unavailable", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Open the demo" }).click();
+  await page.goto("/?demo=1");
   await page.getByRole("button", { name: "Demo controls" }).click();
   await page.getByRole("button", { name: "Seller workspace" }).click();
 
@@ -194,8 +189,7 @@ test("seller edits, deactivates, and marks a cross-listed item unavailable", asy
 });
 
 test("structured questions are answered only through a shared listing update", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Open the demo" }).click();
+  await page.goto("/?demo=1");
   await page.getByRole("button", { name: /Open List panel:/ }).click();
   await page
     .getByRole("article", { name: "Nearby simulated listing: Handwoven rattan market basket" })
@@ -246,8 +240,7 @@ test("structured questions are answered only through a shared listing update", a
 test("discovery enforces location availability, privacy, and distance boundaries", async ({
   page,
 }) => {
-  await page.goto("/?discoveryRadiusKm=20");
-  await page.getByRole("button", { name: "Open the demo" }).click();
+  await page.goto("/?discoveryRadiusKm=20&demo=1");
 
   await page.getByRole("button", { name: "Demo controls" }).click();
   const drawer = page.getByRole("dialog", { name: "Demo controls" });
@@ -324,8 +317,7 @@ test("discovery enforces location availability, privacy, and distance boundaries
 });
 
 test("buyer and seller listing controls remain usable in the current viewport", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Open the demo" }).click();
+  await page.goto("/?demo=1");
   await page.getByRole("button", { name: "Demo controls" }).click();
   await expect(page.getByLabel("Simulated Browsing Location")).toBeVisible();
 

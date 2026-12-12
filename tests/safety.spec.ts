@@ -1,8 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 async function openDemo(page: Page) {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Open the demo" }).click();
+  await page.goto("/?demo=1");
   await page.getByRole("button", { name: /Open List panel:/ }).click();
 }
 

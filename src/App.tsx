@@ -86,10 +86,6 @@ function App() {
                 Log in
                 <span aria-hidden="true">→</span>
               </a>
-              <button className="button button-quiet" onClick={openDemo} type="button">
-                Open the demo
-                <span aria-hidden="true">↗</span>
-              </button>
             </div>
             <ul className="hero-terms">
               <li className="pond-term pond-term-1">
